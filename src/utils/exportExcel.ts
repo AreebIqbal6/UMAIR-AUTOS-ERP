@@ -6,7 +6,9 @@ import type {
   LedgerEntry,
   Product,
   SupplierPayable,
+  Warehouse,
 } from '../schemas/erpSchemas';
+import { DEFAULT_GODAM_IDS } from '../schemas/erpSchemas';
 import { getTotalStock } from '../engine/inventory';
 import { computeCustomerBalance } from '../engine/ledger';
 import { computeMonthlySummary } from '../engine/analytics';
@@ -18,6 +20,7 @@ import { sanitizeSpreadsheetCell, triggerBlobDownload } from './exportSafe';
  * Dynamically imported only on user export click to keep mobile initial bundle small.
  */
 export async function exportErpWorkbookExcel(input: {
+  warehouses?: Warehouse[];
   products: Product[];
   customers: Customer[];
   suppliers: SupplierPayable[];
@@ -39,6 +42,11 @@ export async function exportErpWorkbookExcel(input: {
     openingPayable: input.openingPayable,
   });
 
+  const whIds =
+    input.warehouses && input.warehouses.length > 0
+      ? input.warehouses.map((w) => w.id)
+      : [...DEFAULT_GODAM_IDS];
+
   // Sheet 1: Executive Summary
   const wsSummary = wb.addWorksheet('Shop Summary');
   wsSummary.columns = [
@@ -53,31 +61,37 @@ export async function exportErpWorkbookExcel(input: {
     { metric: 'Gross Trading Profit', value: summary.grossProfit },
     { metric: 'Operating & Factory Expenses', value: summary.expenses },
     { metric: 'Net Monthly Profit', value: summary.netProfit },
-    { metric: 'Godam Stock Valuation (G1–G5)', value: summary.stockEvaluation },
+    { metric: `Warehouse Stock Valuation (${whIds.length} Locations)`, value: summary.stockEvaluation },
     { metric: 'Customer Receivables', value: summary.totalReceivables },
     { metric: 'Supplier Payables', value: summary.totalPayables },
   ].forEach((r) => wsSummary.addRow(r));
 
-  // Sheet 2: Inventory G1-G5
-  const wsStock = wb.addWorksheet('Godam Inventory');
+  // Sheet 2: Dynamic Multi-Warehouse Inventory
+  const wsStock = wb.addWorksheet('Warehouse Inventory');
   wsStock.columns = [
-    { header: 'SKU', key: 'sku', width: 14 },
-    { header: 'Brand', key: 'brand', width: 14 },
+    { header: 'SKU', key: 'sku', width: 16 },
+    { header: 'Brand', key: 'brand', width: 16 },
     { header: 'Item', key: 'name', width: 32 },
     { header: 'Category', key: 'category', width: 16 },
     { header: 'Unit', key: 'unitMode', width: 8 },
     { header: 'Avg Cost', key: 'avgCost', width: 14 },
     { header: 'Sell Rate', key: 'sellPrice', width: 14 },
-    { header: 'G1', key: 'g1', width: 8 },
-    { header: 'G2', key: 'g2', width: 8 },
-    { header: 'G3', key: 'g3', width: 8 },
-    { header: 'G4', key: 'g4', width: 8 },
-    { header: 'G5', key: 'g5', width: 8 },
+    ...whIds.map((id) => {
+      const label = input.warehouses?.find((w) => w.id === id)?.name;
+      return {
+        header: label ? `${id} (${label})` : id,
+        key: `wh_${id}`,
+        width: 14,
+      };
+    }),
     { header: 'Total Stock', key: 'total', width: 12 },
   ];
   wsStock.getRow(1).font = { bold: true, color: { argb: 'FF181B20' } };
   wsStock.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEBD080' } };
-  input.products.forEach((p) =>
+  input.products.forEach((p) => {
+    const whCells = Object.fromEntries(
+      whIds.map((id) => [`wh_${id}`, p.stockByGodam[id] || 0])
+    );
     wsStock.addRow({
       sku: sanitizeSpreadsheetCell(p.sku),
       brand: sanitizeSpreadsheetCell(p.brand),
@@ -86,14 +100,10 @@ export async function exportErpWorkbookExcel(input: {
       unitMode: sanitizeSpreadsheetCell(p.unitMode),
       avgCost: p.avgCost,
       sellPrice: p.sellPrice,
-      g1: p.stockByGodam.G1,
-      g2: p.stockByGodam.G2,
-      g3: p.stockByGodam.G3,
-      g4: p.stockByGodam.G4,
-      g5: p.stockByGodam.G5,
+      ...whCells,
       total: getTotalStock(p),
-    })
-  );
+    });
+  });
 
   // Sheet 3: Invoices
   const wsInv = wb.addWorksheet('Invoices');

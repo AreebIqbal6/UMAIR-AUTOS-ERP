@@ -24,6 +24,7 @@ export const ReportingView: React.FC<{ onShowToast: (msg: string) => void }> = (
   onShowToast,
 }) => {
   const {
+    warehouses,
     products,
     customers,
     suppliers,
@@ -101,6 +102,7 @@ export const ReportingView: React.FC<{ onShowToast: (msg: string) => void }> = (
     try {
       const { exportErpWorkbookExcel } = await import('../utils/exportExcel');
       await exportErpWorkbookExcel({
+        warehouses,
         products,
         customers,
         suppliers,
@@ -184,7 +186,7 @@ export const ReportingView: React.FC<{ onShowToast: (msg: string) => void }> = (
             Rs {summary.stockEvaluation.toLocaleString()}
           </div>
           <span className="inline-flex w-fit px-2.5 py-0.5 rounded-full bg-[var(--bg-kpi-accent-chip)] text-[10.5px] font-medium">
-            Godams G1–G5
+            {warehouses.length} Warehouses
           </span>
         </article>
 

@@ -7,6 +7,7 @@ import {
   CreateInvoiceSchema,
   CreateProductSchema,
   CreateScheduleEventSchema,
+  CreateWarehouseSchema,
   Customer,
   ExpenseEntrySchema,
   ExpenseRecord,
@@ -29,6 +30,8 @@ import {
   SupplierPayable,
   SupplierPaymentSchema,
   TransferStockSchema,
+  UpdateProductPricingSchema,
+  Warehouse,
 } from '../schemas/erpSchemas';
 import {
   INITIAL_APPROVALS,
@@ -41,6 +44,7 @@ import {
   INITIAL_SCHEDULE_EVENTS,
   INITIAL_SHIFTS,
   INITIAL_SUPPLIERS,
+  INITIAL_WAREHOUSES,
 } from '../data/seedData';
 import { computeLineAmounts, computeWeightedAverageCost } from '../engine/costing';
 import {
@@ -67,6 +71,7 @@ export type ActionResult =
   | { ok: false; error: string };
 
 interface ErpState {
+  warehouses: Warehouse[];
   products: Product[];
   customers: Customer[];
   suppliers: SupplierPayable[];
@@ -93,6 +98,20 @@ interface ErpState {
   markAllAlertsRead: () => void;
   refreshSyncCount: () => Promise<void>;
   runSyncFlush: () => Promise<{ flushed: number; remaining: number; status: string }>;
+
+  addWarehouse: (input: {
+    code: string;
+    name: string;
+    subtitle?: string;
+    capacityBins?: number;
+    accentColor?: string;
+  }) => ActionResult;
+
+  updateProductPricing: (input: {
+    productId: string;
+    avgCost: number;
+    sellPrice: number;
+  }) => ActionResult;
 
   addProduct: (input: {
     sku: string;
@@ -218,6 +237,7 @@ interface ErpState {
   bumpCalendarReminder: (id: string) => void;
   restoreFromBackup: (payload: FullErpBackupPayload) => ActionResult;
   hydrateFromCloud: (snapshot: Partial<FullErpBackupPayload> & {
+    warehouses?: Warehouse[];
     approvals?: ApprovalItem[];
     inboundOrders?: InboundOrder[];
     scheduleEvents?: ScheduleEvent[];
@@ -226,9 +246,12 @@ interface ErpState {
   resetDemoData: () => void;
 }
 
+const WAREHOUSE_ACCENT_PALETTE = ['#0f2a4d', '#0d7a4e', '#b45309', '#6d28d9', '#be123c', '#0369a1'];
+
 export const useErpStore = create<ErpState>()(
   persist(
     (set, get) => ({
+      warehouses: INITIAL_WAREHOUSES,
       products: INITIAL_PRODUCTS,
       customers: INITIAL_CUSTOMERS,
       suppliers: INITIAL_SUPPLIERS,
@@ -285,6 +308,89 @@ export const useErpStore = create<ErpState>()(
         return res;
       },
 
+      addWarehouse: (raw) => {
+        const parsed = CreateWarehouseSchema.safeParse(raw);
+        if (!parsed.success) {
+          return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid warehouse details' };
+        }
+        const d = parsed.data;
+        const code = d.code.toUpperCase();
+        const existing = get().warehouses;
+        if (existing.some((w) => w.id.toUpperCase() === code || w.code.toUpperCase() === code)) {
+          return { ok: false, error: `Warehouse code ${code} already exists` };
+        }
+        if (existing.some((w) => w.name.toLowerCase() === d.name.toLowerCase())) {
+          return { ok: false, error: `Warehouse "${d.name}" already exists` };
+        }
+        const newWh: Warehouse = {
+          id: code,
+          code,
+          name: d.name,
+          subtitle: d.subtitle || `Karachi Warehouse · ${d.name}`,
+          accentColor:
+            d.accentColor || WAREHOUSE_ACCENT_PALETTE[existing.length % WAREHOUSE_ACCENT_PALETTE.length],
+          capacityBins: d.capacityBins,
+          cols: d.capacityBins >= 200 ? 20 : 15,
+        };
+        const state = get();
+        set({
+          warehouses: [...state.warehouses, newWh],
+          products: state.products.map((p) => ({
+            ...p,
+            stockByGodam: { ...p.stockByGodam, [code]: p.stockByGodam[code] ?? 0 },
+          })),
+          ownerAlerts: [
+            createAlertEntry({
+              deviceName: state.deviceName,
+              actorRole: state.operatorRole,
+              title: `New warehouse added · ${newWh.code}`,
+              detail: `${newWh.name} (${newWh.capacityBins} bays)`,
+              refId: newWh.id,
+            }),
+            ...state.ownerAlerts,
+          ].slice(0, 60),
+        });
+        void enqueueSyncMutation('ADD_WAREHOUSE', `Added ${newWh.code} · ${newWh.name}`, {
+          code: newWh.code,
+          name: newWh.name,
+          subtitle: newWh.subtitle,
+          capacityBins: newWh.capacityBins,
+          accentColor: newWh.accentColor,
+        }).then((count) => set({ pendingSyncCount: count }));
+
+        return { ok: true, message: `Added warehouse ${newWh.code} · ${newWh.name}` };
+      },
+
+      updateProductPricing: (raw) => {
+        const parsed = UpdateProductPricingSchema.safeParse(raw);
+        if (!parsed.success) {
+          return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid price details' };
+        }
+        const { productId, avgCost, sellPrice } = parsed.data;
+        const target = get().products.find((p) => p.id === productId);
+        if (!target) return { ok: false, error: 'Product not found' };
+
+        set((s) => ({
+          products: s.products.map((p) =>
+            p.id === productId ? { ...p, avgCost, sellPrice } : p
+          ),
+          ownerAlerts: [
+            createAlertEntry({
+              deviceName: s.deviceName,
+              actorRole: s.operatorRole,
+              title: `Rate updated · ${target.brand} ${target.name}`,
+              detail: `Cost Rs ${avgCost.toLocaleString()} · Sell Rs ${sellPrice.toLocaleString()}`,
+              refId: target.id,
+            }),
+            ...s.ownerAlerts,
+          ].slice(0, 60),
+        }));
+        return {
+          ok: true,
+          message: `Updated ${target.brand} ${target.name} rates (Cost Rs ${avgCost.toLocaleString()} · Sell Rs ${sellPrice.toLocaleString()})`,
+        };
+      },
+
       addProduct: (raw) => {
         const parsed = CreateProductSchema.safeParse(raw);
         if (!parsed.success) {
@@ -294,7 +400,9 @@ export const useErpStore = create<ErpState>()(
         if (get().products.some((p) => p.sku.toLowerCase() === d.sku.toLowerCase())) {
           return { ok: false, error: `SKU ${d.sku} already exists` };
         }
-        const stockByGodam: Record<GodamId, number> = { G1: 0, G2: 0, G3: 0, G4: 0, G5: 0 };
+        const stockByGodam: Record<GodamId, number> = Object.fromEntries(
+          get().warehouses.map((w) => [w.id, 0])
+        );
         stockByGodam[d.initialGodam] = d.initialQty;
         const newProd: Product = {
           id: makeUniqueId('p'),
@@ -488,7 +596,12 @@ export const useErpStore = create<ErpState>()(
 
           const currentStock = workingStock.get(prod.id)!;
           const virtualProduct: Product = { ...prod, stockByGodam: currentStock };
-          const check = checkGodamStockAvailability(virtualProduct, line.godam, line.qty);
+          const check = checkGodamStockAvailability(
+            virtualProduct,
+            line.godam,
+            line.qty,
+            state.warehouses.map((w) => w.id)
+          );
           if (!check.canFulfillFromSelected) {
             const altText =
               check.alternateGodams.length > 0
@@ -639,7 +752,10 @@ export const useErpStore = create<ErpState>()(
           invoiceCount: updatedState.invoices.length,
           ledgerCount: updatedState.ledgerEntries.length,
           productCount: updatedState.products.length,
-          totalValuation: getStockValuation(updatedState.products).totalAmount,
+          totalValuation: getStockValuation(
+            updatedState.products,
+            updatedState.warehouses.map((w) => w.id)
+          ).totalAmount,
           latestInvoice: newInvoice,
         }).then((snap) => set({ lastBackupAt: snap.createdAt }));
 
@@ -989,7 +1105,10 @@ export const useErpStore = create<ErpState>()(
           invoiceCount: nextState.invoices.length,
           ledgerCount: nextState.ledgerEntries.length,
           productCount: nextState.products.length,
-          totalValuation: getStockValuation(nextState.products).totalAmount,
+          totalValuation: getStockValuation(
+            nextState.products,
+            nextState.warehouses.map((w) => w.id)
+          ).totalAmount,
         }).then((snap) => set({ lastBackupAt: snap.createdAt }));
 
         return {
@@ -1054,6 +1173,8 @@ export const useErpStore = create<ErpState>()(
 
       restoreFromBackup: (payload) => {
         set((s) => ({
+          warehouses:
+            payload.warehouses && payload.warehouses.length > 0 ? payload.warehouses : s.warehouses,
           products: payload.products,
           customers: payload.customers,
           suppliers: payload.suppliers.length > 0 ? payload.suppliers : s.suppliers,
@@ -1074,6 +1195,10 @@ export const useErpStore = create<ErpState>()(
 
       hydrateFromCloud: (snapshot) =>
         set((s) => ({
+          warehouses:
+            snapshot.warehouses && snapshot.warehouses.length > 0
+              ? snapshot.warehouses
+              : s.warehouses,
           products: snapshot.products && snapshot.products.length > 0 ? snapshot.products : s.products,
           customers: snapshot.customers && snapshot.customers.length > 0 ? snapshot.customers : s.customers,
           suppliers: snapshot.suppliers && snapshot.suppliers.length > 0 ? snapshot.suppliers : s.suppliers,
@@ -1105,6 +1230,7 @@ export const useErpStore = create<ErpState>()(
 
       resetDemoData: () => {
         set({
+          warehouses: INITIAL_WAREHOUSES,
           products: INITIAL_PRODUCTS,
           customers: INITIAL_CUSTOMERS,
           suppliers: INITIAL_SUPPLIERS,
@@ -1124,8 +1250,8 @@ export const useErpStore = create<ErpState>()(
       },
     }),
     {
-      name: 'umair_autos_karachi_erp_v3',
-      version: 3,
+      name: 'umair_autos_karachi_erp_v4',
+      version: 4,
       storage: createJSONStorage(() => zustandIdbStorage),
     }
   )

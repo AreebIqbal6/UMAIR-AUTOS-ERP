@@ -10,6 +10,7 @@ import type {
   Product,
   ShiftClosing,
   SupplierPayable,
+  Warehouse,
 } from '../schemas/erpSchemas';
 
 export interface BackupSnapshotRecord {
@@ -323,6 +324,7 @@ export async function saveInvoiceBackupBundle(
 export interface FullErpBackupPayload {
   system?: string;
   exportedAt?: string;
+  warehouses?: Warehouse[];
   products: Product[];
   customers: Customer[];
   suppliers: SupplierPayable[];

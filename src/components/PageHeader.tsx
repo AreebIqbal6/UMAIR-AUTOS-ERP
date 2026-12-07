@@ -7,6 +7,7 @@ interface PageHeaderProps {
   lowStockCount: number;
   totalUnits: number;
   totalSkus?: number;
+  warehouseCount?: number;
 }
 
 export const PageHeader: React.FC<PageHeaderProps> = ({
@@ -15,6 +16,7 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
   lowStockCount,
   totalUnits,
   totalSkus = 10,
+  warehouseCount = 7,
 }) => {
   const lowPct = useMemo(() => {
     const denom = Math.max(1, totalSkus);
@@ -74,7 +76,7 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
       <div className="inline-flex items-center gap-3 px-3.5 py-2 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-[var(--shadow-pill)] self-start sm:self-auto">
         <div className="inline-flex items-center gap-1.5 text-[12px] font-semibold tabular-nums text-[var(--text-primary)]">
           <span className="w-2 h-2 rounded-full bg-[var(--accent-emerald)]" />
-          <span>5 Karachi Godams</span>
+          <span>{warehouseCount} Warehouses</span>
         </div>
         <span className="h-4 w-px bg-[var(--border-subtle)]" />
         <div className="flex items-center gap-2.5">

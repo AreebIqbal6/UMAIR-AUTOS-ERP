@@ -1,7 +1,13 @@
-import { GODAM_IDS, GodamId, Product, ProductCategory } from '../schemas/erpSchemas';
+import {
+  DEFAULT_GODAM_IDS,
+  GodamId,
+  PRODUCT_CATEGORIES,
+  Product,
+  ProductCategory,
+} from '../schemas/erpSchemas';
 
 export function getTotalStock(product: Product): number {
-  return GODAM_IDS.reduce((sum, g) => sum + (product.stockByGodam[g] || 0), 0);
+  return Object.values(product.stockByGodam).reduce((sum, q) => sum + (Number(q) || 0), 0);
 }
 
 export interface CategoryValuation {
@@ -21,17 +27,25 @@ export interface GodamValuation {
 
 const CATEGORY_COLORS: Record<ProductCategory, string> = {
   Radiator: '#0f2a4d',
-  Tank: '#0d7a4e',
+  Aluminium: '#1e4f8a',
+  'Aluminium Core': '#0d7a4e',
+  'Frame & Patti': '#9a6d16',
+  Tank: '#15803d',
   'Hose Pipe': '#b45309',
   'Heat Exchanger': '#c62828',
-  'Oil Cooler': '#1e4f8a',
+  'Oil Cooler': '#0369a1',
   'Condenser Coil': '#6b7280',
+  'Coolant & Misc': '#7c3aed',
+  Scrap: '#64748b',
 };
 
 /**
- * Computes total factory & godam inventory valuation ("Evaluation: overall kitna maal hai -> amount").
+ * Computes total warehouse inventory valuation across all configured warehouses.
  */
-export function getStockValuation(products: Product[]): {
+export function getStockValuation(
+  products: Product[],
+  warehouseIds?: readonly GodamId[]
+): {
   totalAmount: number;
   totalUnits: number;
   totalSkus: number;
@@ -41,22 +55,27 @@ export function getStockValuation(products: Product[]): {
   let totalAmount = 0;
   let totalUnits = 0;
 
-  const catTotals: Record<ProductCategory, { amount: number; units: number }> = {
-    Radiator: { amount: 0, units: 0 },
-    Tank: { amount: 0, units: 0 },
-    'Hose Pipe': { amount: 0, units: 0 },
-    'Heat Exchanger': { amount: 0, units: 0 },
-    'Oil Cooler': { amount: 0, units: 0 },
-    'Condenser Coil': { amount: 0, units: 0 },
-  };
+  const catTotals = Object.fromEntries(
+    PRODUCT_CATEGORIES.map((cat) => [cat, { amount: 0, units: 0 }])
+  ) as Record<ProductCategory, { amount: number; units: number }>;
 
-  const godamTotals: Record<GodamId, { amount: number; units: number; skus: number }> = {
-    G1: { amount: 0, units: 0, skus: 0 },
-    G2: { amount: 0, units: 0, skus: 0 },
-    G3: { amount: 0, units: 0, skus: 0 },
-    G4: { amount: 0, units: 0, skus: 0 },
-    G5: { amount: 0, units: 0, skus: 0 },
-  };
+  const orderedSet = new Set<GodamId>(
+    warehouseIds && warehouseIds.length > 0 ? warehouseIds : DEFAULT_GODAM_IDS
+  );
+  for (const p of products) {
+    for (const g of Object.keys(p.stockByGodam)) {
+      if (warehouseIds && warehouseIds.length > 0 && !orderedSet.has(g) && (p.stockByGodam[g] || 0) <= 0) {
+        continue;
+      }
+      orderedSet.add(g);
+    }
+  }
+  const orderedIds = [...orderedSet];
+
+  const godamTotals: Record<GodamId, { amount: number; units: number; skus: number }> = {};
+  for (const g of orderedIds) {
+    godamTotals[g] = { amount: 0, units: 0, skus: 0 };
+  }
 
   for (const p of products) {
     const qty = getTotalStock(p);
@@ -65,12 +84,17 @@ export function getStockValuation(products: Product[]): {
 
     totalUnits += qty;
     totalAmount += itemValue;
-    catTotals[p.category].units += qty;
-    catTotals[p.category].amount += itemValue;
+    if (catTotals[p.category]) {
+      catTotals[p.category].units += qty;
+      catTotals[p.category].amount += itemValue;
+    }
 
-    for (const g of GODAM_IDS) {
-      const gQty = p.stockByGodam[g] || 0;
+    for (const [g, rawQty] of Object.entries(p.stockByGodam)) {
+      const gQty = Number(rawQty) || 0;
       if (gQty > 0) {
+        if (!godamTotals[g]) {
+          godamTotals[g] = { amount: 0, units: 0, skus: 0 };
+        }
         godamTotals[g].units += gQty;
         godamTotals[g].amount += Math.round(gQty * valMultiplier * p.avgCost);
         godamTotals[g].skus += 1;
@@ -78,19 +102,21 @@ export function getStockValuation(products: Product[]): {
     }
   }
 
-  const byCategory: CategoryValuation[] = (Object.keys(catTotals) as ProductCategory[])
-    .filter((category) => catTotals[category].units > 0 || catTotals[category].amount > 0)
+  const byCategory: CategoryValuation[] = PRODUCT_CATEGORIES.filter(
+    (category) => catTotals[category].units > 0 || catTotals[category].amount > 0
+  )
     .map((category) => ({
       category,
       amount: catTotals[category].amount,
       units: catTotals[category].units,
       pct: totalAmount > 0 ? Math.round((catTotals[category].amount / totalAmount) * 100) : 0,
       color: CATEGORY_COLORS[category],
-    }));
+    }))
+    .sort((a, b) => b.amount - a.amount);
 
-  const byGodam: GodamValuation[] = GODAM_IDS.map((godam) => ({
+  const byGodam: GodamValuation[] = orderedIds.map((godam) => ({
     godam,
-    ...godamTotals[godam],
+    ...(godamTotals[godam] ?? { amount: 0, units: 0, skus: 0 }),
   }));
 
   return {
@@ -117,19 +143,23 @@ export interface GodamAvailabilityCheck {
 
 /**
  * Strictly checks stock inside selectedGodam without silent automatic splitting.
- * Lists alternate Godams holding remaining inventory so the operator chooses explicitly.
+ * Lists alternate warehouses holding remaining inventory so the operator chooses explicitly.
  */
 export function checkGodamStockAvailability(
   product: Product,
   selectedGodam: GodamId,
-  requestedQty: number
+  requestedQty: number,
+  warehouseIds?: readonly GodamId[]
 ): GodamAvailabilityCheck {
   const safeReq = Math.max(0, requestedQty);
   const availableInSelected = Math.max(0, product.stockByGodam[selectedGodam] || 0);
   const shortfall = Math.max(0, safeReq - availableInSelected);
-  const alternateGodams: AlternateGodamStock[] = GODAM_IDS.filter(
-    (g) => g !== selectedGodam && (product.stockByGodam[g] || 0) > 0
-  )
+  const candidateIds = new Set<GodamId>([
+    ...(warehouseIds ?? []),
+    ...Object.keys(product.stockByGodam),
+  ]);
+  const alternateGodams: AlternateGodamStock[] = [...candidateIds]
+    .filter((g) => g !== selectedGodam && (product.stockByGodam[g] || 0) > 0)
     .map((g) => ({ godam: g, available: product.stockByGodam[g] || 0 }))
     .sort((a, b) => b.available - a.available);
 
@@ -156,19 +186,24 @@ export interface FulfillmentPlan {
 
 /**
  * Allocates requested quantity starting from preferredGodam, then automatically
- * falls back across remaining Godams G1-G5 if preferredGodam is short.
+ * falls back across remaining warehouses if preferredGodam is short.
  */
 export function planGodamFulfillment(
   product: Product,
   preferredGodam: GodamId,
-  requestedQty: number
+  requestedQty: number,
+  warehouseIds?: readonly GodamId[]
 ): FulfillmentPlan {
   const safeReq = Math.max(0, requestedQty);
   if (safeReq === 0) {
     return { canFulfill: true, requiresFallback: false, shortfall: 0, slices: [] };
   }
 
-  const order: GodamId[] = [preferredGodam, ...GODAM_IDS.filter((g) => g !== preferredGodam)];
+  const allIds = new Set<GodamId>([
+    ...(warehouseIds ?? Object.keys(product.stockByGodam)),
+    ...Object.keys(product.stockByGodam),
+  ]);
+  const order: GodamId[] = [preferredGodam, ...[...allIds].filter((g) => g !== preferredGodam)];
   let remaining = safeReq;
   const slices: FulfillmentSlice[] = [];
 
@@ -188,6 +223,24 @@ export function planGodamFulfillment(
     shortfall: remaining,
     slices,
   };
+}
+
+export function pickBestGodam(
+  product: Product | undefined,
+  warehouses: readonly { id: GodamId }[]
+): GodamId {
+  if (product) {
+    for (const w of warehouses) {
+      if ((product.stockByGodam[w.id] || 0) > 0) {
+        return w.id;
+      }
+    }
+    const positiveKey = Object.keys(product.stockByGodam).find(
+      (k) => (product.stockByGodam[k] || 0) > 0
+    );
+    if (positiveKey) return positiveKey;
+  }
+  return warehouses[0]?.id ?? '1FA';
 }
 
 export interface ProductFilterCriteria {

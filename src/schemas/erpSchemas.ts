@@ -4,16 +4,22 @@ export const IsoDateSchema = z
   .string()
   .regex(/^\d{4}-\d{2}-\d{2}$/, 'Use valid YYYY-MM-DD date format');
 
-export const GODAM_IDS = ['G1', 'G2', 'G3', 'G4', 'G5'] as const;
-export type GodamId = (typeof GODAM_IDS)[number];
+export const DEFAULT_GODAM_IDS = ['1FA', '1FB', 'BSM', 'GSA', 'GSB', 'GSC', 'KRG'] as const;
+export const GODAM_IDS = DEFAULT_GODAM_IDS;
+export type GodamId = string;
 
 export const PRODUCT_CATEGORIES = [
   'Radiator',
+  'Aluminium',
+  'Aluminium Core',
+  'Frame & Patti',
   'Tank',
   'Hose Pipe',
   'Heat Exchanger',
   'Oil Cooler',
   'Condenser Coil',
+  'Coolant & Misc',
+  'Scrap',
 ] as const;
 export type ProductCategory = (typeof PRODUCT_CATEGORIES)[number];
 
@@ -23,9 +29,46 @@ export type UnitMode = (typeof UNIT_MODES)[number];
 export const OPERATOR_ROLES = ['owner', 'manager', 'billing_clerk', 'godam_keeper'] as const;
 export type OperatorRole = (typeof OPERATOR_ROLES)[number];
 
-export const GodamIdSchema = z.enum(GODAM_IDS);
+export const GodamIdSchema = z
+  .string()
+  .trim()
+  .min(1, 'Select warehouse')
+  .max(24)
+  .regex(/^[A-Za-z0-9_-]+$/, 'Use letters, numbers, hyphens or underscores');
 export const ProductCategorySchema = z.enum(PRODUCT_CATEGORIES);
 export const UnitModeSchema = z.enum(UNIT_MODES);
+
+export const CreateWarehouseSchema = z.object({
+  code: z
+    .string()
+    .trim()
+    .min(2, 'Enter 2-12 character warehouse code')
+    .max(12)
+    .regex(/^[A-Za-z0-9-]+$/, 'Use letters, numbers or hyphens only'),
+  name: z.string().trim().min(2, 'Enter warehouse name').max(60),
+  subtitle: z.string().trim().max(100).optional(),
+  capacityBins: z.number().int().min(15).max(500).default(120),
+  accentColor: z
+    .string()
+    .regex(/^#[0-9A-Fa-f]{6}$/)
+    .optional(),
+});
+
+export interface Warehouse {
+  id: GodamId;
+  code: string;
+  name: string;
+  subtitle: string;
+  accentColor: string;
+  capacityBins: number;
+  cols: number;
+}
+
+export const UpdateProductPricingSchema = z.object({
+  productId: z.string().min(1, 'Select a product'),
+  avgCost: z.number().nonnegative('Cost cannot be negative').max(10000000),
+  sellPrice: z.number().positive('Sell rate must be positive').max(10000000),
+});
 
 export const CreateProductSchema = z.object({
   sku: z.string().trim().min(2, 'Enter SKU code').max(32),
@@ -473,9 +516,20 @@ const BackupShiftSchema = z.object({
   note: z.string().default(''),
 });
 
+const BackupWarehouseSchema = z.object({
+  id: GodamIdSchema,
+  code: z.string().min(1).max(16),
+  name: z.string().min(1).max(60),
+  subtitle: z.string().default(''),
+  accentColor: z.string().default('#181b20'),
+  capacityBins: z.number().int().min(15).max(500).default(120),
+  cols: z.number().int().min(5).max(30).default(15),
+});
+
 export const FullErpBackupSchema = z.object({
   system: z.string().optional(),
   exportedAt: z.string().optional(),
+  warehouses: z.array(BackupWarehouseSchema).max(100).optional(),
   products: z.array(BackupProductSchema).max(5000),
   customers: z.array(BackupCustomerSchema).max(5000),
   suppliers: z.array(BackupSupplierSchema).max(1000).default([]),

@@ -1,14 +1,14 @@
 import React from 'react';
 import { MagnifyingGlass, Plus, Receipt, Trash, Warning } from '@phosphor-icons/react';
 import {
-  GODAM_IDS,
-  GodamId,
   Customer,
+  GodamId,
   Product,
   UnitMode,
+  Warehouse,
 } from '../../schemas/erpSchemas';
 import type { LineAmountResult } from '../../engine/costing';
-import type { GodamAvailabilityCheck } from '../../engine/inventory';
+import { pickBestGodam, type GodamAvailabilityCheck } from '../../engine/inventory';
 
 export interface DraftLine {
   key: string;
@@ -30,6 +30,7 @@ export interface LineCalculationRow {
 interface InvoiceBuilderTabProps {
   builderFormRef: React.RefObject<HTMLFormElement | null>;
   builderCustomerRef: React.RefObject<HTMLSelectElement | null>;
+  warehouses: Warehouse[];
   products: Product[];
   customers: Customer[];
   customerId: string;
@@ -62,6 +63,7 @@ interface InvoiceBuilderTabProps {
 export const InvoiceBuilderTab: React.FC<InvoiceBuilderTabProps> = ({
   builderFormRef,
   builderCustomerRef,
+  warehouses,
   products,
   customers,
   customerId,
@@ -244,6 +246,7 @@ export const InvoiceBuilderTab: React.FC<InvoiceBuilderTabProps> = ({
                       if (nextProd) {
                         onUpdateLine(line.key, {
                           productId: nextProd.id,
+                          godam: pickBestGodam(nextProd, warehouses),
                           unitMode: nextProd.unitMode,
                           sellRate: nextProd.sellPrice,
                           weightKg: nextProd.kgPerPc * line.qty,
@@ -269,9 +272,9 @@ export const InvoiceBuilderTab: React.FC<InvoiceBuilderTabProps> = ({
                     onChange={(e) => onUpdateLine(line.key, { godam: e.target.value as GodamId })}
                     className="w-full px-2.5 py-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
                   >
-                    {GODAM_IDS.map((g) => (
-                      <option key={g} value={g}>
-                        {g} ({prod?.stockByGodam[g] ?? 0})
+                    {warehouses.map((w) => (
+                      <option key={w.id} value={w.id}>
+                        {w.code} · {w.name} ({prod?.stockByGodam[w.id] ?? 0})
                       </option>
                     ))}
                   </select>
@@ -422,8 +425,7 @@ export const InvoiceBuilderTab: React.FC<InvoiceBuilderTabProps> = ({
                     </div>
                   ) : (
                     <div className="pl-5 text-[11px] text-[var(--brand-crimson)]">
-                      Zero stock remaining across G1–G5 for this SKU. Reduce quantity or record a
-                      stock intake batch first.
+                      Zero stock remaining across all {warehouses.length} warehouses for this SKU. Reduce quantity or record a stock intake batch first.
                     </div>
                   )}
                 </div>
@@ -479,7 +481,7 @@ export const InvoiceBuilderTab: React.FC<InvoiceBuilderTabProps> = ({
         </h3>
         <p className="text-[12px] text-[var(--text-muted)] leading-relaxed">
           Every bill locks live Weighted Average Cost automatically and checks your selected Karachi
-          store (G1–G5), offering 1-click switch or split if stock is in another godam.
+          warehouse, offering 1-click switch or split if stock is in another warehouse.
         </p>
         <div className="space-y-2 text-[12px] pt-2 border-t border-[var(--border-subtle)]">
           <div className="flex justify-between">

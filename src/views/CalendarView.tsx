@@ -238,7 +238,7 @@ export const CalendarView: React.FC<{
             Calendar
           </h1>
           <p className="text-[13px] text-[var(--text-muted)] mt-0.5">
-            Invoices due, inbound G1–G5 containers, khata collections &amp; FBR tax dates on one schedule
+            Invoices due, inbound warehouse shipments, khata collections &amp; FBR tax dates on one schedule
           </p>
         </div>
 

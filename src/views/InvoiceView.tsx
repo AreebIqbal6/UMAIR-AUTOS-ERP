@@ -3,7 +3,7 @@ import { DownloadSimple, Plus } from '@phosphor-icons/react';
 import { GodamId, Invoice } from '../schemas/erpSchemas';
 import { useErpStore } from '../store/useErpStore';
 import { computeLineAmounts } from '../engine/costing';
-import { checkGodamStockAvailability } from '../engine/inventory';
+import { checkGodamStockAvailability, pickBestGodam } from '../engine/inventory';
 import { computeCustomerBalance } from '../engine/ledger';
 import { computeInvoiceAgingSummary } from '../engine/analytics';
 import { SlidingTabs } from '../components/SlidingTabs';
@@ -22,6 +22,7 @@ export const InvoiceView: React.FC<{
   onShowToast: (msg: string) => void;
 }> = ({ initialTab = 'desk', initialInvoiceId, onShowToast }) => {
   const {
+    warehouses,
     products,
     customers,
     suppliers,
@@ -48,6 +49,8 @@ export const InvoiceView: React.FC<{
   const builderFormRef = useRef<HTMLFormElement>(null);
   const builderCustomerRef = useRef<HTMLSelectElement>(null);
 
+  const warehouseIds = useMemo(() => warehouses.map((w) => w.id), [warehouses]);
+
   const firstProd = products[0];
   const [customerId, setCustomerId] = useState(customers[1]?.id ?? customers[0]?.id ?? '');
   const [paymentMethod, setPaymentMethod] = useState<'Cash' | 'Bank' | 'Credit'>('Cash');
@@ -60,7 +63,7 @@ export const InvoiceView: React.FC<{
     {
       key: 'l-1',
       productId: firstProd?.id ?? '',
-      godam: 'G1',
+      godam: pickBestGodam(firstProd, warehouses),
       unitMode: firstProd?.unitMode ?? 'pc',
       qty: 2,
       weightKg: firstProd ? firstProd.kgPerPc * 2 : 0,
@@ -102,7 +105,9 @@ export const InvoiceView: React.FC<{
     () =>
       lines.map((line) => {
         const prod = products.find((p) => p.id === line.productId);
-        const availability = prod ? checkGodamStockAvailability(prod, line.godam, line.qty) : null;
+        const availability = prod
+          ? checkGodamStockAvailability(prod, line.godam, line.qty, warehouseIds)
+          : null;
         const amounts = computeLineAmounts({
           unitMode: line.unitMode,
           qty: line.qty,
@@ -112,7 +117,7 @@ export const InvoiceView: React.FC<{
         });
         return { line, prod, availability, amounts };
       }),
-    [lines, products]
+    [lines, products, warehouseIds]
   );
 
   const hasInsufficientGodamLine = lineCalculations.some(
@@ -146,14 +151,14 @@ export const InvoiceView: React.FC<{
       {
         key: `l-${Date.now()}`,
         productId: p.id,
-        godam: 'G1',
+        godam: pickBestGodam(p, warehouses),
         unitMode: p.unitMode,
         qty: 1,
         weightKg: p.kgPerPc,
         sellRate: p.sellPrice,
       },
     ]);
-  }, [products]);
+  }, [products, warehouses]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -288,7 +293,7 @@ export const InvoiceView: React.FC<{
         {
           key: `l-${Date.now()}`,
           productId: match.id,
-          godam: 'G1',
+          godam: pickBestGodam(match, warehouses),
           unitMode: match.unitMode,
           qty: 1,
           weightKg: match.kgPerPc,
@@ -347,6 +352,7 @@ export const InvoiceView: React.FC<{
   const handleExportExcel = async () => {
     const { exportErpWorkbookExcel } = await import('../utils/exportExcel');
     await exportErpWorkbookExcel({
+      warehouses,
       products,
       customers,
       suppliers,
@@ -387,7 +393,7 @@ export const InvoiceView: React.FC<{
             Bills &amp; Invoices
           </h1>
           <p className="text-[13px] text-[var(--text-muted)] mt-0.5">
-            Fast counter billing (per piece or per kg), Karachi G1–G5 stock checks &amp; customer credit
+            Fast counter billing (per piece or per kg), {warehouses.length}-warehouse Karachi stock checks &amp; customer credit
           </p>
         </div>
 
@@ -536,6 +542,7 @@ export const InvoiceView: React.FC<{
         <InvoiceBuilderTab
           builderFormRef={builderFormRef}
           builderCustomerRef={builderCustomerRef}
+          warehouses={warehouses}
           products={products}
           customers={customers}
           customerId={customerId}

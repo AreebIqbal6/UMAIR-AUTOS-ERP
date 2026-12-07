@@ -107,6 +107,17 @@ export const ownerAlerts = pgTable(
 // 3. Multi-Godam Catalog, Stock Matrix & Weighted Average Costing
 // ---------------------------------------------------------------------------
 
+export const warehouses = pgTable('warehouses', {
+  id: text('id').primaryKey(),
+  code: text('code').notNull().unique(),
+  name: text('name').notNull(),
+  subtitle: text('subtitle').notNull().default(''),
+  accentColor: text('accent_color').notNull().default('#181b20'),
+  capacityBins: integer('capacity_bins').notNull().default(120),
+  cols: integer('cols').notNull().default(15),
+  createdAt: timestamp('created_at').notNull().defaultNow(),
+});
+
 export const products = pgTable(
   'products',
   {

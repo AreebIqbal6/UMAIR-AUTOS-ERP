@@ -14,7 +14,7 @@ import { useErpStore } from '../store/useErpStore';
 import { getStockValuation, getTotalStock } from '../engine/inventory';
 import { computeCashDrawerSummary, computeCustomerBalance } from '../engine/ledger';
 import { computeMonthlySummary, computeReceivablesHealth } from '../engine/analytics';
-import { GODAMS_META, YEARLY_REVENUE_SERIES } from '../data/seedData';
+import { YEARLY_REVENUE_SERIES } from '../data/seedData';
 import { CashFlowBars, RevenueCostSpline } from '../components/Charts';
 import { DispatchActivityHeatmap } from '../components/ActivityDotMatrix';
 import { SlidingTabs } from '../components/SlidingTabs';
@@ -47,6 +47,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onOpenTransfer,
 }) => {
   const {
+    warehouses,
     products,
     customers,
     suppliers,
@@ -63,7 +64,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [horizon, setHorizon] = useState<HorizonMode>('12m');
   const [checkedTasks, setCheckedTasks] = useState<Record<string, boolean>>({});
 
-  const valuation = useMemo(() => getStockValuation(products), [products]);
+  const warehouseIds = useMemo(() => warehouses.map((w) => w.id), [warehouses]);
+  const valuation = useMemo(
+    () => getStockValuation(products, warehouseIds),
+    [products, warehouseIds]
+  );
   const drawer = useMemo(
     () => computeCashDrawerSummary(openingCash, openingBank, ledgerEntries, expenses),
     [openingCash, openingBank, ledgerEntries, expenses]
@@ -196,11 +201,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         sub:
           openInbounds.length > 0
             ? `${openInbounds[0].qty} units arriving ${openInbounds[0].etaDate}`
-            : `${valuation.totalUnits} units total across G1–G5`,
+            : `${valuation.totalUnits} units total across ${warehouses.length} warehouses`,
         nav: (openInbounds.length > 0 ? 'calendar' : 'stock') as MainNavId,
       },
     ],
-    [openPartyBalances, pendingApprovals.length, pendingApprovalSum, openInbounds, lowStockSkus.length, valuation.totalUnits]
+    [openPartyBalances, pendingApprovals.length, pendingApprovalSum, openInbounds, lowStockSkus.length, valuation.totalUnits, warehouses.length]
   );
 
   // Semicircular SVG geometry for Receivables Health
@@ -259,7 +264,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         <div className="relative z-10 flex flex-col sm:flex-row sm:items-start justify-between gap-4 mb-4">
           <div>
             <div className="text-[10.5px] font-bold uppercase tracking-[0.08em] text-[var(--text-muted)]">
-              TOTAL SALES &amp; COLLECTIONS · KARACHI GODAMS G1–G5
+              TOTAL SALES &amp; COLLECTIONS · KARACHI {warehouses.length} WAREHOUSES
             </div>
             <div className="flex flex-wrap items-baseline gap-3 mt-1">
               <div className="text-[30px] sm:text-[34px] font-bold tracking-[-0.03em] text-[var(--text-primary)] tabular-nums leading-none">
@@ -287,11 +292,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <RevenueCostSpline data={chartSeries} height={200} maxY={1400} />
         </div>
 
-        {/* Integrated 5-Godam Capacity & Units Strip */}
-        <div className="relative z-10 grid grid-cols-2 sm:grid-cols-5 gap-2 pt-4 mt-3 border-t border-[var(--border-subtle)]">
+        {/* Integrated Dynamic Warehouse Capacity & Units Strip */}
+        <div className="relative z-10 grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2 pt-4 mt-3 border-t border-[var(--border-subtle)]">
           {valuation.byGodam.map((g) => {
-            const meta = GODAMS_META.find((m) => m.id === g.godam);
-            const shortLoc = meta?.name.split('·')[1]?.trim() ?? g.godam;
+            const meta = warehouses.find((m) => m.id === g.godam);
+            const shortLoc = meta?.name ?? g.godam;
             return (
               <button
                 key={g.godam}
@@ -529,7 +534,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               Rs {inboundValue.toLocaleString()}
             </div>
             <div className="text-[11px] text-[var(--text-muted)] tabular-nums mt-0.5">
-              {openInbounds.length} shipments en route to G1–G5
+              {openInbounds.length} shipments en route to warehouses
             </div>
           </div>
         </article>

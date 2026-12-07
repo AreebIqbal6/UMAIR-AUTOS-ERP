@@ -14,9 +14,11 @@ import {
   ownerAlerts,
   products,
   shifts,
+  warehouses,
 } from '../db/schema';
 import {
   CreateInvoiceSchema,
+  CreateWarehouseSchema,
   ExpenseEntrySchema,
   OpeningStockUpdateSchema,
   PaymentEntrySchema,
@@ -412,6 +414,53 @@ export function createErpApp() {
     });
 
     return c.json({ ok: true }, 200);
+  });
+
+  erp.post('/warehouses', requireRoles('owner', 'manager'), async (c) => {
+    const parsed = await parseBody(c.req.raw, CreateWarehouseSchema);
+    if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
+    const db = getDb();
+    if (!db) return c.json({ ok: false, error: 'Database unavailable' }, 503);
+
+    const actor = c.get('actor');
+    const code = parsed.data.code.toUpperCase();
+    const cols = parsed.data.capacityBins >= 200 ? 20 : 15;
+
+    await db.transaction(async (tx) => {
+      await tx
+        .insert(warehouses)
+        .values({
+          id: code,
+          code,
+          name: parsed.data.name,
+          subtitle: parsed.data.subtitle || `Karachi Warehouse · ${parsed.data.name}`,
+          accentColor: parsed.data.accentColor || '#0f2a4d',
+          capacityBins: parsed.data.capacityBins,
+          cols,
+        })
+        .onConflictDoUpdate({
+          target: warehouses.id,
+          set: {
+            name: parsed.data.name,
+            subtitle: parsed.data.subtitle || `Karachi Warehouse · ${parsed.data.name}`,
+            capacityBins: parsed.data.capacityBins,
+            cols,
+          },
+        });
+
+      await emitOwnerAlert(tx, {
+        category: 'device_activity',
+        severity: 'info',
+        deviceName: actor.deviceName,
+        actorRole: actor.role,
+        actorName: actor.userName,
+        title: `Warehouse registered · ${code}`,
+        detail: `${parsed.data.name} (${parsed.data.capacityBins} bays)`,
+        refId: code,
+      });
+    });
+
+    return c.json({ ok: true, id: code }, 201);
   });
 
   erp.post('/alerts/:id/read', requireRoles('owner', 'manager'), async (c) => {

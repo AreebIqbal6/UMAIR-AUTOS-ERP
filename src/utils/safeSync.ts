@@ -3,7 +3,14 @@ import { fetchApiHealth, postErpMutation } from '../lib/apiClient';
 
 export interface OfflineSyncMutation {
   id: string;
-  kind: 'INVOICE' | 'STOCK_INTAKE' | 'TRANSFER_GODAM' | 'PAYMENT' | 'EXPENSE' | 'SHIFT_CLOSE';
+  kind:
+    | 'INVOICE'
+    | 'STOCK_INTAKE'
+    | 'TRANSFER_GODAM'
+    | 'PAYMENT'
+    | 'EXPENSE'
+    | 'SHIFT_CLOSE'
+    | 'ADD_WAREHOUSE';
   summary: string;
   payload: Record<string, unknown>;
   createdAt: string;
@@ -73,6 +80,7 @@ const KIND_ENDPOINT_MAP: Record<
   | '/api/erp/payments'
   | '/api/erp/expenses'
   | '/api/erp/shifts'
+  | '/api/erp/warehouses'
 > = {
   INVOICE: '/api/erp/invoices',
   STOCK_INTAKE: '/api/erp/intake',
@@ -80,6 +88,7 @@ const KIND_ENDPOINT_MAP: Record<
   PAYMENT: '/api/erp/payments',
   EXPENSE: '/api/erp/expenses',
   SHIFT_CLOSE: '/api/erp/shifts',
+  ADD_WAREHOUSE: '/api/erp/warehouses',
 };
 
 async function performFlush(): Promise<{

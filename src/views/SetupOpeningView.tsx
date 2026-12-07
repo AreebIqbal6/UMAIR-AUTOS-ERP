@@ -11,7 +11,7 @@ import {
   SlidersHorizontal,
   UploadSimple,
 } from '@phosphor-icons/react';
-import { GODAM_IDS, GodamId, OPERATOR_ROLES, OperatorRole } from '../schemas/erpSchemas';
+import { GodamId, OPERATOR_ROLES, OperatorRole } from '../schemas/erpSchemas';
 import { useErpStore } from '../store/useErpStore';
 import { fetchApiHealth } from '../lib/apiClient';
 import { clearSyncQueue } from '../utils/safeSync';
@@ -31,6 +31,7 @@ export const SetupOpeningView: React.FC<{
   cloudRoleLocked?: boolean;
 }> = ({ onShowToast, cloudRoleLocked = false }) => {
   const {
+    warehouses,
     products,
     customers,
     suppliers,
@@ -69,10 +70,11 @@ export const SetupOpeningView: React.FC<{
   const [payable, setPayable] = useState(String(openingPayable));
   const [date, setDate] = useState(startDate);
   const [terminalInput, setTerminalInput] = useState(deviceName);
+  const defaultWh = warehouses[0]?.id ?? '1FA';
   const [openingProdId, setOpeningProdId] = useState(products[0]?.id ?? '');
-  const [openingGodam, setOpeningGodam] = useState<GodamId>('G1');
+  const [openingGodam, setOpeningGodam] = useState<GodamId>(defaultWh);
   const [openingQty, setOpeningQty] = useState(
-    String(products[0]?.stockByGodam.G1 ?? 0)
+    String(products[0]?.stockByGodam[defaultWh] ?? 0)
   );
   const [openingCost, setOpeningCost] = useState(String(products[0]?.avgCost ?? 0));
   const [snapshots, setSnapshots] = useState<BackupSnapshotRecord[]>([]);
@@ -253,7 +255,7 @@ export const SetupOpeningView: React.FC<{
                 ))}
               </select>
               <select
-                aria-label="Handover Godam"
+                aria-label="Handover Warehouse"
                 value={openingGodam}
                 onChange={(e) => {
                   const g = e.target.value as GodamId;
@@ -263,9 +265,9 @@ export const SetupOpeningView: React.FC<{
                 }}
                 className="px-2.5 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
               >
-                {GODAM_IDS.map((g) => (
-                  <option key={g} value={g}>
-                    {g}
+                {warehouses.map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {w.code} · {w.name}
                   </option>
                 ))}
               </select>
@@ -414,6 +416,7 @@ export const SetupOpeningView: React.FC<{
               type="button"
               onClick={() => {
                 downloadFullErpJsonBackup({
+                  warehouses,
                   products,
                   customers,
                   suppliers,

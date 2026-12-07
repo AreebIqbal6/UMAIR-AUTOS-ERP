@@ -5,8 +5,10 @@ import {
   filterProducts,
   getStockValuation,
   getTotalStock,
+  pickBestGodam,
   planGodamFulfillment,
 } from './inventory';
+import { CATALOG_EXPECTED_TOTALS } from '../data/inventoryCatalog';
 import {
   computeCashDrawerSummary,
   computeCustomerBalance,
@@ -485,11 +487,14 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
     store.resetDemoData();
     store.setDeviceName('Godam Counter Tablet');
 
-    const targetSku = useErpStore.getState().products[0];
-    const g1Qty = targetSku.stockByGodam.G1;
+    const targetSku = useErpStore
+      .getState()
+      .products.find((p) => Object.values(p.stockByGodam).some((q) => q >= 2))!;
+    const activeGodam = pickBestGodam(targetSku, useErpStore.getState().warehouses);
+    const g1Qty = targetSku.stockByGodam[activeGodam];
     const customer = useErpStore.getState().customers.find((c) => !c.isWalking)!;
 
-    // Request more than G1 has -> must return strict error and offer alternate Godam
+    // Request more than activeGodam has -> must return strict error and offer alternate Warehouse
     const blocked = useErpStore.getState().createInvoice({
       customerId: customer.id,
       paymentMethod: 'Credit',
@@ -499,7 +504,7 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
       lines: [
         {
           productId: targetSku.id,
-          godam: 'G1',
+          godam: activeGodam,
           unitMode: targetSku.unitMode,
           qty: g1Qty + 1,
           weightKg: targetSku.kgPerPc * (g1Qty + 1),
@@ -509,10 +514,10 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
     });
     expect(blocked.ok).toBe(false);
     if (!blocked.ok) {
-      expect(blocked.error).toContain('Insufficient stock in G1');
+      expect(blocked.error).toContain(`Insufficient stock in ${activeGodam}`);
     }
 
-    // Valid invoice inside G1 -> creates Credit bill with dueDate and Owner Alert tagged with deviceName
+    // Valid invoice inside activeGodam -> creates Credit bill with dueDate and Owner Alert tagged with deviceName
     const created = useErpStore.getState().createInvoice({
       customerId: customer.id,
       paymentMethod: 'Credit',
@@ -522,7 +527,7 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
       lines: [
         {
           productId: targetSku.id,
-          godam: 'G1',
+          godam: activeGodam,
           unitMode: targetSku.unitMode,
           qty: 1,
           weightKg: targetSku.kgPerPc,
@@ -592,15 +597,17 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
     expect(afterDue.overdueCount).toBe(1);
     expect(afterDue.invoiceStatuses['INV-TEST-DUE'].status).toBe('overdue');
 
-    // Opening stock handover per SKU/Godam
+    // Opening stock handover per SKU/Warehouse
     const handoverRes = useErpStore.getState().setOpeningStockForSku({
       productId: targetSku.id,
-      godam: 'G4',
+      godam: 'GSA',
       qty: 19,
       avgCost: 47500,
     });
     expect(handoverRes.ok).toBe(true);
-    expect(useErpStore.getState().products[0].stockByGodam.G4).toBe(19);
+    expect(
+      useErpStore.getState().products.find((p) => p.id === targetSku.id)?.stockByGodam.GSA
+    ).toBe(19);
   });
 
   it('serves Hono API health, blocks unauthorized cron scans, and handles unprovisioned Postgres cleanly', async () => {
@@ -694,11 +701,14 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
   it('blocks multi-line same-SKU oversells and enforces integer qty & dueDate >= date', () => {
     const store = useErpStore.getState();
     store.resetDemoData();
-    const prod = useErpStore.getState().products[0];
+    const prod = useErpStore
+      .getState()
+      .products.find((p) => Object.values(p.stockByGodam).some((q) => q >= 2))!;
+    const activeGodam = pickBestGodam(prod, useErpStore.getState().warehouses);
     const cust = useErpStore.getState().customers.find((c) => !c.isWalking)!;
-    const g1Qty = prod.stockByGodam.G1;
+    const g1Qty = prod.stockByGodam[activeGodam];
 
-    // Two lines in the same bill for the same SKU in G1 summing > g1Qty
+    // Two lines in the same bill for the same SKU in activeGodam summing > g1Qty
     const oversellRes = useErpStore.getState().createInvoice({
       customerId: cust.id,
       paymentMethod: 'Credit',
@@ -708,7 +718,7 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
       lines: [
         {
           productId: prod.id,
-          godam: 'G1',
+          godam: activeGodam,
           unitMode: prod.unitMode,
           qty: Math.max(1, g1Qty - 1),
           weightKg: prod.kgPerPc,
@@ -716,7 +726,7 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
         },
         {
           productId: prod.id,
-          godam: 'G1',
+          godam: activeGodam,
           unitMode: prod.unitMode,
           qty: 2,
           weightKg: prod.kgPerPc * 2,
@@ -825,5 +835,91 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
     expect(q.some((m) => m.summary === 'EXP-CONC')).toBe(true);
     expect(flushRes.remaining).toBeGreaterThanOrEqual(1);
     await clearSyncQueue();
+  });
+
+  it('loads all 7 Karachi warehouses with exact stock-sheet totals and ready ground shops', () => {
+    const store = useErpStore.getState();
+    store.resetDemoData();
+    const { warehouses, products } = useErpStore.getState();
+
+    expect(warehouses.map((w) => w.id)).toEqual(['1FA', '1FB', 'BSM', 'GSA', 'GSB', 'GSC', 'KRG']);
+    expect(products.length).toBeGreaterThan(300);
+
+    const val = getStockValuation(
+      products,
+      warehouses.map((w) => w.id)
+    );
+    for (const row of val.byGodam) {
+      expect(row.units).toBe(CATALOG_EXPECTED_TOTALS[row.godam] ?? 0);
+    }
+    expect(val.byGodam.find((g) => g.godam === 'GSA')?.units).toBe(0);
+    expect(val.byGodam.find((g) => g.godam === 'GSB')?.units).toBe(0);
+    expect(val.byGodam.find((g) => g.godam === 'GSC')?.units).toBe(0);
+  });
+
+  it('supports adding dynamic warehouses, receiving stock, transferring, and editing SKU pricing', () => {
+    const store = useErpStore.getState();
+    store.resetDemoData();
+
+    const addWhRes = store.addWarehouse({
+      code: 'w8',
+      name: 'Shershah Yard',
+      subtitle: 'Plot 14 Heavy Stock',
+      capacityBins: 100,
+    });
+    expect(addWhRes.ok).toBe(true);
+    expect(useErpStore.getState().warehouses.some((w) => w.id === 'W8')).toBe(true);
+
+    // Reject duplicate warehouse code
+    const dupWhRes = useErpStore.getState().addWarehouse({
+      code: 'W8',
+      name: 'Duplicate Yard',
+    });
+    expect(dupWhRes.ok).toBe(false);
+
+    // Intake + Transfer into W8 works end to end
+    const targetSku = useErpStore
+      .getState()
+      .products.find((p) => (p.stockByGodam['1FA'] || 0) >= 2)!;
+    const intakeRes = useErpStore.getState().addStockIntake({
+      productId: targetSku.id,
+      godam: 'W8',
+      qty: 4,
+      unitCost: targetSku.avgCost,
+      date: '2026-12-07',
+    });
+    expect(intakeRes.ok).toBe(true);
+    expect(
+      useErpStore.getState().products.find((p) => p.id === targetSku.id)?.stockByGodam.W8
+    ).toBe(4);
+
+    const trfRes = useErpStore.getState().transferStock({
+      productId: targetSku.id,
+      fromGodam: '1FA',
+      toGodam: 'W8',
+      qty: 1,
+    });
+    expect(trfRes.ok).toBe(true);
+    expect(
+      useErpStore.getState().products.find((p) => p.id === targetSku.id)?.stockByGodam.W8
+    ).toBe(5);
+
+    // Update placeholder pricing on any SKU
+    const priceRes = useErpStore.getState().updateProductPricing({
+      productId: targetSku.id,
+      avgCost: 48500,
+      sellPrice: 56000,
+    });
+    expect(priceRes.ok).toBe(true);
+    const updatedProd = useErpStore.getState().products.find((p) => p.id === targetSku.id)!;
+    expect(updatedProd.avgCost).toBe(48500);
+    expect(updatedProd.sellPrice).toBe(56000);
+
+    const badPriceRes = useErpStore.getState().updateProductPricing({
+      productId: targetSku.id,
+      avgCost: 1000,
+      sellPrice: 0,
+    });
+    expect(badPriceRes.ok).toBe(false);
   });
 });

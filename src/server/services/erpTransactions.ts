@@ -18,11 +18,12 @@ import {
   shifts,
   stockBatches,
   suppliers,
+  warehouses,
 } from '../../db/schema';
+import { INITIAL_WAREHOUSES } from '../../data/inventoryCatalog';
 import { computeLineAmounts, computeWeightedAverageCost } from '../../engine/costing';
 import { computeInvoiceAgingSummary } from '../../engine/analytics';
 import {
-  GODAM_IDS,
   GodamId,
   InvoiceLine,
   OperatorRole,
@@ -51,6 +52,7 @@ export async function fetchBootstrapSnapshot(
 ) {
   const canViewCostAndOwnerData = actorRole === 'owner' || actorRole === 'manager';
   const [
+    warehouseRows,
     prodRows,
     stockRows,
     batchRows,
@@ -68,6 +70,7 @@ export async function fetchBootstrapSnapshot(
     alertRows,
     deviceRows,
   ] = await Promise.all([
+    db.select().from(warehouses),
     db.select().from(products),
     db.select().from(godamStock),
     db.select().from(stockBatches).orderBy(desc(stockBatches.createdAt)),
@@ -86,11 +89,26 @@ export async function fetchBootstrapSnapshot(
     db.select().from(deviceTerminals),
   ]);
 
+  const resolvedWarehouses =
+    warehouseRows.length > 0
+      ? warehouseRows.map((w) => ({
+          id: w.id,
+          code: w.code,
+          name: w.name,
+          subtitle: w.subtitle,
+          accentColor: w.accentColor,
+          capacityBins: w.capacityBins,
+          cols: w.cols,
+        }))
+      : INITIAL_WAREHOUSES;
+
   const hydratedProducts = prodRows.map((p) => {
-    const stockMap: Record<GodamId, number> = { G1: 0, G2: 0, G3: 0, G4: 0, G5: 0 };
+    const stockMap: Record<GodamId, number> = Object.fromEntries(
+      resolvedWarehouses.map((w) => [w.id, 0])
+    );
     for (const st of stockRows) {
-      if (st.productId === p.id && (GODAM_IDS as readonly string[]).includes(st.godamId)) {
-        stockMap[st.godamId as GodamId] = st.qty;
+      if (st.productId === p.id) {
+        stockMap[st.godamId] = st.qty;
       }
     }
     const batches = batchRows
@@ -142,6 +160,7 @@ export async function fetchBootstrapSnapshot(
   };
 
   return {
+    warehouses: resolvedWarehouses,
     products: hydratedProducts,
     customers: custRows,
     suppliers: supRows,
@@ -239,9 +258,7 @@ export async function txCreateInvoice(
       const rows = stockResult.rows as { id: string; godam_id: string; qty: number }[];
       const bayMap = new Map<GodamId, { stockRowId: string; qty: number }>();
       for (const r of rows) {
-        if ((GODAM_IDS as readonly string[]).includes(r.godam_id)) {
-          bayMap.set(r.godam_id as GodamId, { stockRowId: r.id, qty: Number(r.qty) });
-        }
+        bayMap.set(r.godam_id, { stockRowId: r.id, qty: Number(r.qty) });
       }
       lockedStockByProduct.set(pid, bayMap);
     }

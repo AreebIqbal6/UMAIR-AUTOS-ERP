@@ -49,7 +49,8 @@ export async function postErpMutation(
     | '/api/erp/transfer'
     | '/api/erp/payments'
     | '/api/erp/expenses'
-    | '/api/erp/shifts',
+    | '/api/erp/shifts'
+    | '/api/erp/warehouses',
   payload: Record<string, unknown>,
   idempotencyKey?: string
 ): Promise<{ ok: boolean; status: number }> {

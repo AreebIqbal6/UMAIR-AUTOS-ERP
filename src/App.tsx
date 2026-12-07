@@ -69,6 +69,7 @@ function resolveNavFromPath(pathname: string): MainNavId | '404' {
 
 export function App() {
   const {
+    warehouses,
     products,
     customers,
     ledgerEntries,
@@ -339,7 +340,7 @@ export function App() {
     approvals: { breadcrumbs: ['Umair Autos', 'Owner Sign-Off', 'Approvals'], title: 'Approvals' },
     calendar: { breadcrumbs: ['Umair Autos', 'Schedule', 'Calendar'], title: 'Payment & Stock Schedule' },
     invoices: { breadcrumbs: ['Umair Autos', 'Counter Billing', 'Bills'], title: 'Bills & Invoices' },
-    stock: { breadcrumbs: ['Umair Autos', 'Karachi Inventory', 'Godams G1–G5'], title: 'Stock & Godams' },
+    stock: { breadcrumbs: ['Umair Autos', 'Karachi Inventory', 'All Warehouses'], title: 'Stock & Warehouses' },
     ledgers: { breadcrumbs: ['Umair Autos', 'Customer & Supplier', 'Accounts'], title: 'Customer & Supplier Accounts' },
     cash: { breadcrumbs: ['Umair Autos', 'Shop Drawer', 'Cash & Expenses'], title: 'Cash & Expenses' },
     reporting: { breadcrumbs: ['Umair Autos', 'Profit & Sales', 'Reports'], title: 'Profit & Sales Reports' },
@@ -455,6 +456,7 @@ export function App() {
                   lowStockCount={lowStockCount}
                   totalUnits={totalUnits}
                   totalSkus={products.length}
+                  warehouseCount={warehouses.length}
                 />
               )}
 

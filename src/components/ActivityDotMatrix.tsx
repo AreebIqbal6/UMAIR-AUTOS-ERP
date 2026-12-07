@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { GODAM_IDS, type Invoice, type LedgerEntry, type Product } from '../schemas/erpSchemas';
+import type { Invoice, LedgerEntry, Product, Warehouse } from '../schemas/erpSchemas';
+import { useErpStore } from '../store/useErpStore';
 
 interface HeatmapCell {
   date: string;
@@ -97,28 +98,57 @@ export const DispatchActivityHeatmap: React.FC<{ invoices: Invoice[] }> = ({ inv
 };
 
 /**
- * 5-Square Per-SKU Godam Availability Heatstrip (G1..G5).
+ * Dynamic Per-SKU Warehouse Availability Heatstrip showing all warehouses with stock.
  */
-export const GodamFiveDotStrip: React.FC<{ product: Product }> = ({ product }) => {
+export const GodamFiveDotStrip: React.FC<{ product: Product; warehouses?: Warehouse[] }> = ({
+  product,
+  warehouses: warehousesProp,
+}) => {
+  const storeWarehouses = useErpStore((s) => s.warehouses);
+  const warehouses = warehousesProp ?? storeWarehouses;
   const lowPerBay = Math.max(1, Math.ceil(product.reorderPoint / 2));
 
+  const stockedWarehouses = warehouses.filter((w) => (product.stockByGodam[w.id] || 0) > 0);
+  const extraKeys = Object.keys(product.stockByGodam).filter(
+    (k) => (product.stockByGodam[k] || 0) > 0 && !warehouses.some((w) => w.id === k)
+  );
+  const entries = [
+    ...stockedWarehouses.map((w) => ({
+      id: w.id,
+      code: w.code,
+      label: `${w.name} (${w.code})`,
+      qty: product.stockByGodam[w.id] || 0,
+    })),
+    ...extraKeys.map((k) => ({
+      id: k,
+      code: k,
+      label: k,
+      qty: product.stockByGodam[k] || 0,
+    })),
+  ];
+
+  if (entries.length === 0) {
+    return (
+      <span className="inline-flex items-center px-2 py-0.5 rounded-[4px] bg-[var(--bg-surface-muted)] text-[10px] font-semibold text-[var(--text-muted)]">
+        Out of stock
+      </span>
+    );
+  }
+
   return (
-    <div className="inline-flex items-center gap-1" aria-label="Stock spread G1 to G5">
-      {GODAM_IDS.map((g) => {
-        const qty = product.stockByGodam[g] || 0;
+    <div className="inline-flex flex-wrap items-center gap-1" aria-label="Stock spread across warehouses">
+      {entries.map((entry) => {
         const tone =
-          qty === 0
-            ? 'bg-[var(--bg-surface-muted)] text-[var(--text-muted)]'
-            : qty <= lowPerBay
-              ? 'bg-[var(--accent-amber)]/20 text-[var(--accent-amber)] border border-[var(--accent-amber)]/40'
-              : 'bg-[var(--accent-emerald)]/15 text-[var(--accent-emerald)] border border-[var(--accent-emerald)]/35';
+          entry.qty <= lowPerBay
+            ? 'bg-[var(--accent-amber)]/20 text-[var(--accent-amber)] border border-[var(--accent-amber)]/40'
+            : 'bg-[var(--accent-emerald)]/15 text-[var(--accent-emerald)] border border-[var(--accent-emerald)]/35';
         return (
           <span
-            key={g}
-            title={`${g}: ${qty} pcs`}
+            key={entry.id}
+            title={`${entry.label}: ${entry.qty} pcs`}
             className={`px-1.5 py-0.5 rounded-[4px] text-[10px] font-bold tabular-nums leading-none ${tone}`}
           >
-            {g}:{qty}
+            {entry.code}:{entry.qty}
           </span>
         );
       })}

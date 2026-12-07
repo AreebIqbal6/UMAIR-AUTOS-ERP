@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Keyboard, MagnifyingGlass, X } from '@phosphor-icons/react';
-import { GODAM_IDS, GodamId } from '../schemas/erpSchemas';
+import { GodamId } from '../schemas/erpSchemas';
+import { pickBestGodam } from '../engine/inventory';
 import { useErpStore } from '../store/useErpStore';
 import { KEYBOARD_SHORTCUT_GROUPS } from '../utils/keyboard';
 import { MainNavId } from './TopNav';
@@ -38,14 +39,21 @@ export const AppModals: React.FC<AppModalsProps> = ({
   onOpenPartyLedger,
   onShowToast,
 }) => {
-  const { products, customers, invoices, transferStock } = useErpStore();
+  const { warehouses, products, customers, invoices, transferStock } = useErpStore();
   const [query, setQuery] = useState('');
   const [activeIdx, setActiveIdx] = useState(0);
   const [selectedProdOverride, setSelectedProdOverride] = useState<string>('');
   const productId = selectedProdOverride || transferProductId || products[0]?.id || '';
   const selectedProd = products.find((p) => p.id === productId);
-  const [fromGodam, setFromGodam] = useState<GodamId>('G3');
-  const [toGodam, setToGodam] = useState<GodamId>('G1');
+  const [fromGodamOverride, setFromGodamOverride] = useState<GodamId>('');
+  const [toGodamOverride, setToGodamOverride] = useState<GodamId>('');
+  const fromGodam = fromGodamOverride || pickBestGodam(selectedProd, warehouses);
+  const toGodam =
+    toGodamOverride ||
+    warehouses.find((w) => w.id === 'GSA' && w.id !== fromGodam)?.id ||
+    warehouses.find((w) => w.id !== fromGodam)?.id ||
+    warehouses[0]?.id ||
+    'GSA';
   const [qty, setQty] = useState('2');
   const searchInputRef = useRef<HTMLInputElement>(null);
 
@@ -87,7 +95,7 @@ export const AppModals: React.FC<AppModalsProps> = ({
       {
         id: 'act-calendar',
         title: 'Plant Calendar & Inbound ETAs',
-        subtitle: 'Invoices due, G1–G5 arriving shipments & tax dates',
+        subtitle: `Invoices due, ${warehouses.length}-warehouse arriving shipments & tax dates`,
         badge: 'Calendar',
         badgeColor: 'text-[var(--accent-blue)]',
         shortcut: 'Alt+3',
@@ -110,8 +118,8 @@ export const AppModals: React.FC<AppModalsProps> = ({
       },
       {
         id: 'act-stock',
-        title: 'Godams G1–G5 & Stock Valuation',
-        subtitle: 'Weighted avg cost, search, filter & quick transfers',
+        title: `${warehouses.length} Warehouses & Stock Valuation`,
+        subtitle: 'Weighted avg cost, search, filter, rate edit & transfers',
         badge: 'Stock',
         badgeColor: 'text-[var(--accent-blue)]',
         shortcut: 'Alt+5',
@@ -226,7 +234,7 @@ export const AppModals: React.FC<AppModalsProps> = ({
       .forEach((a) => out.push(a));
 
     return out;
-  }, [query, products, customers, invoices, onQuickInvoice, onNavigate, onOpenInvoice, onOpenPartyLedger, onClose]);
+  }, [query, products, customers, invoices, warehouses.length, onQuickInvoice, onNavigate, onOpenInvoice, onOpenPartyLedger, onClose]);
 
   const clampedIdx =
     commandResults.length === 0 ? 0 : Math.min(activeIdx, commandResults.length - 1);
@@ -426,7 +434,7 @@ export const AppModals: React.FC<AppModalsProps> = ({
           >
             <div className="flex items-center justify-between">
               <h3 className="text-[15px] font-semibold text-[var(--text-primary)]">
-                Transfer Stock Between Godams (G1–G5)
+                Transfer Stock Between Warehouses ({warehouses.length})
               </h3>
               <button
                 type="button"
@@ -446,7 +454,12 @@ export const AppModals: React.FC<AppModalsProps> = ({
                 <select
                   autoFocus
                   value={productId}
-                  onChange={(e) => setSelectedProdOverride(e.target.value)}
+                  onChange={(e) => {
+                    const nextId = e.target.value;
+                    setSelectedProdOverride(nextId);
+                    const nextProd = products.find((p) => p.id === nextId);
+                    setFromGodamOverride(pickBestGodam(nextProd, warehouses));
+                  }}
                   className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
                 >
                   {products.map((p) => (
@@ -460,16 +473,16 @@ export const AppModals: React.FC<AppModalsProps> = ({
               <div className="grid grid-cols-2 gap-3">
                 <label className="block">
                   <span className="block text-[11.5px] font-medium text-[var(--text-secondary)] mb-1">
-                    From Godam
+                    From Warehouse
                   </span>
                   <select
                     value={fromGodam}
-                    onChange={(e) => setFromGodam(e.target.value as GodamId)}
+                    onChange={(e) => setFromGodamOverride(e.target.value as GodamId)}
                     className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
                   >
-                    {GODAM_IDS.map((g) => (
-                      <option key={g} value={g}>
-                        {g} ({selectedProd?.stockByGodam[g] ?? 0} pcs)
+                    {warehouses.map((w) => (
+                      <option key={w.id} value={w.id}>
+                        {w.code} · {w.name} ({selectedProd?.stockByGodam[w.id] ?? 0} pcs)
                       </option>
                     ))}
                   </select>
@@ -477,16 +490,16 @@ export const AppModals: React.FC<AppModalsProps> = ({
 
                 <label className="block">
                   <span className="block text-[11.5px] font-medium text-[var(--text-secondary)] mb-1">
-                    To Godam
+                    To Warehouse
                   </span>
                   <select
                     value={toGodam}
-                    onChange={(e) => setToGodam(e.target.value as GodamId)}
+                    onChange={(e) => setToGodamOverride(e.target.value as GodamId)}
                     className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
                   >
-                    {GODAM_IDS.map((g) => (
-                      <option key={g} value={g}>
-                        {g} ({selectedProd?.stockByGodam[g] ?? 0} pcs)
+                    {warehouses.map((w) => (
+                      <option key={w.id} value={w.id}>
+                        {w.code} · {w.name} ({selectedProd?.stockByGodam[w.id] ?? 0} pcs)
                       </option>
                     ))}
                   </select>

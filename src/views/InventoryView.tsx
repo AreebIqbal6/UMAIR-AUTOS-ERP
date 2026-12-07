@@ -5,11 +5,12 @@ import {
   Cube,
   MagnifyingGlass,
   Package,
+  PencilSimple,
   Plus,
   Warning,
+  X,
 } from '@phosphor-icons/react';
 import {
-  GODAM_IDS,
   GodamId,
   PRODUCT_CATEGORIES,
   Product,
@@ -36,21 +37,27 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   onOpenTransfer,
   onShowToast,
 }) => {
-  const { products, addStockIntake, addProduct } = useErpStore();
+  const { warehouses, products, addStockIntake, addProduct, updateProductPricing } = useErpStore();
   const [subTab, setSubTab] = useState<'stock' | 'godams' | 'intake' | 'new-sku'>(initialSubTab);
+
+  // Quick Price Edit Modal state
+  const [editingPriceProduct, setEditingPriceProduct] = useState<Product | null>(null);
+  const [editCostInput, setEditCostInput] = useState('');
+  const [editSellInput, setEditSellInput] = useState('');
+  const [mobilePage, setMobilePage] = useState(0);
 
   // New Product form state
   const [sku, setSku] = useState('');
-  const [brand, setBrand] = useState('King');
+  const [brand, setBrand] = useState('Alpha');
   const [prodName, setProdName] = useState('');
   const [prodCategory, setProdCategory] = useState<ProductCategory>('Radiator');
   const [prodSize, setProdSize] = useState('');
-  const [prodRows, setProdRows] = useState('4 Row');
+  const [prodRows, setProdRows] = useState('5 Row');
   const [prodUnit, setProdUnit] = useState<UnitMode>('pc');
-  const [prodCost, setProdCost] = useState('45000');
-  const [prodSell, setProdSell] = useState('52000');
-  const [prodKgPerPc, setProdKgPerPc] = useState('12');
-  const [prodGodam, setProdGodam] = useState<GodamId>('G1');
+  const [prodCost, setProdCost] = useState('46000');
+  const [prodSell, setProdSell] = useState('53000');
+  const [prodKgPerPc, setProdKgPerPc] = useState('15');
+  const [prodGodam, setProdGodam] = useState<GodamId>(warehouses[0]?.id ?? '1FA');
   const [prodQty, setProdQty] = useState('5');
 
   // Filter criteria (Brand Name, Size, Categories, Godam)
@@ -80,19 +87,29 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
 
   // Batch intake form (maintains moving weighted average)
   const [intakeProductId, setIntakeProductId] = useState(products[0]?.id ?? '');
-  const [intakeGodam, setIntakeGodam] = useState<GodamId>('G1');
+  const [intakeGodam, setIntakeGodam] = useState<GodamId>(warehouses[0]?.id ?? '1FA');
   const [intakeQty, setIntakeQty] = useState('10');
-  const [intakeCost, setIntakeCost] = useState('52000');
+  const [intakeCost, setIntakeCost] = useState(String(products[0]?.avgCost ?? 46000));
   const [intakeDate, setIntakeDate] = useState(() => getKarachiTodayIso());
 
-  const valuation = useMemo(() => getStockValuation(products), [products]);
+  const warehouseIds = useMemo(() => warehouses.map((w) => w.id), [warehouses]);
+  const valuation = useMemo(
+    () => getStockValuation(products, warehouseIds),
+    [products, warehouseIds]
+  );
   const lowStockItems = useMemo(
     () => products.filter((p) => getTotalStock(p) <= p.reorderPoint),
     [products]
   );
 
-  const brands = useMemo(() => ['All', ...new Set(products.map((p) => p.brand))], [products]);
-  const sizes = useMemo(() => ['All', ...new Set(products.map((p) => p.size))], [products]);
+  const brands = useMemo(
+    () => ['All', ...[...new Set(products.map((p) => p.brand))].sort()],
+    [products]
+  );
+  const sizes = useMemo(
+    () => ['All', ...[...new Set(products.map((p) => p.size))].sort()],
+    [products]
+  );
 
   const filteredProducts = useMemo(
     () =>
@@ -104,6 +121,18 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
         godam: godamFilter,
       }),
     [products, search, brandFilter, categoryFilter, sizeFilter, godamFilter]
+  );
+
+  const mobilePageSize = 25;
+  const mobileTotalPages = Math.max(1, Math.ceil(filteredProducts.length / mobilePageSize));
+  const safeMobilePage = Math.min(mobilePage, mobileTotalPages - 1);
+  const paginatedMobileProducts = useMemo(
+    () =>
+      filteredProducts.slice(
+        safeMobilePage * mobilePageSize,
+        (safeMobilePage + 1) * mobilePageSize
+      ),
+    [filteredProducts, safeMobilePage]
   );
 
   const inventoryColumns = useMemo<ErpColumnDef<Product>[]>(
@@ -158,9 +187,9 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
       },
       {
         id: 'godams',
-        header: 'G1–G5 Bay Dots',
+        header: 'Warehouse Stock',
         enableSorting: false,
-        cell: ({ row }) => <GodamFiveDotStrip product={row.original} />,
+        cell: ({ row }) => <GodamFiveDotStrip product={row.original} warehouses={warehouses} />,
       },
       {
         id: 'totalStock',
@@ -206,6 +235,18 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
               </button>
               <button
                 type="button"
+                onClick={() => {
+                  setEditingPriceProduct(p);
+                  setEditCostInput(String(p.avgCost));
+                  setEditSellInput(String(p.sellPrice));
+                }}
+                className="px-2.5 py-1 rounded-full bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[10.5px] font-semibold text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] cursor-pointer inline-flex items-center gap-1"
+              >
+                <PencilSimple size={11} />
+                <span>Rate</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => onOpenTransfer(p.id)}
                 className="px-2.5 py-1 rounded-full bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[10.5px] font-semibold text-[var(--accent-blue)] hover:border-[var(--border-strong)] cursor-pointer"
               >
@@ -216,7 +257,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
         },
       },
     ],
-    [onOpenTransfer]
+    [onOpenTransfer, warehouses]
   );
 
   const handleIntakeSubmit = (e: React.FormEvent) => {
@@ -264,6 +305,22 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     }
   };
 
+  const handleSavePrice = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingPriceProduct) return;
+    const res = updateProductPricing({
+      productId: editingPriceProduct.id,
+      avgCost: Number(editCostInput),
+      sellPrice: Number(editSellInput),
+    });
+    if (res.ok) {
+      onShowToast(res.message);
+      setEditingPriceProduct(null);
+    } else {
+      onShowToast(res.error);
+    }
+  };
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -273,7 +330,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
           onChange={setSubTab}
           items={[
             { id: 'stock', label: 'Stock & Valuation' },
-            { id: 'godams', label: 'Godams (G1–G5)' },
+            { id: 'godams', label: `Warehouses (${warehouses.length})` },
             { id: 'intake', label: 'Purchase Intake' },
             { id: 'new-sku', label: '+ New SKU' },
           ]}
@@ -307,8 +364,8 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
             <h2 className="maxim-bar text-[16px] font-bold text-[var(--text-primary)]">
               Add New Radiator / Exchanger / Tank SKU
             </h2>
-            <p className="text-[12px] text-[var(--text-muted)] m-0 mt-1">
-              Supports King, Allwin, Force, Super Loads, Master, Fuji &amp; Aluminium radiators, tanks (per kg), and hose pipes across Karachi godams G1–G5.
+              <p className="text-[12px] text-[var(--text-muted)] m-0 mt-1">
+              Supports Alpha, Ravi, King, Super Tech, Fuji, Landhi Classic, Road &amp; Aluminium items across all {warehouses.length} Karachi warehouses.
             </p>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-[12.5px]">
@@ -412,14 +469,18 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
               />
             </label>
             <label className="block">
-              <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">Initial Godam · Qty</span>
+              <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">Initial Warehouse · Qty</span>
               <div className="flex gap-1.5">
                 <select
                   value={prodGodam}
                   onChange={(e) => setProdGodam(e.target.value as GodamId)}
                   className="px-2 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
                 >
-                  {GODAM_IDS.map((g) => <option key={g} value={g}>{g}</option>)}
+                  {warehouses.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.code} · {w.name}
+                    </option>
+                  ))}
                 </select>
                 <input
                   type="number"
@@ -485,16 +546,16 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
 
             <label className="block">
               <span className="block text-[11.5px] font-medium text-[var(--text-secondary)] mb-1">
-                Receiving Godam
+                Receiving Warehouse
               </span>
               <select
                 value={intakeGodam}
                 onChange={(e) => setIntakeGodam(e.target.value as GodamId)}
                 className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
               >
-                {GODAM_IDS.map((g) => (
-                  <option key={g} value={g}>
-                    {g}
+                {warehouses.map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {w.code} · {w.name}
                   </option>
                 ))}
               </select>
@@ -583,7 +644,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                 {valuation.totalUnits.toLocaleString()}
               </div>
               <span className="inline-flex w-fit items-center px-2.5 py-0.5 rounded-full bg-[var(--bg-kpi-accent-chip)] text-[10.5px] font-medium">
-                5 Godams (G1–G5)
+                {warehouses.length} Warehouses
               </span>
             </article>
 
@@ -615,8 +676,8 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                   />
                 ))}
               </div>
-              <div className="flex items-center justify-between text-[10.5px] text-[var(--text-muted)] tabular-nums">
-                {valuation.byCategory.map((c) => (
+              <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[10.5px] text-[var(--text-muted)] tabular-nums">
+                {valuation.byCategory.slice(0, 4).map((c) => (
                   <span key={c.category}>
                     {c.category} {c.pct}%
                   </span>
@@ -685,15 +746,18 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
               </select>
 
               <select
-                aria-label="Filter by godam"
+                aria-label="Filter by warehouse"
                 value={godamFilter}
-                onChange={(e) => setGodamFilter(e.target.value as GodamId | 'All')}
+                onChange={(e) => {
+                  setGodamFilter(e.target.value as GodamId | 'All');
+                  setMobilePage(0);
+                }}
                 className="px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
               >
-                <option value="All">Godam: All (G1–G5)</option>
-                {GODAM_IDS.map((g) => (
-                  <option key={g} value={g}>
-                    In {g} Only
+                <option value="All">Warehouse: All ({warehouses.length})</option>
+                {warehouses.map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {w.code} · {w.name}
                   </option>
                 ))}
               </select>
@@ -701,7 +765,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
 
             {/* Mobile Card List (< md) */}
             <div className="md:hidden space-y-2.5">
-              {filteredProducts.map((p) => {
+              {paginatedMobileProducts.map((p) => {
                 const total = getTotalStock(p);
                 const isLow = total <= p.reorderPoint;
                 return (
@@ -736,7 +800,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                         Sell Rs {p.sellPrice.toLocaleString()}/{p.unitMode}
                       </span>
                     </div>
-                    <GodamFiveDotStrip product={p} />
+                    <GodamFiveDotStrip product={p} warehouses={warehouses} />
                     <div className="flex items-center gap-2 pt-2 border-t border-[var(--border-subtle)]">
                       <button
                         type="button"
@@ -747,7 +811,18 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                         }}
                         className="flex-1 py-1.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[11px] font-semibold text-[var(--text-primary)] cursor-pointer"
                       >
-                        + Add Batch
+                        + Batch
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingPriceProduct(p);
+                          setEditCostInput(String(p.avgCost));
+                          setEditSellInput(String(p.sellPrice));
+                        }}
+                        className="flex-1 py-1.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[11px] font-semibold text-[var(--text-secondary)] cursor-pointer"
+                      >
+                        Edit Rate
                       </button>
                       <button
                         type="button"
@@ -760,6 +835,31 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                   </article>
                 );
               })}
+              {filteredProducts.length > mobilePageSize && (
+                <div className="flex items-center justify-between pt-2 text-[11.5px] text-[var(--text-muted)]">
+                  <span>
+                    Page {safeMobilePage + 1} / {mobileTotalPages} ({filteredProducts.length} SKUs)
+                  </span>
+                  <div className="flex gap-1.5">
+                    <button
+                      type="button"
+                      disabled={safeMobilePage === 0}
+                      onClick={() => setMobilePage((p) => Math.max(0, p - 1))}
+                      className="px-3 py-1 rounded-full border border-[var(--border-subtle)] disabled:opacity-40 cursor-pointer"
+                    >
+                      Prev
+                    </button>
+                    <button
+                      type="button"
+                      disabled={safeMobilePage >= mobileTotalPages - 1}
+                      onClick={() => setMobilePage((p) => Math.min(mobileTotalPages - 1, p + 1))}
+                      className="px-3 py-1 rounded-full border border-[var(--border-subtle)] disabled:opacity-40 cursor-pointer"
+                    >
+                      Next
+                    </button>
+                  </div>
+                </div>
+              )}
               {filteredProducts.length === 0 && (
                 <div className="py-6 text-center text-[12px] text-[var(--text-muted)]">
                   No products match the selected filter.
@@ -773,11 +873,89 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                 data={filteredProducts}
                 columns={inventoryColumns}
                 pageSize={25}
-                emptyMessage="No products match the selected Brand, Size, Category, or Godam filter."
+                emptyMessage="No products match the selected Brand, Size, Category, or Warehouse filter."
               />
             </div>
           </section>
         </>
+      )}
+
+      {editingPriceProduct && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/45 backdrop-blur-[3px]"
+          onClick={() => setEditingPriceProduct(null)}
+        >
+          <form
+            onSubmit={handleSavePrice}
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            className="w-full max-w-md cadra-card p-5 space-y-4 shadow-[var(--shadow-dock)]"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="text-[15px] font-bold text-[var(--text-primary)]">
+                  Update Rate · {editingPriceProduct.brand} {editingPriceProduct.name}
+                </h3>
+                <p className="text-[11.5px] text-[var(--text-muted)] m-0 mt-0.5">
+                  SKU {editingPriceProduct.sku} · Replace placeholder prices with your exact market rates.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingPriceProduct(null)}
+                aria-label="Close rate editor"
+                className="p-1 rounded-full text-[var(--text-muted)] cursor-pointer"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 text-[12.5px]">
+              <label className="block">
+                <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                  Avg Cost (Rs/{editingPriceProduct.unitMode})
+                </span>
+                <input
+                  type="number"
+                  min={0}
+                  autoFocus
+                  value={editCostInput}
+                  onChange={(e) => setEditCostInput(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] tabular-nums"
+                />
+              </label>
+              <label className="block">
+                <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                  Sell Rate (Rs/{editingPriceProduct.unitMode})
+                </span>
+                <input
+                  type="number"
+                  min={1}
+                  value={editSellInput}
+                  onChange={(e) => setEditSellInput(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] tabular-nums"
+                />
+              </label>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setEditingPriceProduct(null)}
+                className="px-4 py-1.5 rounded-full border border-[var(--border-subtle)] text-[12px] font-medium text-[var(--text-secondary)] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-1.5 rounded-full bg-[var(--brand-crimson)] hover:bg-[var(--brand-crimson-hover)] text-white text-[12px] font-semibold cursor-pointer btn-press"
+              >
+                Save Rate
+              </button>
+            </div>
+          </form>
+        </div>
       )}
     </div>
   );

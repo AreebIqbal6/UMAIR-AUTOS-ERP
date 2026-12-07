@@ -15,7 +15,6 @@ import {
   APPROVAL_TYPES,
   ApprovalItem,
   ApprovalType,
-  GODAM_IDS,
   GodamId,
 } from '../schemas/erpSchemas';
 import { useErpStore } from '../store/useErpStore';
@@ -28,7 +27,7 @@ type TypeFilter = 'All' | ApprovalType;
 export const ApprovalsView: React.FC<{ onShowToast: (msg: string) => void }> = ({
   onShowToast,
 }) => {
-  const { approvals, products, customers, decideApproval, undoApprovalDecision, createApprovalRequest } =
+  const { warehouses, approvals, products, customers, decideApproval, undoApprovalDecision, createApprovalRequest } =
     useErpStore();
 
   const [queueTab, setQueueTab] = useState<QueueTab>('waiting');
@@ -43,8 +42,10 @@ export const ApprovalsView: React.FC<{ onShowToast: (msg: string) => void }> = (
   const [reqTarget, setReqTarget] = useState(customers[1]?.name ?? 'Plaza Auto Cooling');
   const [reqReason, setReqReason] = useState('');
   const [reqProductId, setReqProductId] = useState(products[0]?.id ?? '');
-  const [reqGodam, setReqGodam] = useState<GodamId>('G1');
-  const [reqToGodam, setReqToGodam] = useState<GodamId>('G4');
+  const [reqGodam, setReqGodam] = useState<GodamId>(warehouses[0]?.id ?? '1FA');
+  const [reqToGodam, setReqToGodam] = useState<GodamId>(
+    warehouses[3]?.id ?? warehouses[1]?.id ?? 'GSA'
+  );
   const [reqQty, setReqQty] = useState('2');
 
   const pendingItems = useMemo(() => approvals.filter((a) => a.status === 'pending'), [approvals]);
@@ -544,9 +545,9 @@ export const ApprovalsView: React.FC<{ onShowToast: (msg: string) => void }> = (
                     onChange={(e) => setReqGodam(e.target.value as GodamId)}
                     className="w-full px-2.5 py-1.5 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
                   >
-                    {GODAM_IDS.map((g) => (
-                      <option key={g} value={g}>
-                        {g}
+                    {warehouses.map((w) => (
+                      <option key={w.id} value={w.id}>
+                        {w.code} · {w.name}
                       </option>
                     ))}
                   </select>
@@ -554,16 +555,16 @@ export const ApprovalsView: React.FC<{ onShowToast: (msg: string) => void }> = (
                 {reqType === 'Transfer' && (
                   <label className="block">
                     <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
-                      To Godam
+                      To Warehouse
                     </span>
                     <select
                       value={reqToGodam}
                       onChange={(e) => setReqToGodam(e.target.value as GodamId)}
                       className="w-full px-2.5 py-1.5 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
                     >
-                      {GODAM_IDS.map((g) => (
-                        <option key={g} value={g}>
-                          {g}
+                      {warehouses.map((w) => (
+                        <option key={w.id} value={w.id}>
+                          {w.code} · {w.name}
                         </option>
                       ))}
                     </select>

@@ -55,7 +55,7 @@ export const FloatingDock: React.FC<FloatingDockProps> = ({
     },
     {
       id: 'sites',
-      label: '5 Godams (Alt+5)',
+      label: 'Warehouses (Alt+5)',
       icon: <Globe size={16} />,
       onClick: onOpenGodams,
     },
