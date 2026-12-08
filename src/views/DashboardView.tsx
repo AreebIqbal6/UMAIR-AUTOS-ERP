@@ -19,7 +19,6 @@ import {
   computeCashDrawerSummary,
   computeCashFlowTimeline,
   computeCustomerBalance,
-  computeDailyReceivables,
 } from '../engine/ledger';
 import { computeMonthlySummary, computeReceivablesHealth } from '../engine/analytics';
 import { CashFlowBars, RevenueCostSpline, type SplinePoint } from '../components/Charts';
@@ -88,10 +87,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const cashTimeline = useMemo(
     () => computeCashFlowTimeline(openingCash, openingBank, ledgerEntries, expenses),
     [openingCash, openingBank, ledgerEntries, expenses]
-  );
-  const dailyRec = useMemo(
-    () => computeDailyReceivables(ledgerEntries, todayIso),
-    [ledgerEntries, todayIso]
   );
 
   const openPartyBalances = useMemo(
@@ -193,9 +188,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const ownerDigestUrl = useMemo(() => {
     const todayInvoices = invoices.filter((i) => i.date === todayIso);
     const salesToday = todayInvoices.reduce((s, i) => s + i.subtotal, 0);
+    const newUdhaarToday = todayInvoices
+      .filter((i) => i.paymentMethod === 'Credit')
+      .reduce((s, i) => s + Math.max(0, i.subtotal - i.paidAmount), 0);
     const cashExpensesToday = expenses
       .filter((e) => e.date === todayIso && e.method === 'Cash')
       .reduce((s, e) => s + e.amount, 0);
+    const cashCollectedToday = ledgerEntries
+      .filter((l) => l.date === todayIso && l.partyType !== 'Supplier' && l.method === 'Cash' && l.credit > 0)
+      .reduce((s, l) => s + l.credit, 0);
     const bankCollectedToday = ledgerEntries
       .filter((l) => l.date === todayIso && l.partyType !== 'Supplier' && l.method === 'Bank' && l.credit > 0)
       .reduce((s, l) => s + l.credit, 0);
@@ -203,14 +204,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       generateDailyOwnerDigestText({
         date: todayIso,
         salesToday,
-        cashCollectedToday: dailyRec.totalCollectedToday,
+        cashCollectedToday,
         bankCollectedToday,
+        newUdhaarToday,
         cashExpensesToday,
         cashInDrawer: drawer.cashInDrawer,
         pendingApprovalsCount: pendingApprovals.length,
       })
     );
-  }, [invoices, expenses, ledgerEntries, todayIso, dailyRec.totalCollectedToday, drawer.cashInDrawer, pendingApprovals.length]);
+  }, [invoices, expenses, ledgerEntries, todayIso, drawer.cashInDrawer, pendingApprovals.length]);
 
   const nextUpItems = useMemo(
     () => [

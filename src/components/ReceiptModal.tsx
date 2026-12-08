@@ -81,7 +81,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
   const warehouses = useErpStore((s) => s.warehouses);
   const sheetRef = useRef<HTMLDivElement>(null);
   const [downloading, setDownloading] = useState(false);
-  const [layoutMode, setLayoutMode] = useState<'a4' | 'thermal'>('a4');
+  const [layoutMode, setLayoutMode] = useState<'a4' | 'thermal' | 'parchi'>('a4');
 
   const chunks = useMemo(() => {
     if (!invoice) return [];
@@ -100,14 +100,15 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
     setDownloading(true);
     try {
       const { exportReceiptElementToPdf } = await import('../utils/exportPdf');
-      await exportReceiptElementToPdf(sheetRef.current, invoice.id);
-      onShowToast(`Saved Umair-Autos-${invoice.id}.pdf`);
+      const fileSlug = layoutMode === 'parchi' ? `${invoice.id}-Parchi` : invoice.id;
+      await exportReceiptElementToPdf(sheetRef.current, fileSlug);
+      onShowToast(`Saved Umair-Autos-${fileSlug}.pdf`);
     } catch {
       onShowToast('PDF export failed — try Print instead');
     } finally {
       setDownloading(false);
     }
-  }, [invoice, onShowToast]);
+  }, [invoice, layoutMode, onShowToast]);
 
   useEffect(() => {
     if (!invoice) return;
@@ -198,6 +199,18 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
               >
                 80mm Thermal <span className="opacity-65 text-[9.5px] hidden sm:inline">[T]</span>
               </button>
+              <button
+                type="button"
+                onClick={() => setLayoutMode('parchi')}
+                title="Printable loader slip (warehouse + qty only, zero prices)"
+                className={`px-2.5 py-0.5 rounded-full font-semibold cursor-pointer ${
+                  layoutMode === 'parchi'
+                    ? 'bg-[var(--brand-navy)] text-white'
+                    : 'text-[var(--text-secondary)]'
+                }`}
+              >
+                Godam Parchi
+              </button>
             </div>
           </div>
 
@@ -266,7 +279,86 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
 
         {/* Printable Document Area */}
         <div className="p-3 sm:p-5 max-h-[78vh] overflow-y-auto bg-[#e5e7eb]">
-          {layoutMode === 'thermal' ? (
+          {layoutMode === 'parchi' ? (
+            <div
+              ref={sheetRef}
+              id="umair-receipt-sheet"
+              className="mx-auto w-full max-w-[540px] bg-white text-[#111827] p-5 border border-[#d1d5db] text-[12px] space-y-4"
+            >
+              <div className="flex items-start justify-between gap-2 pb-2.5 border-b-2 border-[#0f2a4d]">
+                <div>
+                  <div className="text-[15px] font-extrabold text-[#0f2a4d] tracking-tight">
+                    UMAIR AUTOS — GODAM PARCHI
+                  </div>
+                  <div className="text-[10.5px] font-semibold text-[#4b5563]">
+                    Loader Picking Slip · Zero Prices (Warehouse Dispatch Copy)
+                  </div>
+                </div>
+                <span className="px-2.5 py-0.5 rounded-full bg-[#fef3c7] text-[#92400e] text-[10px] font-bold uppercase">
+                  Picking Slip
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 text-[11.5px] p-2.5 rounded-lg bg-[#f9fafb] border border-[#e5e7eb]">
+                <div>
+                  <span className="text-[#6b7280] font-semibold">Bill #:</span>{' '}
+                  <strong>{invoice.id}</strong>
+                </div>
+                <div className="text-right tabular-nums">
+                  <span className="text-[#6b7280] font-semibold">Date:</span>{' '}
+                  <strong>{invoice.date}</strong>
+                </div>
+                <div>
+                  <span className="text-[#6b7280] font-semibold">Party:</span>{' '}
+                  <strong>{invoice.customerName}</strong>
+                </div>
+                <div className="text-right tabular-nums">
+                  <span className="text-[#6b7280] font-semibold">Total Pieces:</span>{' '}
+                  <strong>{totalPieces} pcs</strong>
+                </div>
+              </div>
+
+              <table className="w-full text-left border-collapse border border-[#d1d5db] text-[11.5px]">
+                <thead>
+                  <tr className="bg-[#0f2a4d] text-white">
+                    <th className="py-1.5 px-2 text-center w-8">#</th>
+                    <th className="py-1.5 px-2">Warehouse / Godam</th>
+                    <th className="py-1.5 px-2">Item &amp; Size</th>
+                    <th className="py-1.5 px-2 text-right">Pull Qty</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#e5e7eb] tabular-nums">
+                  {invoice.lines.map((line, i) => {
+                    const wh = warehouses.find((w) => w.id === line.godam);
+                    return (
+                      <tr key={`${line.productId}-${line.godam}-${i}`}>
+                        <td className="py-2 px-2 text-center font-bold text-[#4b5563]">{i + 1}</td>
+                        <td className="py-2 px-2 font-bold text-[#0f2a4d]">
+                          {line.godam} {wh ? `· ${wh.name}` : ''}
+                        </td>
+                        <td className="py-2 px-2">
+                          <div className="font-semibold text-[#111827]">
+                            {line.brand} · {line.productName}
+                          </div>
+                          <div className="text-[10px] text-[#6b7280]">{line.size}</div>
+                        </td>
+                        <td className="py-2 px-2 text-right font-bold text-[#111827]">
+                          {line.unitMode === 'kg'
+                            ? `${line.qty} pc (${line.weightKg} kg)`
+                            : `${line.qty} pc`}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+
+              <div className="flex items-center justify-between pt-4 border-t border-dashed border-[#9ca3af] text-[10.5px] font-semibold text-[#4b5563]">
+                <span>Pulled By: ________________________</span>
+                <span>Checked By: ________________________</span>
+              </div>
+            </div>
+          ) : layoutMode === 'thermal' ? (
             <div
               ref={sheetRef}
               id="umair-receipt-sheet"

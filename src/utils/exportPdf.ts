@@ -1,7 +1,7 @@
 import { toPng } from 'html-to-image';
 import { jsPDF } from 'jspdf';
 import type { ExpenseRecord, Invoice, ReceivingBatch } from '../schemas/erpSchemas';
-import type { CustomerProfitRow, MonthlySummaryReport } from '../engine/analytics';
+import type { BrandProfitRow, CustomerProfitRow, MonthlySummaryReport } from '../engine/analytics';
 import { amountToWordsPkr } from './currency';
 
 /**
@@ -234,6 +234,7 @@ export function buildProfitReportPdfBytes(input: {
   summary: MonthlySummaryReport;
   expenses: ExpenseRecord[];
   customerProfits: CustomerProfitRow[];
+  brandProfits?: BrandProfitRow[];
 }): Uint8Array {
   const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
 
@@ -261,8 +262,10 @@ export function buildProfitReportPdfBytes(input: {
       ? ((input.summary.grossProfit / input.summary.revenue) * 100).toFixed(1)
       : '0.0';
 
+  const totalCogs = Math.max(0, input.summary.revenue - input.summary.grossProfit);
   const summaryRows: [string, string][] = [
     ['Total Sales Revenue', `Rs ${input.summary.revenue.toLocaleString()}`],
+    ['Cost of Goods Sold (COGS)', `Rs ${totalCogs.toLocaleString()}`],
     ['Gross Trading Profit', `Rs ${input.summary.grossProfit.toLocaleString()} (${marginPct}%)`],
     ['Total Operating Expenses', `Rs ${input.summary.expenses.toLocaleString()}`],
     ['Net Profit (After Expenses)', `Rs ${input.summary.netProfit.toLocaleString()}`],
@@ -338,6 +341,40 @@ export function buildProfitReportPdfBytes(input: {
     y += 5.5;
   }
 
+  // Brand-Wise Profit Table
+  if (input.brandProfits && input.brandProfits.length > 0) {
+    y += 5;
+    if (y > 250) {
+      pdf.addPage();
+      y = 20;
+    }
+    pdf.setFillColor(240, 244, 248);
+    pdf.rect(14, y - 4.5, 182, 7, 'F');
+    pdf.setFont('helvetica', 'bold');
+    pdf.setFontSize(9.5);
+    pdf.text('Brand / Make', 16, y);
+    pdf.text('Units', 105, y, { align: 'right' });
+    pdf.text('Sales', 138, y, { align: 'right' });
+    pdf.text('Profit', 170, y, { align: 'right' });
+    pdf.text('Margin', 193, y, { align: 'right' });
+
+    y += 6.5;
+    pdf.setFont('helvetica', 'normal');
+    pdf.setFontSize(9);
+    for (const row of input.brandProfits.slice(0, 20)) {
+      if (y > 268) {
+        pdf.addPage();
+        y = 20;
+      }
+      pdf.text(row.brand.slice(0, 34), 16, y);
+      pdf.text(`${row.unitsSold} pc`, 105, y, { align: 'right' });
+      pdf.text(`Rs ${row.revenue.toLocaleString()}`, 138, y, { align: 'right' });
+      pdf.text(`Rs ${row.profit.toLocaleString()}`, 170, y, { align: 'right' });
+      pdf.text(`${row.marginPct}%`, 193, y, { align: 'right' });
+      y += 5.5;
+    }
+  }
+
   return new Uint8Array(pdf.output('arraybuffer'));
 }
 
@@ -346,6 +383,7 @@ export function exportProfitReportPdf(input: {
   summary: MonthlySummaryReport;
   expenses: ExpenseRecord[];
   customerProfits: CustomerProfitRow[];
+  brandProfits?: BrandProfitRow[];
 }): void {
   const bytes = buildProfitReportPdfBytes(input);
   const blob = new Blob([bytes.buffer as ArrayBuffer], { type: 'application/pdf' });

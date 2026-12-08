@@ -18,6 +18,7 @@ import {
   computeDailyReceivables,
 } from './ledger';
 import {
+  computeBrandProfitAnalysis,
   computeCustomerProfitAnalysis,
   computeInvoiceAgingSummary,
   computeMonthlySummary,
@@ -36,10 +37,16 @@ import {
 import {
   buildWhatsAppUrl,
   formatPhoneNumberForWhatsApp,
+  generateDailyOwnerDigestText,
   generateInvoiceWhatsAppText,
   generatePickingSlipText,
   generateWarehouseStockWhatsAppText,
 } from '../utils/whatsapp';
+import {
+  buildPriceListCsvTemplate,
+  matchPriceListRows,
+  parseCsvPriceList,
+} from '../utils/priceListImport';
 import { idbGet, idbSet } from '../utils/idbStorage';
 import { clearSyncQueue, enqueueSyncMutation, flushSyncQueue, getPendingSyncQueue } from '../utils/safeSync';
 import { amountToWordsPkr } from '../utils/currency';
@@ -1117,6 +1124,7 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
       summary,
       expenses: latestState.expenses,
       customerProfits: computeCustomerProfitAnalysis(latestState.invoices),
+      brandProfits: computeBrandProfitAnalysis(latestState.invoices),
     });
     expect(String.fromCharCode(...profitPdf.slice(0, 4))).toBe('%PDF');
 
@@ -1128,5 +1136,46 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
 
     const whText = generateWarehouseStockWhatsAppText(latestState.warehouses[0], latestState.products);
     expect(whText).toContain('pc');
+  });
+
+  it('parses CSV price lists, computes brand-wise profits, and formats Raat ka Hisaab with New Udhaar', () => {
+    const storeState = useErpStore.getState();
+    const target = storeState.products[0];
+    const templateCsv = buildPriceListCsvTemplate([target], true);
+    expect(templateCsv).toContain(target.sku);
+    expect(templateCsv).toContain('AvgCost');
+
+    const editedCsv = [
+      'SKU,Brand,Name,AvgCost,SellPrice',
+      `${target.sku},${target.brand},"${target.name}",${target.avgCost + 500},${target.sellPrice + 1500}`,
+      'MISSING-SKU,Unknown,Item,100,200',
+    ].join('\n');
+
+    const parsedRows = parseCsvPriceList(editedCsv);
+    expect(parsedRows).toHaveLength(2);
+    const matchRes = matchPriceListRows(parsedRows, [target]);
+    expect(matchRes.matchedCount).toBe(1);
+    expect(matchRes.skippedCount).toBe(1);
+    expect(matchRes.matched[target.id]).toEqual({
+      avgCost: target.avgCost + 500,
+      sellPrice: target.sellPrice + 1500,
+    });
+
+    const brandProfits = computeBrandProfitAnalysis(storeState.invoices);
+    expect(brandProfits.length).toBeGreaterThan(0);
+
+    const digest = generateDailyOwnerDigestText({
+      date: '2026-12-09',
+      salesToday: 250000,
+      cashCollectedToday: 100000,
+      bankCollectedToday: 80000,
+      newUdhaarToday: 70000,
+      cashExpensesToday: 5000,
+      cashInDrawer: 350000,
+      pendingApprovalsCount: 2,
+    });
+    expect(digest).toContain('New Udhaar (Credit):* Rs 70,000');
+    expect(digest).toContain('Cash Collected:* Rs 100,000');
+    expect(digest).toContain('Bank Received:* Rs 80,000');
   });
 });

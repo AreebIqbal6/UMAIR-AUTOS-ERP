@@ -48,6 +48,48 @@ export function computeCustomerProfitAnalysis(
   return [...map.values()].sort((a, b) => b.profit - a.profit);
 }
 
+export interface BrandProfitRow {
+  brand: string;
+  unitsSold: number;
+  revenue: number;
+  cost: number;
+  profit: number;
+  marginPct: number;
+}
+
+/**
+ * Brand-wise profit analysis aggregated across invoice line items.
+ */
+export function computeBrandProfitAnalysis(
+  invoices: readonly Invoice[],
+  monthPrefix?: string
+): BrandProfitRow[] {
+  const map = new Map<string, BrandProfitRow>();
+
+  for (const inv of invoices) {
+    if (monthPrefix && !inv.date.startsWith(monthPrefix)) continue;
+    for (const line of inv.lines) {
+      const existing = map.get(line.brand) ?? {
+        brand: line.brand,
+        unitsSold: 0,
+        revenue: 0,
+        cost: 0,
+        profit: 0,
+        marginPct: 0,
+      };
+      existing.unitsSold += line.qty;
+      existing.revenue += line.lineTotal;
+      existing.cost += Math.max(0, line.lineTotal - line.lineProfit);
+      existing.profit += line.lineProfit;
+      existing.marginPct =
+        existing.revenue > 0 ? Number(((existing.profit / existing.revenue) * 100).toFixed(1)) : 0;
+      map.set(line.brand, existing);
+    }
+  }
+
+  return [...map.values()].sort((a, b) => b.profit - a.profit);
+}
+
 export interface ProductForecastRow {
   productId: string;
   label: string;

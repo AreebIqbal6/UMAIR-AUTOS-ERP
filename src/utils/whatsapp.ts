@@ -121,6 +121,7 @@ export function generateDailyOwnerDigestText(input: {
   bankCollectedToday: number;
   cashExpensesToday: number;
   cashInDrawer: number;
+  newUdhaarToday?: number;
   pendingApprovalsCount: number;
 }): string {
   return [
@@ -129,6 +130,7 @@ export function generateDailyOwnerDigestText(input: {
     `*Today Sales:* Rs ${input.salesToday.toLocaleString()}`,
     `*Cash Collected:* Rs ${input.cashCollectedToday.toLocaleString()}`,
     `*Bank Received:* Rs ${input.bankCollectedToday.toLocaleString()}`,
+    `*New Udhaar (Credit):* Rs ${(input.newUdhaarToday ?? 0).toLocaleString()}`,
     `*Cash Expenses:* Rs ${input.cashExpensesToday.toLocaleString()}`,
     `*Cash in Drawer Now:* Rs ${input.cashInDrawer.toLocaleString()}`,
     `*Pending Price Approvals:* ${input.pendingApprovalsCount}`,

@@ -1,8 +1,10 @@
-import React, { useMemo, useState } from 'react';
-import { Check, MagnifyingGlass, X } from '@phosphor-icons/react';
+import React, { useMemo, useRef, useState } from 'react';
+import { Check, DownloadSimple, MagnifyingGlass, UploadSimple, X } from '@phosphor-icons/react';
 import type { Product } from '../../schemas/erpSchemas';
 import { matchesProductQuery } from '../../engine/inventory';
 import { useErpStore } from '../../store/useErpStore';
+import { buildPriceListCsvTemplate, parsePriceListFile } from '../../utils/priceListImport';
+import { triggerBlobDownload } from '../../utils/exportSafe';
 
 interface BulkRateEditorModalProps {
   open: boolean;
@@ -22,6 +24,8 @@ export const BulkRateEditorModal: React.FC<BulkRateEditorModalProps> = ({
   const [search, setSearch] = useState('');
   const [drafts, setDrafts] = useState<Record<string, { avgCost: number; sellPrice: number }>>({});
   const [reason, setReason] = useState('');
+  const [importing, setImporting] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const filtered = useMemo(() => {
     return products
@@ -31,6 +35,45 @@ export const BulkRateEditorModal: React.FC<BulkRateEditorModalProps> = ({
   }, [products, warehouses, brandFilter, search]);
 
   if (!open) return null;
+
+  const handleDownloadTemplate = () => {
+    const csv = buildPriceListCsvTemplate(products, !isCashier);
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    triggerBlobDownload(blob, 'umair-autos-rate-list-template.csv');
+    onShowToast('Downloaded rate list CSV template — edit rates and upload back here');
+  };
+
+  const handleFileImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setImporting(true);
+    try {
+      const res = await parsePriceListFile(file, products);
+      if (res.matchedCount === 0) {
+        onShowToast('No matching SKUs with updated prices found in file');
+        return;
+      }
+
+      setDrafts((prev) => {
+        const next = { ...prev };
+        for (const [productId, vals] of Object.entries(res.matched)) {
+          const orig = products.find((p) => p.id === productId);
+          next[productId] = {
+            avgCost: isCashier ? (orig?.avgCost ?? vals.avgCost) : vals.avgCost,
+            sellPrice: vals.sellPrice,
+          };
+        }
+        return next;
+      });
+      onShowToast(`Loaded ${res.matchedCount} rate updates from ${file.name} — review & Save`);
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : 'Failed to parse price list file');
+    } finally {
+      setImporting(false);
+    }
+  };
 
   const updateDraft = (p: Product, field: 'avgCost' | 'sellPrice', raw: string) => {
     const num = Math.max(0, Number(raw) || 0);
@@ -96,6 +139,38 @@ export const BulkRateEditorModal: React.FC<BulkRateEditorModalProps> = ({
           >
             <X size={16} />
           </button>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".xlsx,.xls,.csv"
+              onChange={handleFileImport}
+              className="hidden"
+            />
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={importing}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--brand-navy)] text-white text-[11.5px] font-semibold cursor-pointer btn-press disabled:opacity-50"
+            >
+              <UploadSimple size={13} weight="bold" />
+              <span>{importing ? 'Reading File...' : 'Upload Excel / CSV'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleDownloadTemplate}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[11.5px] font-medium text-[var(--text-primary)] cursor-pointer"
+            >
+              <DownloadSimple size={13} />
+              <span>Download Template (.csv)</span>
+            </button>
+          </div>
+          <span className="text-[11px] text-[var(--text-muted)]">
+            Matches by SKU (KI-2625) or Brand + Name
+          </span>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-[12px]">

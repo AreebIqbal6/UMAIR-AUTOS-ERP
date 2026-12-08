@@ -11,6 +11,7 @@ import {
 } from '@phosphor-icons/react';
 import { useErpStore } from '../store/useErpStore';
 import {
+  computeBrandProfitAnalysis,
   computeCustomerProfitAnalysis,
   computeMonthlySummary,
   computeProductForecasting,
@@ -64,6 +65,11 @@ export const ReportingView: React.FC<{ onShowToast: (msg: string) => void }> = (
 
   const customerProfits = useMemo(
     () => computeCustomerProfitAnalysis(invoices),
+    [invoices]
+  );
+
+  const brandProfits = useMemo(
+    () => computeBrandProfitAnalysis(invoices),
     [invoices]
   );
 
@@ -142,6 +148,7 @@ export const ReportingView: React.FC<{ onShowToast: (msg: string) => void }> = (
       summary,
       expenses,
       customerProfits,
+      brandProfits,
     });
     onShowToast(`Downloaded Umair-Autos-Profit-Report-${new Date().toISOString().slice(0, 10)}.pdf`);
   };
