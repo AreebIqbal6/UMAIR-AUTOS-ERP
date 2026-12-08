@@ -1,24 +1,33 @@
 import React, { useMemo, useState } from 'react';
 import {
   ArrowRight,
-  CalendarBlank,
+  Bank,
   Check,
   CheckSquare,
   Coins,
+  Package,
   Plus,
   Receipt,
+  UserPlus,
   Users,
-  Warehouse,
+  Warehouse as WarehouseIcon,
+  WhatsappLogo,
 } from '@phosphor-icons/react';
 import { useErpStore } from '../store/useErpStore';
 import { getStockValuation, getTotalStock } from '../engine/inventory';
-import { computeCashDrawerSummary, computeCustomerBalance } from '../engine/ledger';
+import {
+  computeCashDrawerSummary,
+  computeCashFlowTimeline,
+  computeCustomerBalance,
+  computeDailyReceivables,
+} from '../engine/ledger';
 import { computeMonthlySummary, computeReceivablesHealth } from '../engine/analytics';
-import { YEARLY_REVENUE_SERIES } from '../data/seedData';
-import { CashFlowBars, RevenueCostSpline } from '../components/Charts';
+import { CashFlowBars, RevenueCostSpline, type SplinePoint } from '../components/Charts';
 import { DispatchActivityHeatmap } from '../components/ActivityDotMatrix';
-import { SlidingTabs } from '../components/SlidingTabs';
 import { MainNavId } from '../components/TopNav';
+import type { QuickCreateType } from '../components/QuickCreateModals';
+import { getKarachiTodayIso } from '../utils/date';
+import { buildWhatsAppUrl, generateDailyOwnerDigestText } from '../utils/whatsapp';
 
 interface DashboardViewProps {
   onNavigate: (nav: MainNavId) => void;
@@ -26,10 +35,10 @@ interface DashboardViewProps {
   onOpenInvoice?: (invoiceId: string) => void;
   onOpenPartyLedger?: (partyId: string) => void;
   onQuickInvoice?: () => void;
+  onOpenReceiveBatch?: () => void;
+  onOpenQuickModal?: (type: QuickCreateType) => void;
   onOpenTransfer: () => void;
 }
-
-type HorizonMode = '30d' | '6m' | '12m';
 
 function getGreetingPrefix(): string {
   const hr = new Date().getHours();
@@ -44,6 +53,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onOpenInvoice,
   onOpenPartyLedger,
   onQuickInvoice,
+  onOpenReceiveBatch,
+  onOpenQuickModal,
   onOpenTransfer,
 }) => {
   const {
@@ -55,14 +66,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     ledgerEntries,
     expenses,
     approvals,
-    inboundOrders,
     openingCash,
     openingBank,
     openingPayable,
+    operatorRole,
   } = useErpStore();
 
-  const [horizon, setHorizon] = useState<HorizonMode>('12m');
+  const isCashier = operatorRole === 'cashier';
   const [checkedTasks, setCheckedTasks] = useState<Record<string, boolean>>({});
+  const todayIso = useMemo(() => getKarachiTodayIso(), []);
 
   const warehouseIds = useMemo(() => warehouses.map((w) => w.id), [warehouses]);
   const valuation = useMemo(
@@ -72,6 +84,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const drawer = useMemo(
     () => computeCashDrawerSummary(openingCash, openingBank, ledgerEntries, expenses),
     [openingCash, openingBank, ledgerEntries, expenses]
+  );
+  const cashTimeline = useMemo(
+    () => computeCashFlowTimeline(openingCash, openingBank, ledgerEntries, expenses),
+    [openingCash, openingBank, ledgerEntries, expenses]
+  );
+  const dailyRec = useMemo(
+    () => computeDailyReceivables(ledgerEntries, todayIso),
+    [ledgerEntries, todayIso]
   );
 
   const openPartyBalances = useMemo(
@@ -120,34 +140,34 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     [pendingApprovals]
   );
 
-  const openInbounds = useMemo(
-    () => inboundOrders.filter((o) => o.status === 'In Transit'),
-    [inboundOrders]
-  );
-  const inboundValue = useMemo(
-    () => openInbounds.reduce((s, o) => s + o.qty * o.unitCost, 0),
-    [openInbounds]
-  );
-
   const lowStockSkus = useMemo(
     () => products.filter((p) => getTotalStock(p) <= p.reorderPoint),
     [products]
   );
 
-  const chartSeries = useMemo(() => {
-    if (horizon === '6m') return YEARLY_REVENUE_SERIES.slice(6);
-    if (horizon === '30d') {
-      return [
-        { month: 'Wk 1', rev: 280, cost: 215 },
-        { month: 'Wk 2', rev: 345, cost: 260 },
-        { month: 'Wk 3', rev: 410, cost: 310 },
-        { month: 'Wk 4', rev: 503, cost: 380 },
-      ];
+  // Real date-grouped sales vs cost chart directly from live invoices (zero fake chart data)
+  const liveSalesSeries = useMemo<SplinePoint[]>(() => {
+    const byDate = new Map<string, { rev: number; cost: number }>();
+    for (const inv of invoices) {
+      const prev = byDate.get(inv.date) ?? { rev: 0, cost: 0 };
+      prev.rev += inv.subtotal;
+      prev.cost += Math.max(0, inv.subtotal - inv.totalProfit);
+      byDate.set(inv.date, prev);
     }
-    return YEARLY_REVENUE_SERIES;
-  }, [horizon]);
+    const sorted = [...byDate.entries()].sort(([a], [b]) => a.localeCompare(b));
+    if (sorted.length === 0) return [{ month: todayIso.slice(5), rev: 0, cost: 0 }];
+    return sorted.map(([dt, vals]) => ({
+      month: dt.slice(5),
+      rev: Math.round(vals.rev / 1000),
+      cost: Math.round(vals.cost / 1000),
+    }));
+  }, [invoices, todayIso]);
 
-  // Top Customers leaderboard (Invelo "Top clients" style mapped to Maxim dealers)
+  const maxSplineY = useMemo(
+    () => Math.max(100, ...liveSalesSeries.map((d) => Math.ceil((d.rev + 50) / 100) * 100)),
+    [liveSalesSeries]
+  );
+
   const topParties = useMemo(() => {
     return customers
       .filter((c) => !c.isWalking)
@@ -170,45 +190,59 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   const maxPartyBilled = topParties[0]?.billed || 1;
 
-  // Next Up interactive operational checklist
+  const ownerDigestUrl = useMemo(() => {
+    const todayInvoices = invoices.filter((i) => i.date === todayIso);
+    const salesToday = todayInvoices.reduce((s, i) => s + i.subtotal, 0);
+    const cashExpensesToday = expenses
+      .filter((e) => e.date === todayIso && e.method === 'Cash')
+      .reduce((s, e) => s + e.amount, 0);
+    const bankCollectedToday = ledgerEntries
+      .filter((l) => l.date === todayIso && l.partyType !== 'Supplier' && l.method === 'Bank' && l.credit > 0)
+      .reduce((s, l) => s + l.credit, 0);
+    return buildWhatsAppUrl(
+      generateDailyOwnerDigestText({
+        date: todayIso,
+        salesToday,
+        cashCollectedToday: dailyRec.totalCollectedToday,
+        bankCollectedToday,
+        cashExpensesToday,
+        cashInDrawer: drawer.cashInDrawer,
+        pendingApprovalsCount: pendingApprovals.length,
+      })
+    );
+  }, [invoices, expenses, ledgerEntries, todayIso, dailyRec.totalCollectedToday, drawer.cashInDrawer, pendingApprovals.length]);
+
   const nextUpItems = useMemo(
     () => [
       {
         id: 'task-chase',
         title: openPartyBalances[0]
-          ? `Follow up ${openPartyBalances[0].customer.name}`
-          : 'All party khata settled',
+          ? `Collect Khata from ${openPartyBalances[0].customer.name}`
+          : 'All customer khata settled',
         sub: openPartyBalances[0]
-          ? `Rs ${openPartyBalances[0].bal.netReceivable.toLocaleString()} balance · ${openPartyBalances[0].customer.city}`
+          ? `Rs ${openPartyBalances[0].bal.netReceivable.toLocaleString()} due · ${openPartyBalances[0].customer.city}`
           : 'Zero overdue balances',
         nav: 'ledgers' as MainNavId,
       },
       {
         id: 'task-approvals',
-        title: `Sign off ${pendingApprovals.length} plant approval${pendingApprovals.length === 1 ? '' : 's'}`,
+        title: `Review ${pendingApprovals.length} pending Admin approval${pendingApprovals.length === 1 ? '' : 's'}`,
         sub:
           pendingApprovals.length > 0
-            ? `Rs ${pendingApprovalSum.toLocaleString()} waiting in owner queue`
+            ? `Includes Cashier price requests & vouchers (Rs ${pendingApprovalSum.toLocaleString()})`
             : 'Approvals queue cleared',
         nav: 'approvals' as MainNavId,
       },
       {
-        id: 'task-inbound',
-        title:
-          openInbounds.length > 0
-            ? `Receive ${openInbounds[0].id} into ${openInbounds[0].targetGodam}`
-            : `Restock ${lowStockSkus.length} low-reorder SKU(s)`,
-        sub:
-          openInbounds.length > 0
-            ? `${openInbounds[0].qty} units arriving ${openInbounds[0].etaDate}`
-            : `${valuation.totalUnits} units total across ${warehouses.length} warehouses`,
-        nav: (openInbounds.length > 0 ? 'calendar' : 'stock') as MainNavId,
+        id: 'task-stock',
+        title: `Restock ${lowStockSkus.length} low-reorder SKU(s)`,
+        sub: `${valuation.totalUnits.toLocaleString()} pcs total across ${warehouses.length} warehouses`,
+        nav: 'stock' as MainNavId,
       },
     ],
-    [openPartyBalances, pendingApprovals.length, pendingApprovalSum, openInbounds, lowStockSkus.length, valuation.totalUnits, warehouses.length]
+    [openPartyBalances, pendingApprovals.length, pendingApprovalSum, lowStockSkus.length, valuation.totalUnits, warehouses.length]
   );
 
-  // Semicircular SVG geometry for Receivables Health
   const score = health.score;
   const arcRadius = 46;
   const semiCircumference = Math.PI * arcRadius;
@@ -216,41 +250,190 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   return (
     <div className="space-y-4">
-      {/* Shop Greeting Header */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 pt-1">
-        <div>
-          <h1 className="text-[26px] sm:text-[31px] font-bold tracking-[-0.03em] text-[var(--text-primary)] leading-tight">
-            {getGreetingPrefix()}, Umair Autos
-          </h1>
-          <p className="text-[13px] text-[var(--text-muted)] mt-1">
-            Madina Plaza, M.A. Jinnah Road, Karachi · {openPartyBalances.length} open party accounts · {pendingApprovals.length} approvals waiting ·{' '}
-            <span className="text-[var(--accent-coral)] font-semibold">
-              {lowStockSkus.length} items low in stock
-            </span>
-          </p>
+      {/* Shop Greeting Header + 1-Click Action Strip */}
+      <div className="flex flex-col gap-3 pt-1">
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+          <div>
+            <h1 className="text-[26px] sm:text-[31px] font-bold tracking-[-0.03em] text-[var(--text-primary)] leading-tight">
+              {getGreetingPrefix()}, Umair Autos
+            </h1>
+            <p className="text-[13px] text-[var(--text-muted)] mt-1">
+              Madina Plaza, M.A. Jinnah Rd, Karachi ·{' '}
+              {isCashier
+                ? 'Cashier View-Only Mode (submit rate changes for Admin approval)'
+                : `${openPartyBalances.length} open party khata · ${pendingApprovals.length} approvals waiting · ${lowStockSkus.length} low stock`}
+            </p>
+          </div>
+
+          {!isCashier && (
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <a
+                href={ownerDigestUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[var(--brand-whatsapp)]/15 border border-[var(--brand-whatsapp)]/40 text-[12px] font-semibold text-[var(--accent-emerald)] hover:bg-[var(--brand-whatsapp)]/25 cursor-pointer btn-press"
+              >
+                <WhatsappLogo size={14} weight="fill" />
+                <span>Raat ka Hisaab</span>
+              </a>
+              <button
+                type="button"
+                onClick={() => (onQuickInvoice ? onQuickInvoice() : onNavigate('invoices'))}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[var(--brand-crimson)] hover:bg-[var(--brand-crimson-hover)] text-white text-[12px] font-semibold cursor-pointer btn-press shadow-[var(--shadow-pill)]"
+              >
+                <Receipt size={14} weight="bold" />
+                <span>+ New Bill</span>
+              </button>
+            </div>
+          )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={onOpenTransfer}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[var(--bg-surface)] border border-[var(--border-strong)] text-[12px] font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-surface-subtle)] cursor-pointer btn-press shadow-xs"
-          >
-            <Plus size={13} weight="bold" />
-            <span>Move Stock</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => (onQuickInvoice ? onQuickInvoice() : onNavigate('invoices'))}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[var(--brand-crimson)] hover:bg-[var(--brand-crimson-hover)] text-white text-[12px] font-semibold cursor-pointer btn-press shadow-[var(--shadow-pill)]"
-          >
-            <Receipt size={14} weight="bold" />
-            <span>Create New Bill</span>
-          </button>
-        </div>
+        {/* 1-Click Quick Redirect Action Bar (reduces deep clicking) */}
+        {!isCashier && (
+          <div className="flex flex-wrap items-center gap-2 p-2.5 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-[var(--shadow-pill)]">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)] px-2">
+              Quick Access:
+            </span>
+            <button
+              type="button"
+              onClick={() => (onOpenReceiveBatch ? onOpenReceiveBatch() : onNavigate('stock'))}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--brand-navy)] text-white text-[11.5px] font-semibold cursor-pointer btn-press"
+            >
+              <Package size={13} weight="bold" />
+              <span>+ Add Batch / Receive Stock</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenQuickModal?.('customer')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[11.5px] font-semibold text-[var(--text-primary)] cursor-pointer btn-press"
+            >
+              <UserPlus size={13} weight="bold" />
+              <span>+ Add Customer</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenQuickModal?.('warehouse')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[11.5px] font-semibold text-[var(--text-primary)] cursor-pointer btn-press"
+            >
+              <WarehouseIcon size={13} weight="bold" />
+              <span>+ Add Godam</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenQuickModal?.('brand')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[11.5px] font-semibold text-[var(--text-primary)] cursor-pointer btn-press"
+            >
+              <Plus size={13} weight="bold" />
+              <span>+ Add Brand</span>
+            </button>
+            <button
+              type="button"
+              onClick={onOpenTransfer}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[11.5px] font-semibold text-[var(--accent-blue)] cursor-pointer btn-press"
+            >
+              <span>Transfer Stock</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('cash')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[11.5px] font-semibold text-[var(--accent-coral)] cursor-pointer btn-press"
+            >
+              <span>+ Cash Expense</span>
+            </button>
+          </div>
+        )}
       </div>
 
-      {/* Row 1: Hero Collected & Invoiced Spline Card */}
+      {/* Single Source of Truth 4 Financial Snapshot Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <article className="cadra-kpi-hero p-5 flex flex-col justify-between gap-2">
+          <div className="flex items-center justify-between text-[12px] text-[var(--text-kpi-hero-muted)]">
+            <span className="inline-flex items-center gap-1.5 font-medium">
+              <Coins size={14} weight="bold" /> Cash in Drawer
+            </span>
+            <button
+              type="button"
+              onClick={() => onNavigate('cash')}
+              className="text-[11px] font-semibold underline cursor-pointer"
+            >
+              Cash Tab &gt;
+            </button>
+          </div>
+          <div className="text-[24px] font-bold tabular-nums">
+            Rs {drawer.cashInDrawer.toLocaleString()}
+          </div>
+          <div className="text-[11px] text-[var(--text-kpi-hero-muted)] tabular-nums">
+            Cash Expenses: Rs {drawer.cashExpenses.toLocaleString()}
+          </div>
+        </article>
+
+        <article className="cadra-kpi-accent p-5 flex flex-col justify-between gap-2">
+          <div className="flex items-center justify-between text-[12px] text-[var(--text-kpi-accent-muted)]">
+            <span className="inline-flex items-center gap-1.5 font-medium">
+              <Bank size={14} weight="bold" /> Bank Balance
+            </span>
+            <button
+              type="button"
+              onClick={() => onNavigate('ledgers')}
+              className="text-[11px] font-semibold underline cursor-pointer"
+            >
+              Ledger Graph &gt;
+            </button>
+          </div>
+          <div className="text-[24px] font-bold tabular-nums">
+            Rs {drawer.bankBalance.toLocaleString()}
+          </div>
+          <div className="text-[11px] text-[var(--text-kpi-accent-muted)] tabular-nums">
+            Tracked in Ledger Cash Flow
+          </div>
+        </article>
+
+        <article className="cadra-card p-5 flex flex-col justify-between gap-2">
+          <div className="flex items-center justify-between text-[12px] text-[var(--text-secondary)]">
+            <span className="inline-flex items-center gap-1.5 font-medium">
+              <Users size={14} weight="bold" className="text-[var(--brand-crimson)]" /> Customers Owe You
+            </span>
+            <button
+              type="button"
+              onClick={() => onNavigate('ledgers')}
+              className="text-[11px] font-semibold text-[var(--brand-crimson)] hover:underline cursor-pointer"
+            >
+              Khata &gt;
+            </button>
+          </div>
+          <div className="text-[24px] font-bold text-[var(--text-primary)] tabular-nums">
+            Rs {totalReceivable.toLocaleString()}
+          </div>
+          <div className="text-[11px] text-[var(--text-muted)] tabular-nums">
+            Payables to Suppliers: Rs {summary.totalPayables.toLocaleString()}
+          </div>
+        </article>
+
+        <article className="cadra-card p-5 flex flex-col justify-between gap-2">
+          <div className="flex items-center justify-between text-[12px] text-[var(--text-secondary)]">
+            <span className="inline-flex items-center gap-1.5 font-medium">
+              <Package size={14} weight="bold" className="text-[var(--accent-blue)]" /> Physical Inventory
+            </span>
+            <button
+              type="button"
+              onClick={() => onNavigate('stock')}
+              className="text-[11px] font-semibold text-[var(--accent-blue)] hover:underline cursor-pointer"
+            >
+              Stock &gt;
+            </button>
+          </div>
+          <div className="text-[24px] font-bold text-[var(--text-primary)] tabular-nums">
+            {valuation.totalUnits.toLocaleString()} pcs
+          </div>
+          <div className="text-[11px] text-[var(--text-muted)] tabular-nums">
+            {isCashier
+              ? `${valuation.totalSkus} SKUs · ${warehouses.length} Warehouses`
+              : `Cost Val: Rs ${valuation.totalAmount.toLocaleString()}`}
+          </div>
+        </article>
+      </div>
+
+      {/* Live Revenue & Warehouse Strip */}
       <section className="cadra-card relative overflow-hidden p-5 sm:p-6">
         <img
           src="/brand/umair-autos-mark-192.png"
@@ -261,38 +444,31 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           className="pointer-events-none select-none absolute -right-4 -bottom-6 w-48 opacity-[0.04] object-contain"
         />
 
-        <div className="relative z-10 flex flex-col sm:flex-row sm:items-start justify-between gap-4 mb-4">
+        <div className="relative z-10 flex flex-wrap items-start justify-between gap-4 mb-3">
           <div>
             <div className="text-[10.5px] font-bold uppercase tracking-[0.08em] text-[var(--text-muted)]">
-              TOTAL SALES &amp; COLLECTIONS · KARACHI {warehouses.length} WAREHOUSES
+              LIVE BILLED SALES · ALL {warehouses.length} KARACHI WAREHOUSES
             </div>
             <div className="flex flex-wrap items-baseline gap-3 mt-1">
-              <div className="text-[30px] sm:text-[34px] font-bold tracking-[-0.03em] text-[var(--text-primary)] tabular-nums leading-none">
+              <div className="text-[28px] sm:text-[32px] font-bold tracking-[-0.03em] text-[var(--text-primary)] tabular-nums leading-none">
                 Rs {summary.revenue.toLocaleString()}
               </div>
-              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-[var(--accent-emerald-soft)] text-[var(--accent-emerald)] text-[11px] font-semibold tabular-nums">
-                +Rs {summary.grossProfit.toLocaleString()} gross margin
-              </span>
+              {!isCashier && (
+                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-[var(--accent-emerald-soft)] text-[var(--accent-emerald)] text-[11px] font-semibold tabular-nums">
+                  +Rs {summary.grossProfit.toLocaleString()} gross margin
+                </span>
+              )}
             </div>
           </div>
-
-          <SlidingTabs
-            variant="segment"
-            activeId={horizon}
-            onChange={setHorizon}
-            items={[
-              { id: '30d', label: '30 days' },
-              { id: '6m', label: '6 months' },
-              { id: '12m', label: '12 months' },
-            ]}
-          />
+          <span className="text-[11px] text-[var(--text-muted)]">
+            Computed 100% from live invoices ({invoices.length} bills)
+          </span>
         </div>
 
         <div className="relative z-10">
-          <RevenueCostSpline data={chartSeries} height={200} maxY={1400} />
+          <RevenueCostSpline data={liveSalesSeries} height={185} maxY={maxSplineY} />
         </div>
 
-        {/* Integrated Dynamic Warehouse Capacity & Units Strip */}
         <div className="relative z-10 grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2 pt-4 mt-3 border-t border-[var(--border-subtle)]">
           {valuation.byGodam.map((g) => {
             const meta = warehouses.find((m) => m.id === g.godam);
@@ -311,16 +487,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <div className="text-[14px] font-semibold text-[var(--text-primary)] tabular-nums mt-0.5">
                   {g.units} pcs
                 </div>
-                <div className="text-[10px] text-[var(--text-muted)] tabular-nums truncate">
-                  Rs {(g.amount / 1000).toFixed(0)}k
-                </div>
+                {!isCashier && (
+                  <div className="text-[10px] text-[var(--text-muted)] tabular-nums truncate">
+                    Rs {(g.amount / 1000).toFixed(0)}k
+                  </div>
+                )}
               </button>
             );
           })}
         </div>
       </section>
 
-      {/* Row 2: Invelo Receivables Health Gauge + Next Up Checklist */}
+      {/* Receivables Health + Next Up */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         <section className="lg:col-span-5 cadra-card p-5 flex flex-col justify-between">
           <div>
@@ -394,13 +572,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </div>
             </div>
           </div>
-
-          <div className="text-[11px] text-[var(--text-muted)] border-t border-[var(--border-subtle)] pt-2.5">
-            Total valuation on hand:{' '}
-            <strong className="text-[var(--text-primary)] tabular-nums">
-              Rs {valuation.totalAmount.toLocaleString()}
-            </strong>
-          </div>
         </section>
 
         <section className="lg:col-span-7 cadra-card p-5 flex flex-col justify-between">
@@ -408,7 +579,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <div>
               <h2 className="text-[14.5px] font-bold text-[var(--text-primary)]">Next up</h2>
               <div className="text-[11.5px] text-[var(--text-muted)]">
-                High-priority plant, khata, and dispatch actions for today
+                Daily shop priorities synced across all tabs
               </div>
             </div>
             <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-[var(--bg-surface-subtle)] text-[var(--text-secondary)] tabular-nums">
@@ -465,115 +636,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </section>
       </div>
 
-      {/* Row 3: 4 Invelo Bento Quick-Action Micro-Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <article className="cadra-card p-4.5 flex flex-col justify-between gap-3">
-          <div className="flex items-center justify-between gap-2">
-            <span className="w-8 h-8 rounded-xl bg-[var(--accent-emerald-soft)] text-[var(--accent-emerald)] flex items-center justify-center">
-              <Coins size={16} weight="bold" />
-            </span>
-            <button
-              type="button"
-              onClick={() => onNavigate('cash')}
-              className="px-2.5 py-1 rounded-full border border-[var(--border-subtle)] text-[11px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-            >
-              Drawer
-            </button>
-          </div>
-          <div>
-            <div className="text-[11.5px] text-[var(--text-muted)]">Cash in drawer</div>
-            <div className="text-[22px] font-bold text-[var(--text-primary)] tabular-nums mt-0.5">
-              Rs {drawer.cashInDrawer.toLocaleString()}
-            </div>
-            <div className="text-[11px] text-[var(--accent-emerald)] tabular-nums mt-0.5">
-              Bank Rs {drawer.bankBalance.toLocaleString()}
-            </div>
-          </div>
-        </article>
-
-        <article className="cadra-card p-4.5 flex flex-col justify-between gap-3">
-          <div className="flex items-center justify-between gap-2">
-            <span className="w-8 h-8 rounded-xl bg-[var(--brand-crimson-soft)] text-[var(--brand-crimson)] flex items-center justify-center">
-              <Users size={16} weight="bold" />
-            </span>
-            <button
-              type="button"
-              onClick={() => onNavigate('ledgers')}
-              className="px-2.5 py-1 rounded-full border border-[var(--border-subtle)] text-[11px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-            >
-              Open board
-            </button>
-          </div>
-          <div>
-            <div className="text-[11.5px] text-[var(--text-muted)]">Receivable across parties</div>
-            <div className="text-[22px] font-bold text-[var(--text-primary)] tabular-nums mt-0.5">
-              Rs {totalReceivable.toLocaleString()}
-            </div>
-            <div className="text-[11px] text-[var(--text-muted)] tabular-nums mt-0.5">
-              {openPartyBalances.length} active debtor(s) · Payables Rs {summary.totalPayables.toLocaleString()}
-            </div>
-          </div>
-        </article>
-
-        <article className="cadra-card p-4.5 flex flex-col justify-between gap-3">
-          <div className="flex items-center justify-between gap-2">
-            <span className="w-8 h-8 rounded-xl bg-[var(--accent-blue-soft)] text-[var(--accent-blue)] flex items-center justify-center">
-              <CalendarBlank size={16} weight="bold" />
-            </span>
-            <button
-              type="button"
-              onClick={() => onNavigate('calendar')}
-              className="px-2.5 py-1 rounded-full border border-[var(--border-subtle)] text-[11px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-            >
-              Schedule
-            </button>
-          </div>
-          <div>
-            <div className="text-[11.5px] text-[var(--text-muted)]">Inbound batches ETA</div>
-            <div className="text-[22px] font-bold text-[var(--text-primary)] tabular-nums mt-0.5">
-              Rs {inboundValue.toLocaleString()}
-            </div>
-            <div className="text-[11px] text-[var(--text-muted)] tabular-nums mt-0.5">
-              {openInbounds.length} shipments en route to warehouses
-            </div>
-          </div>
-        </article>
-
-        <article className="cadra-card p-4.5 flex flex-col justify-between gap-3">
-          <div className="flex items-center justify-between gap-2">
-            <span className="w-8 h-8 rounded-xl bg-[var(--accent-amber)]/15 text-[var(--accent-amber)] flex items-center justify-center">
-              <CheckSquare size={16} weight="bold" />
-            </span>
-            <button
-              type="button"
-              onClick={() => onNavigate('approvals')}
-              className="px-2.5 py-1 rounded-full border border-[var(--border-subtle)] text-[11px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-            >
-              Review
-            </button>
-          </div>
-          <div>
-            <div className="text-[11.5px] text-[var(--text-muted)]">Waiting for your OK</div>
-            <div className="text-[22px] font-bold text-[var(--text-primary)] tabular-nums mt-0.5">
-              {pendingApprovals.length}
-            </div>
-            <div className="text-[11px] text-[var(--text-muted)] tabular-nums mt-0.5">
-              Rs {pendingApprovalSum.toLocaleString()} in {pendingApprovals.length} requests
-            </div>
-          </div>
-        </article>
-      </div>
-
-      {/* Row 4: Top Dealers Horizontal Progress Leaderboard + Cash Flow Bars */}
+      {/* Top Parties + Real Cash Flow + Recent Bills */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        <section className="lg:col-span-7 cadra-card p-5 space-y-4">
+        <section className="lg:col-span-6 cadra-card p-5 space-y-4">
           <div className="flex items-center justify-between gap-2">
             <div>
               <h2 className="text-[14.5px] font-bold text-[var(--text-primary)]">
                 Top wholesale parties
               </h2>
               <div className="text-[11.5px] text-[var(--text-muted)]">
-                Billed volume &amp; khata exposure across Pakistan dealers
+                Click any party to open full Khata ledger
               </div>
             </div>
             <button
@@ -599,12 +671,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 >
                   <div className="col-span-5 sm:col-span-4 flex items-center gap-2.5 min-w-0">
                     <span className="w-7 h-7 rounded-lg bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] flex items-center justify-center text-[10px] font-bold text-[var(--brand-navy)] shrink-0">
-                      {party.name
-                        .split(' ')
-                        .map((w) => w[0])
-                        .join('')
-                        .slice(0, 2)
-                        .toUpperCase()}
+                      {party.name.slice(0, 2).toUpperCase()}
                     </span>
                     <div className="truncate">
                       <div className="font-semibold text-[var(--text-primary)] truncate">
@@ -631,21 +698,21 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </section>
 
-        <section className="lg:col-span-5 cadra-card p-5 flex flex-col justify-between">
+        <section className="lg:col-span-6 cadra-card p-5 flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between gap-2 mb-3">
               <h2 className="text-[14.5px] font-bold text-[var(--text-primary)]">
-                Cash flow &amp; 9-week dispatch cadence
+                Live Cash Flow &amp; Activity
               </h2>
               <button
                 type="button"
-                onClick={() => onNavigate('reporting')}
+                onClick={() => onNavigate('ledgers')}
                 className="text-[11.5px] font-semibold text-[var(--accent-blue)] hover:underline cursor-pointer"
               >
-                Forecast &gt;
+                Full Graph &gt;
               </button>
             </div>
-            <CashFlowBars />
+            <CashFlowBars timeline={cashTimeline} />
           </div>
 
           <div className="pt-4 mt-4 border-t border-[var(--border-subtle)]">
@@ -654,71 +721,23 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </section>
       </div>
 
-      {/* Row 5: Coming In & Recent Activity */}
+      {/* Recent Bills + Pending Approvals Quick List */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        <section className="lg:col-span-6 cadra-card p-5 space-y-3">
+        <section className="lg:col-span-7 cadra-card p-5 space-y-3">
           <div className="flex items-center justify-between">
             <div>
-              <h2 className="text-[14.5px] font-bold text-[var(--text-primary)]">Coming in</h2>
+              <h2 className="text-[14.5px] font-bold text-[var(--text-primary)]">Recent bills</h2>
               <div className="text-[11.5px] text-[var(--text-muted)]">
-                Open khata settlements &amp; scheduled factory recoveries
+                Latest counter &amp; party dispatches
               </div>
             </div>
-            <div className="text-[15px] font-bold text-[var(--text-primary)] tabular-nums">
-              Rs {totalReceivable.toLocaleString()}
-            </div>
-          </div>
-
-          <div className="divide-y divide-[var(--border-subtle)]">
-            {openPartyBalances.length === 0 ? (
-              <div className="py-6 text-[12px] text-[var(--text-muted)] text-center">
-                No pending party receivables
-              </div>
-            ) : (
-              openPartyBalances.slice(0, 4).map(({ customer, bal }) => (
-                <div key={customer.id} className="py-2.5 flex items-center justify-between gap-2 text-[12px]">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <span className="w-7 h-7 rounded-full bg-[var(--brand-crimson-soft)] text-[var(--brand-crimson)] text-[10.5px] font-bold flex items-center justify-center shrink-0">
-                      {customer.name.slice(0, 2).toUpperCase()}
-                    </span>
-                    <div className="truncate">
-                      <div className="font-semibold text-[var(--text-primary)] truncate">
-                        {customer.name}
-                      </div>
-                      <div className="text-[10.5px] text-[var(--text-muted)]">
-                        {customer.city} · {customer.phone ?? 'Wholesale Khata'}
-                      </div>
-                    </div>
-                  </div>
-                  <div className="text-right tabular-nums shrink-0">
-                    <div className="font-bold text-[var(--text-primary)]">
-                      Rs {bal.netReceivable.toLocaleString()}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onOpenPartyLedger ? onOpenPartyLedger(customer.id) : onNavigate('ledgers')
-                      }
-                      className="text-[10.5px] font-semibold text-[var(--brand-crimson)] hover:underline cursor-pointer"
-                    >
-                      Collect
-                    </button>
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
-        </section>
-
-        <section className="lg:col-span-6 cadra-card p-5 space-y-3">
-          <div className="flex items-center justify-between">
-            <div>
-              <h2 className="text-[14.5px] font-bold text-[var(--text-primary)]">Plant activity</h2>
-              <div className="text-[11.5px] text-[var(--text-muted)]">
-                Recent invoices, godam movements &amp; approvals
-              </div>
-            </div>
-            <Warehouse size={16} className="text-[var(--text-muted)]" />
+            <button
+              type="button"
+              onClick={() => onNavigate('invoices')}
+              className="text-[11.5px] font-semibold text-[var(--brand-crimson)] hover:underline cursor-pointer"
+            >
+              All bills &gt;
+            </button>
           </div>
 
           <div className="divide-y divide-[var(--border-subtle)]">
@@ -731,23 +750,67 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               >
                 <div className="min-w-0">
                   <div className="font-semibold text-[var(--text-primary)] truncate">
-                    {inv.id} dispatched to {inv.customerName}
+                    {inv.id} · {inv.customerName}
                   </div>
                   <div className="text-[10.5px] text-[var(--text-muted)] tabular-nums truncate">
                     {inv.date} · {inv.paymentMethod} ·{' '}
-                    {inv.lines.map((l) => `${l.brand} (${l.godam})`).join(', ')}
+                    {inv.lines.reduce((s, l) => s + l.qty, 0)} pcs
                   </div>
                 </div>
                 <div className="text-right tabular-nums shrink-0">
                   <div className="font-bold text-[var(--text-primary)]">
                     Rs {inv.subtotal.toLocaleString()}
                   </div>
-                  <span className="text-[10px] font-semibold text-[var(--accent-emerald)]">
-                    +Rs {inv.totalProfit.toLocaleString()}
-                  </span>
+                  {!isCashier && (
+                    <span className="text-[10px] font-semibold text-[var(--accent-emerald)]">
+                      +Rs {inv.totalProfit.toLocaleString()}
+                    </span>
+                  )}
                 </div>
               </button>
             ))}
+          </div>
+        </section>
+
+        <section className="lg:col-span-5 cadra-card p-5 space-y-3">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-[14.5px] font-bold text-[var(--text-primary)]">
+                Waiting for Admin OK
+              </h2>
+              <div className="text-[11.5px] text-[var(--text-muted)]">
+                Cashier rate requests, discounts &amp; expenses
+              </div>
+            </div>
+            <CheckSquare size={16} className="text-[var(--accent-amber)]" />
+          </div>
+
+          <div className="divide-y divide-[var(--border-subtle)]">
+            {pendingApprovals.slice(0, 4).map((apr) => (
+              <button
+                key={apr.id}
+                type="button"
+                onClick={() => onNavigate('approvals')}
+                className="w-full text-left py-2.5 flex items-center justify-between gap-2 text-[12px] cursor-pointer hover:bg-[var(--bg-surface-subtle)] px-2 -mx-2 rounded-xl"
+              >
+                <div className="min-w-0">
+                  <div className="font-semibold text-[var(--text-primary)] truncate">
+                    {apr.title}
+                  </div>
+                  <div className="text-[10.5px] text-[var(--text-muted)] truncate">
+                    {apr.type} · {apr.requestedBy}
+                  </div>
+                </div>
+                <span className="text-[11px] font-bold text-[var(--brand-crimson)] tabular-nums shrink-0">
+                  {apr.amountLabel}
+                </span>
+              </button>
+            ))}
+            {pendingApprovals.length === 0 && (
+              <div className="py-6 text-center text-[12px] text-[var(--text-muted)]">
+                No pending approvals
+              </div>
+            )}
           </div>
         </section>
       </div>

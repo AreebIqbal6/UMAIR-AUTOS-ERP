@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Keyboard, MagnifyingGlass, X } from '@phosphor-icons/react';
 import { GodamId } from '../schemas/erpSchemas';
-import { pickBestGodam } from '../engine/inventory';
+import { matchesProductQuery, pickBestGodam } from '../engine/inventory';
 import { useErpStore } from '../store/useErpStore';
 import { KEYBOARD_SHORTCUT_GROUPS } from '../utils/keyboard';
 import { MainNavId } from './TopNav';
@@ -82,8 +82,8 @@ export const AppModals: React.FC<AppModalsProps> = ({
       },
       {
         id: 'act-approvals',
-        title: 'Owner Approvals Queue',
-        subtitle: 'Review discounts, bilty vouchers, transfers & write-offs',
+        title: 'Admin Approvals Queue',
+        subtitle: 'Review cashier rate changes, discounts, vouchers & transfers',
         badge: 'Approvals',
         badgeColor: 'text-[var(--accent-blue)]',
         shortcut: 'Alt+2',
@@ -93,24 +93,12 @@ export const AppModals: React.FC<AppModalsProps> = ({
         },
       },
       {
-        id: 'act-calendar',
-        title: 'Plant Calendar & Inbound ETAs',
-        subtitle: `Invoices due, ${warehouses.length}-warehouse arriving shipments & tax dates`,
-        badge: 'Calendar',
-        badgeColor: 'text-[var(--accent-blue)]',
-        shortcut: 'Alt+3',
-        onExecute: () => {
-          onNavigate('calendar');
-          onClose();
-        },
-      },
-      {
         id: 'act-desk',
         title: 'Invoice Desk & Khata Aging',
-        subtitle: 'View bill lifecycle, settle receipts & print A4 / 80mm',
-        badge: 'Invoices',
+        subtitle: 'Live receipt preview, settlements & A4 / 80mm thermal bills',
+        badge: 'Bills',
         badgeColor: 'text-[var(--brand-crimson)]',
-        shortcut: 'Alt+4',
+        shortcut: 'Alt+3',
         onExecute: () => {
           onNavigate('invoices');
           onClose();
@@ -119,10 +107,10 @@ export const AppModals: React.FC<AppModalsProps> = ({
       {
         id: 'act-stock',
         title: `${warehouses.length} Warehouses & Stock Valuation`,
-        subtitle: 'Weighted avg cost, search, filter, rate edit & transfers',
+        subtitle: 'Universal SKU search (KI-2625), bulk rates & batch receiving',
         badge: 'Stock',
         badgeColor: 'text-[var(--accent-blue)]',
-        shortcut: 'Alt+5',
+        shortcut: 'Alt+4',
         onExecute: () => {
           onNavigate('stock');
           onClose();
@@ -130,11 +118,11 @@ export const AppModals: React.FC<AppModalsProps> = ({
       },
       {
         id: 'act-ledgers',
-        title: 'Auto-Ledgers & Daily Receivable',
-        subtitle: 'Customer Khata, Cash/Bank recoveries & Payables',
-        badge: 'Ledgers',
+        title: 'Cash Flow, Bank Graph & Party Ledgers',
+        subtitle: 'Graphical cash inflow/outflow, bank balance & customer khata',
+        badge: 'Ledger',
         badgeColor: 'text-[var(--accent-emerald)]',
-        shortcut: 'Alt+6',
+        shortcut: 'Alt+5',
         onExecute: () => {
           onNavigate('ledgers');
           onClose();
@@ -142,11 +130,11 @@ export const AppModals: React.FC<AppModalsProps> = ({
       },
       {
         id: 'act-cash',
-        title: 'Cash Drawer, Expenses & Shift Z-Report',
-        subtitle: 'Live drawer count, expense vouchers & daily close',
+        title: 'Cash Register & Daily Expenses',
+        subtitle: 'Physical drawer cash balance, cash expenses & shift Z-report',
         badge: 'Cash',
         badgeColor: 'text-[var(--accent-emerald)]',
-        shortcut: 'Alt+7',
+        shortcut: 'Alt+6',
         onExecute: () => {
           onNavigate('cash');
           onClose();
@@ -154,11 +142,11 @@ export const AppModals: React.FC<AppModalsProps> = ({
       },
       {
         id: 'act-reporting',
-        title: 'Forecasting, Evaluation & Monthly Summary',
-        subtitle: 'Customer-wise profit, Excel workbook & 9-week activity dots',
+        title: 'Profit & Loss Reports (PDF & Excel)',
+        subtitle: 'Download Profit Report PDF, Excel workbook & forecasting',
         badge: 'Reports',
         badgeColor: 'text-[var(--accent-blue)]',
-        shortcut: 'Alt+8',
+        shortcut: 'Alt+7',
         onExecute: () => {
           onNavigate('reporting');
           onClose();
@@ -168,15 +156,13 @@ export const AppModals: React.FC<AppModalsProps> = ({
 
     if (qLower) {
       products
-        .filter((p) =>
-          `${p.sku} ${p.brand} ${p.name} ${p.size} ${p.category}`.toLowerCase().includes(qLower)
-        )
-        .slice(0, 6)
+        .filter((p) => matchesProductQuery(p, query, warehouses))
+        .slice(0, 8)
         .forEach((p) =>
           out.push({
             id: `prd-${p.id}`,
             title: `${p.brand} · ${p.name}`,
-            subtitle: `${p.category} · ${p.size} · Avg Rs ${p.avgCost.toLocaleString()}`,
+            subtitle: `${p.sku} · ${p.category} · Sell Rs ${p.sellPrice.toLocaleString()}`,
             badge: 'Stock',
             badgeColor: 'text-[var(--accent-blue)]',
             onExecute: () => {
@@ -234,7 +220,7 @@ export const AppModals: React.FC<AppModalsProps> = ({
       .forEach((a) => out.push(a));
 
     return out;
-  }, [query, products, customers, invoices, warehouses.length, onQuickInvoice, onNavigate, onOpenInvoice, onOpenPartyLedger, onClose]);
+  }, [query, products, customers, invoices, warehouses, onQuickInvoice, onNavigate, onOpenInvoice, onOpenPartyLedger, onClose]);
 
   const clampedIdx =
     commandResults.length === 0 ? 0 : Math.min(activeIdx, commandResults.length - 1);

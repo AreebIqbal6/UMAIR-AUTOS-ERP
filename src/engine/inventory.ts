@@ -1,9 +1,11 @@
 import {
   DEFAULT_GODAM_IDS,
   GodamId,
+  Invoice,
   PRODUCT_CATEGORIES,
   Product,
   ProductCategory,
+  Warehouse,
 } from '../schemas/erpSchemas';
 
 export function getTotalStock(product: Product): number {
@@ -243,16 +245,76 @@ export function pickBestGodam(
   return warehouses[0]?.id ?? '1FA';
 }
 
+export function normalizeSearchText(raw: string): string {
+  return raw
+    .toLowerCase()
+    .replace(/[*×xX/"'`.,()+]+/g, ' ')
+    .replace(/-/g, '')
+    .replace(/\b(\d+)\s+row\b/g, '$1r')
+    .replace(/\b(\d+)\s+rows\b/g, '$1r')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function matchesProductQuery(
+  product: Product,
+  rawQuery: string,
+  warehouses?: readonly Warehouse[]
+): boolean {
+  const q = rawQuery.trim();
+  if (!q) return true;
+
+  const qLower = q.toLowerCase();
+  const stockedIds = Object.keys(product.stockByGodam).filter(
+    (g) => (product.stockByGodam[g] || 0) > 0
+  );
+  const warehouseText = stockedIds
+    .map((id) => {
+      const meta = warehouses?.find((w) => w.id === id);
+      return meta ? `${meta.code} ${meta.name}` : id;
+    })
+    .join(' ');
+
+  const rawHay = `${product.sku} ${product.brand} ${product.name} ${product.size} ${product.rows ?? ''} ${product.category} ${warehouseText}`;
+  if (rawHay.toLowerCase().includes(qLower)) return true;
+
+  const normHay = normalizeSearchText(rawHay);
+  const compactDimHay = normHay.replace(/(\d+)\s+(\d+)/g, '$1$2');
+  const normTokens = normalizeSearchText(q).split(' ').filter(Boolean);
+  if (normTokens.length === 0) return true;
+
+  return normTokens.every(
+    (tok) => normHay.includes(tok) || compactDimHay.includes(tok)
+  );
+}
+
+export function getCustomerLastRate(
+  invoices: readonly Invoice[],
+  customerId: string,
+  productId: string
+): { rate: number; date: string; invoiceId: string } | null {
+  if (!customerId || !productId) return null;
+  for (const inv of invoices) {
+    if (inv.customerId !== customerId) continue;
+    const match = inv.lines.find((l) => l.productId === productId);
+    if (match) {
+      return { rate: match.sellRate, date: inv.date, invoiceId: inv.id };
+    }
+  }
+  return null;
+}
+
 export interface ProductFilterCriteria {
   search?: string;
   brand?: string;
   category?: ProductCategory | 'All';
   size?: string;
   godam?: GodamId | 'All';
+  warehouses?: readonly Warehouse[];
 }
 
 export function filterProducts(products: Product[], criteria: ProductFilterCriteria): Product[] {
-  const q = (criteria.search ?? '').trim().toLowerCase();
+  const q = (criteria.search ?? '').trim();
   const brand = criteria.brand ?? 'All';
   const category = criteria.category ?? 'All';
   const size = criteria.size ?? 'All';
@@ -263,10 +325,7 @@ export function filterProducts(products: Product[], criteria: ProductFilterCrite
     if (category !== 'All' && p.category !== category) return false;
     if (size !== 'All' && p.size !== size) return false;
     if (godam !== 'All' && (p.stockByGodam[godam] || 0) <= 0) return false;
-    if (q) {
-      const hay = `${p.brand} ${p.name} ${p.size} ${p.rows ?? ''} ${p.sku} ${p.category}`.toLowerCase();
-      if (!hay.includes(q)) return false;
-    }
+    if (q && !matchesProductQuery(p, q, criteria.warehouses)) return false;
     return true;
   });
 }

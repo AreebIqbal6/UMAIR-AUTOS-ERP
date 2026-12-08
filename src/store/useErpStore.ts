@@ -3,17 +3,18 @@ import { createJSONStorage, persist } from 'zustand/middleware';
 import { zustandIdbStorage } from '../utils/idbStorage';
 import {
   ApprovalItem,
+  BulkUpdatePricingSchema,
   CreateApprovalSchema,
+  CreateBrandSchema,
   CreateInvoiceSchema,
   CreateProductSchema,
-  CreateScheduleEventSchema,
+  CreateReceivingBatchSchema,
   CreateWarehouseSchema,
   Customer,
   ExpenseEntrySchema,
   ExpenseRecord,
   GODAM_IDS,
   GodamId,
-  InboundOrder,
   Invoice,
   InvoiceLine,
   LedgerEntry,
@@ -22,8 +23,10 @@ import {
   OperatorRole,
   OwnerAlert,
   PaymentEntrySchema,
+  ProcessReturnSchema,
   Product,
-  ScheduleEvent,
+  ReceivingBatch,
+  ReceivingBatchLine,
   ShiftClosing,
   ShiftClosingSchema,
   StockIntakeSchema,
@@ -33,15 +36,16 @@ import {
   UpdateProductPricingSchema,
   Warehouse,
 } from '../schemas/erpSchemas';
+import { generateSmartSku } from '../data/inventoryCatalog';
 import {
   INITIAL_APPROVALS,
+  INITIAL_BRANDS,
   INITIAL_CUSTOMERS,
   INITIAL_EXPENSES,
-  INITIAL_INBOUND_ORDERS,
   INITIAL_INVOICES,
   INITIAL_LEDGER_ENTRIES,
   INITIAL_PRODUCTS,
-  INITIAL_SCHEDULE_EVENTS,
+  INITIAL_RECEIVING_BATCHES,
   INITIAL_SHIFTS,
   INITIAL_SUPPLIERS,
   INITIAL_WAREHOUSES,
@@ -67,21 +71,30 @@ import {
 } from './storeHelpers';
 
 export type ActionResult =
-  | { ok: true; message: string; invoice?: Invoice }
+  | {
+      ok: true;
+      message: string;
+      invoice?: Invoice;
+      customer?: Customer;
+      batch?: ReceivingBatch;
+    }
   | { ok: false; error: string };
+
+const CASHIER_READ_ONLY_ERR =
+  'Cashier has view-only access. Submit a Price Change request for Admin approval.';
 
 interface ErpState {
   warehouses: Warehouse[];
+  brands: string[];
   products: Product[];
   customers: Customer[];
   suppliers: SupplierPayable[];
-  inboundOrders: InboundOrder[];
+  receivingBatches: ReceivingBatch[];
   shifts: ShiftClosing[];
   invoices: Invoice[];
   ledgerEntries: LedgerEntry[];
   expenses: ExpenseRecord[];
   approvals: ApprovalItem[];
-  scheduleEvents: ScheduleEvent[];
   openingCash: number;
   openingBank: number;
   openingPayable: number;
@@ -107,14 +120,29 @@ interface ErpState {
     accentColor?: string;
   }) => ActionResult;
 
+  addBrand: (name: string) => ActionResult;
+
   updateProductPricing: (input: {
     productId: string;
     avgCost: number;
     sellPrice: number;
   }) => ActionResult;
 
+  bulkUpdateProductPricing: (
+    updates: { productId: string; avgCost: number; sellPrice: number }[],
+    reason?: string
+  ) => ActionResult;
+
+  requestPriceChangeApproval: (input: {
+    productId: string;
+    requestedCost: number;
+    requestedSellPrice: number;
+    reason: string;
+    requestedBy?: string;
+  }) => ActionResult;
+
   addProduct: (input: {
-    sku: string;
+    sku?: string;
     brand: string;
     name: string;
     category: Product['category'];
@@ -137,6 +165,16 @@ interface ErpState {
     date: string;
   }) => ActionResult;
 
+  receiveBatchInvoice: (input: {
+    supplierId?: string;
+    supplierName: string;
+    godam: GodamId;
+    date: string;
+    referenceNo?: string;
+    note?: string;
+    lines: { productId: string; qty: number; unitCost: number }[];
+  }) => ActionResult;
+
   transferStock: (input: {
     productId: string;
     fromGodam: GodamId;
@@ -144,7 +182,14 @@ interface ErpState {
     qty: number;
   }) => ActionResult;
 
-  receiveInboundOrder: (inboundId: string) => ActionResult;
+  processInvoiceReturn: (input: {
+    invoiceId: string;
+    productId: string;
+    godam: GodamId;
+    qty: number;
+    reason: string;
+    isLeak: boolean;
+  }) => ActionResult;
 
   createInvoice: (input: {
     customerId: string;
@@ -222,25 +267,20 @@ interface ErpState {
     godam?: GodamId;
     toGodam?: GodamId;
     qty?: number;
+    previousCost?: number;
+    previousSellPrice?: number;
+    requestedCost?: number;
+    requestedSellPrice?: number;
     expenseCategory?: ExpenseRecord['category'];
   }) => ActionResult;
   decideApproval: (id: string, decision: 'approved' | 'rejected') => ActionResult;
   undoApprovalDecision: (id: string) => ActionResult;
-  addScheduleEvent: (input: {
-    date: string;
-    title: string;
-    category: ScheduleEvent['category'];
-    partyOrGodam: string;
-    amount: number;
-  }) => ActionResult;
-  toggleScheduleEventDone: (id: string) => void;
-  bumpCalendarReminder: (id: string) => void;
   restoreFromBackup: (payload: FullErpBackupPayload) => ActionResult;
   hydrateFromCloud: (snapshot: Partial<FullErpBackupPayload> & {
     warehouses?: Warehouse[];
+    brands?: string[];
     approvals?: ApprovalItem[];
-    inboundOrders?: InboundOrder[];
-    scheduleEvents?: ScheduleEvent[];
+    receivingBatches?: ReceivingBatch[];
     ownerAlerts?: OwnerAlert[];
   }) => void;
   resetDemoData: () => void;
@@ -252,16 +292,16 @@ export const useErpStore = create<ErpState>()(
   persist(
     (set, get) => ({
       warehouses: INITIAL_WAREHOUSES,
+      brands: INITIAL_BRANDS,
       products: INITIAL_PRODUCTS,
       customers: INITIAL_CUSTOMERS,
       suppliers: INITIAL_SUPPLIERS,
-      inboundOrders: INITIAL_INBOUND_ORDERS,
+      receivingBatches: INITIAL_RECEIVING_BATCHES,
       shifts: INITIAL_SHIFTS,
       invoices: INITIAL_INVOICES,
       ledgerEntries: INITIAL_LEDGER_ENTRIES,
       expenses: INITIAL_EXPENSES,
       approvals: INITIAL_APPROVALS,
-      scheduleEvents: INITIAL_SCHEDULE_EVENTS,
       openingCash: 185000,
       openingBank: 420000,
       openingPayable: 115000,
@@ -309,6 +349,9 @@ export const useErpStore = create<ErpState>()(
       },
 
       addWarehouse: (raw) => {
+        if (get().operatorRole === 'cashier') {
+          return { ok: false, error: CASHIER_READ_ONLY_ERR };
+        }
         const parsed = CreateWarehouseSchema.safeParse(raw);
         if (!parsed.success) {
           return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid warehouse details' };
@@ -361,7 +404,26 @@ export const useErpStore = create<ErpState>()(
         return { ok: true, message: `Added warehouse ${newWh.code} · ${newWh.name}` };
       },
 
+      addBrand: (rawName) => {
+        if (get().operatorRole === 'cashier') {
+          return { ok: false, error: CASHIER_READ_ONLY_ERR };
+        }
+        const parsed = CreateBrandSchema.safeParse({ name: rawName });
+        if (!parsed.success) {
+          return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid brand name' };
+        }
+        const clean = parsed.data.name;
+        if (get().brands.some((b) => b.toLowerCase() === clean.toLowerCase())) {
+          return { ok: false, error: `Brand "${clean}" already exists` };
+        }
+        set((s) => ({ brands: [...s.brands, clean].sort() }));
+        return { ok: true, message: `Added brand "${clean}"` };
+      },
+
       updateProductPricing: (raw) => {
+        if (get().operatorRole === 'cashier') {
+          return { ok: false, error: CASHIER_READ_ONLY_ERR };
+        }
         const parsed = UpdateProductPricingSchema.safeParse(raw);
         if (!parsed.success) {
           return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid price details' };
@@ -391,14 +453,98 @@ export const useErpStore = create<ErpState>()(
         };
       },
 
+      bulkUpdateProductPricing: (rawUpdates, reason) => {
+        const parsed = BulkUpdatePricingSchema.safeParse(rawUpdates);
+        if (!parsed.success) {
+          return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid bulk rate update' };
+        }
+        const state = get();
+        if (state.operatorRole === 'cashier') {
+          let queued = 0;
+          for (const u of parsed.data) {
+            const p = state.products.find((x) => x.id === u.productId);
+            if (!p) continue;
+            if (p.sellPrice === u.sellPrice && p.avgCost === u.avgCost) continue;
+            const res = get().requestPriceChangeApproval({
+              productId: u.productId,
+              requestedCost: p.avgCost,
+              requestedSellPrice: u.sellPrice,
+              reason: reason?.trim() || 'Bulk counter rate update request from Cashier',
+              requestedBy: state.deviceName,
+            });
+            if (res.ok) queued += 1;
+          }
+          return queued > 0
+            ? {
+                ok: true,
+                message: `Submitted ${queued} rate change request(s) for Admin approval`,
+              }
+            : { ok: false, error: 'No rate changes detected to submit' };
+        }
+
+        const byId = new Map(parsed.data.map((u) => [u.productId, u]));
+        let updatedCount = 0;
+        set((s) => ({
+          products: s.products.map((p) => {
+            const u = byId.get(p.id);
+            if (!u) return p;
+            updatedCount += 1;
+            return { ...p, avgCost: u.avgCost, sellPrice: u.sellPrice };
+          }),
+          ownerAlerts: [
+            createAlertEntry({
+              deviceName: s.deviceName,
+              actorRole: s.operatorRole,
+              title: `Bulk rate update · ${parsed.data.length} SKUs`,
+              detail: `Updated Cost & Sell rates across catalog`,
+            }),
+            ...s.ownerAlerts,
+          ].slice(0, 60),
+        }));
+        return { ok: true, message: `Saved updated rates for ${updatedCount} SKU(s)` };
+      },
+
+      requestPriceChangeApproval: (input) => {
+        const target = get().products.find((p) => p.id === input.productId);
+        if (!target) return { ok: false, error: 'Product not found' };
+        const cleanSell = Math.round(Number(input.requestedSellPrice) || 0);
+        const cleanCost = Math.max(0, Math.round(Number(input.requestedCost) || target.avgCost));
+        if (cleanSell <= 0) return { ok: false, error: 'Sell rate must be positive' };
+
+        const state = get();
+        const res = get().createApprovalRequest({
+          type: 'Price Change',
+          title: `Sell Rate update — ${target.brand} ${target.name}`,
+          numericAmount: cleanSell,
+          amountLabel: `Rs ${target.sellPrice.toLocaleString()} -> Rs ${cleanSell.toLocaleString()}`,
+          targetPartyOrGodam: `${target.brand} ${target.name} (${target.sku})`,
+          reason: input.reason.trim() || 'Cashier counter price update request',
+          requestedBy: input.requestedBy?.trim() || state.deviceName || 'Counter Cashier',
+          requesterRole: state.operatorRole,
+          productId: target.id,
+          previousCost: target.avgCost,
+          previousSellPrice: target.sellPrice,
+          requestedCost: cleanCost,
+          requestedSellPrice: cleanSell,
+        });
+        return res;
+      },
+
       addProduct: (raw) => {
+        if (get().operatorRole === 'cashier') {
+          return { ok: false, error: CASHIER_READ_ONLY_ERR };
+        }
         const parsed = CreateProductSchema.safeParse(raw);
         if (!parsed.success) {
           return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid product details' };
         }
         const d = parsed.data;
-        if (get().products.some((p) => p.sku.toLowerCase() === d.sku.toLowerCase())) {
-          return { ok: false, error: `SKU ${d.sku} already exists` };
+        const usedSkus = new Set(get().products.map((p) => p.sku.toUpperCase()));
+        const finalSku = d.sku
+          ? d.sku.toUpperCase()
+          : generateSmartSku(d.brand, d.name, usedSkus);
+        if (d.sku && usedSkus.has(finalSku)) {
+          return { ok: false, error: `SKU ${finalSku} already exists` };
         }
         const stockByGodam: Record<GodamId, number> = Object.fromEntries(
           get().warehouses.map((w) => [w.id, 0])
@@ -406,7 +552,7 @@ export const useErpStore = create<ErpState>()(
         stockByGodam[d.initialGodam] = d.initialQty;
         const newProd: Product = {
           id: makeUniqueId('p'),
-          sku: d.sku.toUpperCase(),
+          sku: finalSku,
           brand: d.brand,
           name: d.name,
           category: d.category,
@@ -431,11 +577,19 @@ export const useErpStore = create<ErpState>()(
                 ]
               : [],
         };
-        set((s) => ({ products: [newProd, ...s.products] }));
+        set((s) => ({
+          products: [newProd, ...s.products],
+          brands: s.brands.some((b) => b.toLowerCase() === newProd.brand.toLowerCase())
+            ? s.brands
+            : [...s.brands, newProd.brand].sort(),
+        }));
         return { ok: true, message: `Added ${newProd.brand} ${newProd.name} (${newProd.sku})` };
       },
 
       addStockIntake: (raw) => {
+        if (get().operatorRole === 'cashier') {
+          return { ok: false, error: CASHIER_READ_ONLY_ERR };
+        }
         const parsed = StockIntakeSchema.safeParse(raw);
         if (!parsed.success) {
           return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid stock intake' };
@@ -490,7 +644,107 @@ export const useErpStore = create<ErpState>()(
         };
       },
 
+      receiveBatchInvoice: (raw) => {
+        if (get().operatorRole === 'cashier') {
+          return { ok: false, error: CASHIER_READ_ONLY_ERR };
+        }
+        const parsed = CreateReceivingBatchSchema.safeParse(raw);
+        if (!parsed.success) {
+          return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid receiving batch' };
+        }
+        const { supplierId, supplierName, godam, date, referenceNo, note, lines } = parsed.data;
+        const state = get();
+        const builtLines: ReceivingBatchLine[] = [];
+        const workingProducts = state.products.map((p) => ({
+          ...p,
+          stockByGodam: { ...p.stockByGodam },
+          batches: [...p.batches],
+        }));
+
+        for (const l of lines) {
+          const idx = workingProducts.findIndex((p) => p.id === l.productId);
+          if (idx === -1) return { ok: false, error: 'Selected SKU not found in catalog' };
+          const target = workingProducts[idx];
+          const existingQty = getTotalStock(target);
+          const newAvg = computeWeightedAverageCost(existingQty, target.avgCost, l.qty, l.unitCost);
+          target.avgCost = newAvg;
+          target.stockByGodam[godam] = (target.stockByGodam[godam] || 0) + l.qty;
+          target.batches.push({ id: makeUniqueId('b'), date, godam, qty: l.qty, unitCost: l.unitCost });
+
+          builtLines.push({
+            productId: target.id,
+            sku: target.sku,
+            brand: target.brand,
+            productName: target.name,
+            size: target.size,
+            qty: l.qty,
+            unitCost: l.unitCost,
+            lineTotal: Math.round(l.qty * l.unitCost),
+          });
+        }
+
+        const totalQty = builtLines.reduce((s, l) => s + l.qty, 0);
+        const totalCost = builtLines.reduce((s, l) => s + l.lineTotal, 0);
+        const batchId = nextSequentialId(
+          state.receivingBatches.map((b) => b.id),
+          'RCV',
+          1000
+        );
+
+        const newBatch: ReceivingBatch = {
+          id: batchId,
+          date,
+          supplierId: supplierId || undefined,
+          supplierName,
+          godam,
+          referenceNo: referenceNo || undefined,
+          note: note || undefined,
+          totalQty,
+          totalCost,
+          lines: builtLines,
+        };
+
+        const nextSuppliers = supplierId
+          ? state.suppliers.map((sup) =>
+              sup.id === supplierId ? { ...sup, totalBilled: sup.totalBilled + totalCost } : sup
+            )
+          : state.suppliers;
+
+        set({
+          products: workingProducts,
+          suppliers: nextSuppliers,
+          receivingBatches: [newBatch, ...state.receivingBatches],
+          ownerAlerts: [
+            createAlertEntry({
+              deviceName: state.deviceName,
+              actorRole: state.operatorRole,
+              title: `${batchId} received +${totalQty} pcs -> ${godam}`,
+              detail: `${supplierName} · Rs ${totalCost.toLocaleString()}`,
+              refId: batchId,
+            }),
+            ...state.ownerAlerts,
+          ].slice(0, 60),
+        });
+
+        for (const l of builtLines) {
+          void enqueueSyncMutation(
+            'STOCK_INTAKE',
+            `${batchId} · ${l.sku} +${l.qty} into ${godam}`,
+            { productId: l.productId, godam, qty: l.qty, unitCost: l.unitCost, date }
+          ).then((count) => set({ pendingSyncCount: count }));
+        }
+
+        return {
+          ok: true,
+          message: `Saved ${batchId}: +${totalQty} pcs into ${godam} (Rs ${totalCost.toLocaleString()})`,
+          batch: newBatch,
+        };
+      },
+
       transferStock: (raw) => {
+        if (get().operatorRole === 'cashier') {
+          return { ok: false, error: CASHIER_READ_ONLY_ERR };
+        }
         const parsed = TransferStockSchema.safeParse(raw);
         if (!parsed.success) {
           return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid transfer' };
@@ -546,32 +800,126 @@ export const useErpStore = create<ErpState>()(
         };
       },
 
-      receiveInboundOrder: (inboundId) => {
-        const order = get().inboundOrders.find((o) => o.id === inboundId);
-        if (!order || order.status === 'Received') {
-          return { ok: false, error: 'Inbound shipment already received or missing' };
+      processInvoiceReturn: (raw) => {
+        if (get().operatorRole === 'cashier') {
+          return { ok: false, error: CASHIER_READ_ONLY_ERR };
         }
-        const intakeRes = get().addStockIntake({
-          productId: order.productId,
-          godam: order.targetGodam,
-          qty: order.qty,
-          unitCost: order.unitCost,
-          date: order.etaDate,
-        });
-        if (!intakeRes.ok) return intakeRes;
+        const parsed = ProcessReturnSchema.safeParse(raw);
+        if (!parsed.success) {
+          return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid return request' };
+        }
+        const { invoiceId, productId, godam, qty, reason, isLeak } = parsed.data;
+        const state = get();
+        const inv = state.invoices.find((i) => i.id === invoiceId);
+        if (!inv) return { ok: false, error: 'Invoice not found' };
+        const origLine = inv.lines.find((l) => l.productId === productId);
+        if (!origLine) return { ok: false, error: 'Product line not found on invoice' };
+        if (qty > origLine.qty) {
+          return { ok: false, error: `Cannot return ${qty} pcs; only ${origLine.qty} pcs billed.` };
+        }
 
-        set((s) => ({
-          inboundOrders: s.inboundOrders.map((o) =>
-            o.id === inboundId ? { ...o, status: 'Received' } : o
-          ),
-        }));
+        const refundAmount = Math.round((origLine.lineTotal / origLine.qty) * qty);
+        const origProd = state.products.find((p) => p.id === productId);
+        let nextProducts = state.products;
+
+        if (isLeak && origProd && !/\bleak\b/i.test(origProd.name)) {
+          const leakName = `${origProd.name} Leak`;
+          const existingLeak = state.products.find(
+            (p) =>
+              p.brand.toLowerCase() === origProd.brand.toLowerCase() &&
+              p.name.toLowerCase() === leakName.toLowerCase()
+          );
+          if (existingLeak) {
+            nextProducts = state.products.map((p) =>
+              p.id === existingLeak.id
+                ? {
+                    ...p,
+                    stockByGodam: {
+                      ...p.stockByGodam,
+                      [godam]: (p.stockByGodam[godam] || 0) + qty,
+                    },
+                  }
+                : p
+            );
+          } else {
+            const usedSkus = new Set(state.products.map((p) => p.sku.toUpperCase()));
+            const stockByGodam: Record<GodamId, number> = Object.fromEntries(
+              state.warehouses.map((w) => [w.id, 0])
+            );
+            stockByGodam[godam] = qty;
+            const newLeakProd: Product = {
+              id: makeUniqueId('p'),
+              sku: generateSmartSku(origProd.brand, leakName, usedSkus),
+              brand: origProd.brand,
+              name: leakName,
+              category: origProd.category,
+              size: origProd.size,
+              rows: origProd.rows,
+              unitMode: origProd.unitMode,
+              avgCost: Math.round(origProd.avgCost * 0.65),
+              sellPrice: Math.round(origProd.sellPrice * 0.65),
+              kgPerPc: origProd.kgPerPc,
+              reorderPoint: 0,
+              stockByGodam,
+              batches: [
+                {
+                  id: makeUniqueId('b'),
+                  date: getKarachiTodayIso(),
+                  godam,
+                  qty,
+                  unitCost: Math.round(origProd.avgCost * 0.65),
+                },
+              ],
+            };
+            nextProducts = [newLeakProd, ...state.products];
+          }
+        } else {
+          nextProducts = state.products.map((p) =>
+            p.id === productId
+              ? { ...p, stockByGodam: { ...p.stockByGodam, [godam]: (p.stockByGodam[godam] || 0) + qty } }
+              : p
+          );
+        }
+
+        const creditEntry: LedgerEntry = {
+          id: makeUniqueId('lg-ret'),
+          date: getKarachiTodayIso(),
+          partyId: inv.customerId,
+          partyName: inv.customerName,
+          partyType: inv.isWalking ? 'Walking' : 'Customer',
+          entryType: 'Payment',
+          method: 'Ledger',
+          debit: 0,
+          credit: refundAmount,
+          note: `Return (${isLeak ? 'Leak' : 'Fresh'}) ${inv.id} · ${origLine.brand} ${origLine.productName} (${qty} pcs): ${reason}`,
+        };
+
+        set({
+          products: nextProducts,
+          ledgerEntries: [creditEntry, ...state.ledgerEntries],
+          ownerAlerts: [
+            createAlertEntry({
+              deviceName: state.deviceName,
+              actorRole: state.operatorRole,
+              severity: 'warning',
+              title: `Return ${qty} pcs (${isLeak ? 'Leak' : 'Fresh'}) · ${inv.id}`,
+              detail: `${inv.customerName} credited Rs ${refundAmount.toLocaleString()} into ${godam}`,
+              refId: inv.id,
+            }),
+            ...state.ownerAlerts,
+          ].slice(0, 60),
+        });
+
         return {
           ok: true,
-          message: `Received ${order.id}: +${order.qty} into ${order.targetGodam}`,
+          message: `Processed ${qty} pc ${isLeak ? 'Leak/Claim' : 'fresh'} return into ${godam} & credited Rs ${refundAmount.toLocaleString()}`,
         };
       },
 
       createInvoice: (raw) => {
+        if (get().operatorRole === 'cashier') {
+          return { ok: false, error: CASHIER_READ_ONLY_ERR };
+        }
         const parsed = CreateInvoiceSchema.safeParse(raw);
         if (!parsed.success) {
           return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid invoice data' };
@@ -767,6 +1115,9 @@ export const useErpStore = create<ErpState>()(
       },
 
       recordPayment: (raw) => {
+        if (get().operatorRole === 'cashier') {
+          return { ok: false, error: CASHIER_READ_ONLY_ERR };
+        }
         const parsed = PaymentEntrySchema.safeParse(raw);
         if (!parsed.success) {
           return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid payment' };
@@ -814,6 +1165,9 @@ export const useErpStore = create<ErpState>()(
       },
 
       recordSupplierPayment: (raw) => {
+        if (get().operatorRole === 'cashier') {
+          return { ok: false, error: CASHIER_READ_ONLY_ERR };
+        }
         const parsed = SupplierPaymentSchema.safeParse(raw);
         if (!parsed.success) {
           return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid supplier payment' };
@@ -859,6 +1213,9 @@ export const useErpStore = create<ErpState>()(
       },
 
       recordExpense: (raw) => {
+        if (get().operatorRole === 'cashier') {
+          return { ok: false, error: CASHIER_READ_ONLY_ERR };
+        }
         const parsed = ExpenseEntrySchema.safeParse(raw);
         if (!parsed.success) {
           return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid expense' };
@@ -895,6 +1252,9 @@ export const useErpStore = create<ErpState>()(
       },
 
       recordShiftClosing: (raw) => {
+        if (get().operatorRole === 'cashier') {
+          return { ok: false, error: CASHIER_READ_ONLY_ERR };
+        }
         const parsed = ShiftClosingSchema.safeParse(raw);
         if (!parsed.success) {
           return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid shift close entry' };
@@ -955,6 +1315,9 @@ export const useErpStore = create<ErpState>()(
       },
 
       updateOpeningBalances: (raw) => {
+        if (get().operatorRole === 'cashier') {
+          return { ok: false, error: CASHIER_READ_ONLY_ERR };
+        }
         const parsed = OpeningBalanceSchema.safeParse(raw);
         if (!parsed.success) {
           return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid opening balances' };
@@ -975,6 +1338,9 @@ export const useErpStore = create<ErpState>()(
       },
 
       setOpeningStockForSku: (raw) => {
+        if (get().operatorRole === 'cashier') {
+          return { ok: false, error: CASHIER_READ_ONLY_ERR };
+        }
         const parsed = OpeningStockUpdateSchema.safeParse(raw);
         if (!parsed.success) {
           return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid opening stock entry' };
@@ -1014,6 +1380,9 @@ export const useErpStore = create<ErpState>()(
       },
 
       addCustomer: (name, city, openingReceivable, phone) => {
+        if (get().operatorRole === 'cashier') {
+          return { ok: false, error: CASHIER_READ_ONLY_ERR };
+        }
         const cleanName = name.trim();
         const cleanCity = city.trim() || 'Local';
         if (cleanName.length < 2) {
@@ -1029,7 +1398,7 @@ export const useErpStore = create<ErpState>()(
           openingReceivable: safeOpening,
         };
         set((s) => ({ customers: [...s.customers, newCust] }));
-        return { ok: true, message: `Added ledger customer ${cleanName}` };
+        return { ok: true, message: `Added ledger customer ${cleanName}`, customer: newCust };
       },
 
       createApprovalRequest: (raw) => {
@@ -1039,6 +1408,7 @@ export const useErpStore = create<ErpState>()(
         }
         const d = parsed.data;
         const prefixMap: Record<ApprovalItem['type'], string> = {
+          'Price Change': 'PRC',
           Discount: 'DSC',
           Expense: 'EXP',
           'Write-off': 'WRF',
@@ -1063,14 +1433,21 @@ export const useErpStore = create<ErpState>()(
           godam: d.godam,
           toGodam: d.toGodam,
           qty: d.qty,
+          previousCost: d.previousCost,
+          previousSellPrice: d.previousSellPrice,
+          requestedCost: d.requestedCost,
+          requestedSellPrice: d.requestedSellPrice,
           expenseCategory: d.expenseCategory,
         };
         set((s) => ({ approvals: [item, ...s.approvals] }));
-        return { ok: true, message: `Queued ${item.refCode} for owner sign-off` };
+        return { ok: true, message: `Queued ${item.refCode} for Admin sign-off` };
       },
 
       decideApproval: (id, decision) => {
         const s = get();
+        if (s.operatorRole === 'cashier') {
+          return { ok: false, error: 'Only Admin / Owner can approve or reject requests.' };
+        }
         const item = s.approvals.find((a) => a.id === id);
         if (!item) return { ok: false, error: 'Approval item not found' };
         if (item.status !== 'pending') {
@@ -1122,6 +1499,9 @@ export const useErpStore = create<ErpState>()(
 
       undoApprovalDecision: (id) => {
         const s = get();
+        if (s.operatorRole === 'cashier') {
+          return { ok: false, error: 'Only Admin / Owner can undo approval decisions.' };
+        }
         const item = s.approvals.find((a) => a.id === id);
         if (!item || item.status === 'pending') {
           return { ok: false, error: 'Nothing to undo for this request' };
@@ -1140,44 +1520,24 @@ export const useErpStore = create<ErpState>()(
         return { ok: true, message: `Restored ${item.refCode} back to pending queue` };
       },
 
-      addScheduleEvent: (raw) => {
-        const parsed = CreateScheduleEventSchema.safeParse(raw);
-        if (!parsed.success) {
-          return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid schedule event' };
-        }
-        const evt: ScheduleEvent = {
-          id: makeUniqueId('evt'),
-          ...parsed.data,
-          status: 'open',
-          reminderCount: 0,
-        };
-        set((s) => ({ scheduleEvents: [evt, ...s.scheduleEvents] }));
-        return { ok: true, message: `Scheduled "${evt.title}" for ${evt.date}` };
-      },
-
-      toggleScheduleEventDone: (id) => {
-        set((s) => ({
-          scheduleEvents: s.scheduleEvents.map((e) =>
-            e.id === id ? { ...e, status: e.status === 'done' ? 'open' : 'done' } : e
-          ),
-        }));
-      },
-
-      bumpCalendarReminder: (id) => {
-        set((s) => ({
-          scheduleEvents: s.scheduleEvents.map((e) =>
-            e.id === id ? { ...e, reminderCount: e.reminderCount + 1 } : e
-          ),
-        }));
-      },
-
       restoreFromBackup: (payload) => {
+        if (get().operatorRole === 'cashier') {
+          return { ok: false, error: CASHIER_READ_ONLY_ERR };
+        }
         set((s) => ({
           warehouses:
             payload.warehouses && payload.warehouses.length > 0 ? payload.warehouses : s.warehouses,
+          brands:
+            payload.brands && payload.brands.length > 0
+              ? payload.brands
+              : [...new Set(payload.products.map((p) => p.brand))].sort(),
           products: payload.products,
           customers: payload.customers,
           suppliers: payload.suppliers.length > 0 ? payload.suppliers : s.suppliers,
+          receivingBatches:
+            payload.receivingBatches && payload.receivingBatches.length > 0
+              ? payload.receivingBatches
+              : s.receivingBatches,
           invoices: payload.invoices,
           ledgerEntries: payload.ledgerEntries,
           expenses: payload.expenses,
@@ -1199,9 +1559,19 @@ export const useErpStore = create<ErpState>()(
             snapshot.warehouses && snapshot.warehouses.length > 0
               ? snapshot.warehouses
               : s.warehouses,
+          brands:
+            snapshot.brands && snapshot.brands.length > 0
+              ? snapshot.brands
+              : snapshot.products && snapshot.products.length > 0
+                ? [...new Set(snapshot.products.map((p) => p.brand))].sort()
+                : s.brands,
           products: snapshot.products && snapshot.products.length > 0 ? snapshot.products : s.products,
           customers: snapshot.customers && snapshot.customers.length > 0 ? snapshot.customers : s.customers,
           suppliers: snapshot.suppliers && snapshot.suppliers.length > 0 ? snapshot.suppliers : s.suppliers,
+          receivingBatches:
+            snapshot.receivingBatches && snapshot.receivingBatches.length > 0
+              ? snapshot.receivingBatches
+              : s.receivingBatches,
           invoices: snapshot.invoices && snapshot.invoices.length > 0 ? snapshot.invoices : s.invoices,
           ledgerEntries:
             snapshot.ledgerEntries && snapshot.ledgerEntries.length > 0
@@ -1210,14 +1580,6 @@ export const useErpStore = create<ErpState>()(
           expenses: snapshot.expenses && snapshot.expenses.length > 0 ? snapshot.expenses : s.expenses,
           shifts: snapshot.shifts && snapshot.shifts.length > 0 ? snapshot.shifts : s.shifts,
           approvals: snapshot.approvals && snapshot.approvals.length > 0 ? snapshot.approvals : s.approvals,
-          inboundOrders:
-            snapshot.inboundOrders && snapshot.inboundOrders.length > 0
-              ? snapshot.inboundOrders
-              : s.inboundOrders,
-          scheduleEvents:
-            snapshot.scheduleEvents && snapshot.scheduleEvents.length > 0
-              ? snapshot.scheduleEvents
-              : s.scheduleEvents,
           ownerAlerts:
             snapshot.ownerAlerts && snapshot.ownerAlerts.length > 0
               ? snapshot.ownerAlerts
@@ -1231,16 +1593,16 @@ export const useErpStore = create<ErpState>()(
       resetDemoData: () => {
         set({
           warehouses: INITIAL_WAREHOUSES,
+          brands: INITIAL_BRANDS,
           products: INITIAL_PRODUCTS,
           customers: INITIAL_CUSTOMERS,
           suppliers: INITIAL_SUPPLIERS,
-          inboundOrders: INITIAL_INBOUND_ORDERS,
+          receivingBatches: INITIAL_RECEIVING_BATCHES,
           shifts: INITIAL_SHIFTS,
           invoices: INITIAL_INVOICES,
           ledgerEntries: INITIAL_LEDGER_ENTRIES,
           expenses: INITIAL_EXPENSES,
           approvals: INITIAL_APPROVALS,
-          scheduleEvents: INITIAL_SCHEDULE_EVENTS,
           openingCash: 185000,
           openingBank: 420000,
           openingPayable: 115000,
@@ -1250,8 +1612,8 @@ export const useErpStore = create<ErpState>()(
       },
     }),
     {
-      name: 'umair_autos_karachi_erp_v4',
-      version: 4,
+      name: 'umair_autos_karachi_erp_v5',
+      version: 5,
       storage: createJSONStorage(() => zustandIdbStorage),
     }
   )

@@ -1,6 +1,6 @@
 import React from 'react';
 import {
-  CalendarBlank,
+  BookOpen,
   CheckSquare,
   House,
   Package,
@@ -26,16 +26,16 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
     isCenterAction?: boolean;
     badge?: number;
   }[] = [
-    { id: 'dashboard', label: 'Overview', icon: <House size={19} weight={activeNav === 'dashboard' ? 'fill' : 'regular'} /> },
+    { id: 'dashboard', label: 'Home', icon: <House size={19} weight={activeNav === 'dashboard' ? 'fill' : 'regular'} /> },
+    { id: 'stock', label: 'Stock', icon: <Package size={19} weight={activeNav === 'stock' ? 'fill' : 'regular'} /> },
+    { id: 'invoices', label: 'Bill', icon: <Plus size={20} weight="bold" />, isCenterAction: true },
+    { id: 'ledgers', label: 'Ledger', icon: <BookOpen size={19} weight={activeNav === 'ledgers' ? 'fill' : 'regular'} /> },
     {
       id: 'approvals',
       label: 'Approvals',
       icon: <CheckSquare size={19} weight={activeNav === 'approvals' ? 'fill' : 'regular'} />,
       badge: pendingApprovalsCount,
     },
-    { id: 'invoices', label: 'Invoice', icon: <Plus size={20} weight="bold" />, isCenterAction: true },
-    { id: 'calendar', label: 'Calendar', icon: <CalendarBlank size={19} weight={activeNav === 'calendar' ? 'fill' : 'regular'} /> },
-    { id: 'stock', label: 'Godams', icon: <Package size={19} weight={activeNav === 'stock' ? 'fill' : 'regular'} /> },
   ];
 
   return (
@@ -52,7 +52,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
                 <button
                   type="button"
                   onClick={() => onSelectNav(item.id)}
-                  aria-label="Open Invoice Desk"
+                  aria-label="Open Bills"
                   className="inline-flex flex-col items-center justify-center -mt-4 w-13 h-13 rounded-full bg-[var(--brand-crimson)] text-white shadow-[0_6px_16px_rgba(198,40,40,0.35)] border-2 border-[var(--bg-surface)] cursor-pointer btn-press"
                 >
                   {item.icon}

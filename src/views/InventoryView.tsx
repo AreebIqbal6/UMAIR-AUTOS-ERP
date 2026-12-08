@@ -3,10 +3,14 @@ import {
   ArrowsLeftRight,
   ChartPieSlice,
   Cube,
+  FileText,
+  Lock,
   MagnifyingGlass,
   Package,
   PencilSimple,
   Plus,
+  SlidersHorizontal,
+  Trash,
   Warning,
   X,
 } from '@phosphor-icons/react';
@@ -15,40 +19,72 @@ import {
   PRODUCT_CATEGORIES,
   Product,
   ProductCategory,
+  ReceivingBatch,
   UnitMode,
 } from '../schemas/erpSchemas';
 import { useErpStore } from '../store/useErpStore';
+import { generateSmartSku } from '../data/inventoryCatalog';
 import { filterProducts, getStockValuation, getTotalStock } from '../engine/inventory';
 import { GodamsView } from './GodamsView';
 import { GodamFiveDotStrip } from '../components/ActivityDotMatrix';
 import { DataTable, ErpColumnDef } from '../components/DataTable';
+import { ProductSearchCombobox } from '../components/ProductSearchCombobox';
+import { QuickCreateType } from '../components/QuickCreateModals';
+import { ReceivingBatchModal } from '../components/ReceivingBatchModal';
 import { SlidingTabs } from '../components/SlidingTabs';
+import { BulkRateEditorModal } from './inventory/BulkRateEditorModal';
 import { getKarachiTodayIso } from '../utils/date';
 import { isEditableTarget } from '../utils/keyboard';
 
 interface InventoryViewProps {
   initialSubTab?: 'stock' | 'godams' | 'intake' | 'new-sku';
   onOpenTransfer: (productId?: string) => void;
+  onOpenQuickModal?: (modal: QuickCreateType) => void;
   onShowToast: (msg: string) => void;
+}
+
+interface BatchDraftLine {
+  productId: string;
+  qty: string;
+  unitCost: string;
 }
 
 export const InventoryView: React.FC<InventoryViewProps> = ({
   initialSubTab = 'stock',
   onOpenTransfer,
+  onOpenQuickModal,
   onShowToast,
 }) => {
-  const { warehouses, products, addStockIntake, addProduct, updateProductPricing } = useErpStore();
-  const [subTab, setSubTab] = useState<'stock' | 'godams' | 'intake' | 'new-sku'>(initialSubTab);
+  const {
+    warehouses,
+    brands: storeBrands,
+    products,
+    suppliers,
+    receivingBatches,
+    operatorRole,
+    receiveBatchInvoice,
+    addProduct,
+    updateProductPricing,
+    requestPriceChangeApproval,
+  } = useErpStore();
+  const isCashier = operatorRole === 'cashier';
 
-  // Quick Price Edit Modal state
+  const [subTab, setSubTab] = useState<'stock' | 'godams' | 'intake' | 'new-sku'>(initialSubTab);
+  const effectiveSubTab =
+    isCashier && (subTab === 'intake' || subTab === 'new-sku') ? 'stock' : subTab;
+
+  // Quick Price Edit / Bulk Rate & Receiving Batch Modal state
   const [editingPriceProduct, setEditingPriceProduct] = useState<Product | null>(null);
   const [editCostInput, setEditCostInput] = useState('');
   const [editSellInput, setEditSellInput] = useState('');
+  const [editReasonInput, setEditReasonInput] = useState('');
+  const [showBulkRates, setShowBulkRates] = useState(false);
+  const [previewBatch, setPreviewBatch] = useState<ReceivingBatch | null>(null);
   const [mobilePage, setMobilePage] = useState(0);
 
   // New Product form state
   const [sku, setSku] = useState('');
-  const [brand, setBrand] = useState('Alpha');
+  const [brand, setBrand] = useState(storeBrands[0] ?? 'Alpha');
   const [prodName, setProdName] = useState('');
   const [prodCategory, setProdCategory] = useState<ProductCategory>('Radiator');
   const [prodSize, setProdSize] = useState('');
@@ -71,7 +107,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
         return;
       }
       if (isEditableTarget(e.target) || e.altKey || e.ctrlKey || e.metaKey) return;
-      if (e.key === '/' && subTab === 'stock') {
+      if (e.key === '/' && effectiveSubTab === 'stock') {
         e.preventDefault();
         e.stopPropagation();
         window.requestAnimationFrame(() => searchInputRef.current?.focus());
@@ -79,18 +115,28 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [subTab]);
+  }, [effectiveSubTab]);
   const [brandFilter, setBrandFilter] = useState('All');
   const [categoryFilter, setCategoryFilter] = useState<ProductCategory | 'All'>('All');
   const [sizeFilter, setSizeFilter] = useState('All');
   const [godamFilter, setGodamFilter] = useState<GodamId | 'All'>('All');
 
-  // Batch intake form (maintains moving weighted average)
-  const [intakeProductId, setIntakeProductId] = useState(products[0]?.id ?? '');
-  const [intakeGodam, setIntakeGodam] = useState<GodamId>(warehouses[0]?.id ?? '1FA');
-  const [intakeQty, setIntakeQty] = useState('10');
-  const [intakeCost, setIntakeCost] = useState(String(products[0]?.avgCost ?? 46000));
-  const [intakeDate, setIntakeDate] = useState(() => getKarachiTodayIso());
+  // Multi-line Receiving Batch Invoice form state
+  const [batchSupplierId, setBatchSupplierId] = useState(suppliers[0]?.id ?? '');
+  const [batchSupplierName, setBatchSupplierName] = useState(
+    suppliers[0]?.vendorName ?? 'Mill Direct Supply'
+  );
+  const [batchGodam, setBatchGodam] = useState<GodamId>(warehouses[0]?.id ?? '1FA');
+  const [batchDate, setBatchDate] = useState(() => getKarachiTodayIso());
+  const [batchRefNo, setBatchRefNo] = useState('');
+  const [batchNote, setBatchNote] = useState('');
+  const [batchLines, setBatchLines] = useState<BatchDraftLine[]>(() => [
+    {
+      productId: products[0]?.id ?? '',
+      qty: '10',
+      unitCost: String(products[0]?.avgCost ?? 46000),
+    },
+  ]);
 
   const warehouseIds = useMemo(() => warehouses.map((w) => w.id), [warehouses]);
   const valuation = useMemo(
@@ -102,14 +148,20 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     [products]
   );
 
-  const brands = useMemo(
-    () => ['All', ...[...new Set(products.map((p) => p.brand))].sort()],
-    [products]
+  const catalogBrands = useMemo(
+    () => [...new Set([...storeBrands, ...products.map((p) => p.brand)])].sort(),
+    [storeBrands, products]
   );
+  const brands = useMemo(() => ['All', ...catalogBrands], [catalogBrands]);
   const sizes = useMemo(
     () => ['All', ...[...new Set(products.map((p) => p.size))].sort()],
     [products]
   );
+
+  const autoSkuPreview = useMemo(() => {
+    const used = new Set(products.map((p) => p.sku));
+    return generateSmartSku(brand || 'OT', prodName.trim() || prodSize.trim() || 'ITEM', used);
+  }, [brand, prodName, prodSize, products]);
 
   const filteredProducts = useMemo(
     () =>
@@ -119,8 +171,9 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
         category: categoryFilter,
         size: sizeFilter,
         godam: godamFilter,
+        warehouses,
       }),
-    [products, search, brandFilter, categoryFilter, sizeFilter, godamFilter]
+    [products, warehouses, search, brandFilter, categoryFilter, sizeFilter, godamFilter]
   );
 
   const mobilePageSize = 25;
@@ -135,8 +188,8 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     [filteredProducts, safeMobilePage]
   );
 
-  const inventoryColumns = useMemo<ErpColumnDef<Product>[]>(
-    () => [
+  const inventoryColumns = useMemo<ErpColumnDef<Product>[]>(() => {
+    const baseCols: ErpColumnDef<Product>[] = [
       {
         accessorKey: 'brand',
         header: 'Brand & Item',
@@ -167,7 +220,10 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
           );
         },
       },
-      {
+    ];
+
+    if (!isCashier) {
+      baseCols.push({
         accessorKey: 'avgCost',
         header: 'Avg Cost',
         cell: ({ row }) => (
@@ -175,7 +231,10 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
             Rs {row.original.avgCost.toLocaleString()}
           </div>
         ),
-      },
+      });
+    }
+
+    baseCols.push(
       {
         accessorKey: 'sellPrice',
         header: 'Sell Rate',
@@ -222,56 +281,97 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
           const p = row.original;
           return (
             <div className="text-right whitespace-nowrap space-x-1.5">
-              <button
-                type="button"
-                onClick={() => {
-                  setIntakeProductId(p.id);
-                  setIntakeCost(String(p.avgCost));
-                  setSubTab('intake');
-                }}
-                className="px-2.5 py-1 rounded-full bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[10.5px] font-semibold text-[var(--text-primary)] hover:border-[var(--border-strong)] cursor-pointer"
-              >
-                + Batch
-              </button>
+              {!isCashier && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBatchLines([
+                      {
+                        productId: p.id,
+                        qty: '10',
+                        unitCost: String(p.avgCost),
+                      },
+                    ]);
+                    setSubTab('intake');
+                  }}
+                  className="px-2.5 py-1 rounded-full bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[10.5px] font-semibold text-[var(--text-primary)] hover:border-[var(--border-strong)] cursor-pointer"
+                >
+                  + Batch
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
                   setEditingPriceProduct(p);
                   setEditCostInput(String(p.avgCost));
                   setEditSellInput(String(p.sellPrice));
+                  setEditReasonInput('');
                 }}
                 className="px-2.5 py-1 rounded-full bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[10.5px] font-semibold text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] cursor-pointer inline-flex items-center gap-1"
               >
                 <PencilSimple size={11} />
-                <span>Rate</span>
+                <span>{isCashier ? 'Request Rate' : 'Rate'}</span>
               </button>
-              <button
-                type="button"
-                onClick={() => onOpenTransfer(p.id)}
-                className="px-2.5 py-1 rounded-full bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[10.5px] font-semibold text-[var(--accent-blue)] hover:border-[var(--border-strong)] cursor-pointer"
-              >
-                Transfer
-              </button>
+              {!isCashier && (
+                <button
+                  type="button"
+                  onClick={() => onOpenTransfer(p.id)}
+                  className="px-2.5 py-1 rounded-full bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[10.5px] font-semibold text-[var(--accent-blue)] hover:border-[var(--border-strong)] cursor-pointer"
+                >
+                  Transfer
+                </button>
+              )}
             </div>
           );
         },
-      },
-    ],
-    [onOpenTransfer, warehouses]
-  );
+      }
+    );
+
+    return baseCols;
+  }, [onOpenTransfer, warehouses, isCashier]);
+
+  const batchSummary = useMemo(() => {
+    let totalPieces = 0;
+    let totalAmount = 0;
+    for (const line of batchLines) {
+      const prod = products.find((p) => p.id === line.productId);
+      const q = Math.max(0, Number(line.qty) || 0);
+      const c = Math.max(0, Number(line.unitCost) || 0);
+      const billedQty = prod?.unitMode === 'kg' ? q * prod.kgPerPc : q;
+      totalPieces += q;
+      totalAmount += Math.round(billedQty * c);
+    }
+    return { totalPieces, totalAmount };
+  }, [batchLines, products]);
 
   const handleIntakeSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const res = addStockIntake({
-      productId: intakeProductId,
-      godam: intakeGodam,
-      qty: Number(intakeQty),
-      unitCost: Number(intakeCost),
-      date: intakeDate,
+    const linesPayload = batchLines
+      .filter((l) => l.productId && Number(l.qty) > 0 && Number(l.unitCost) > 0)
+      .map((l) => ({
+        productId: l.productId,
+        qty: Number(l.qty),
+        unitCost: Number(l.unitCost),
+      }));
+    if (linesPayload.length === 0) {
+      onShowToast('Add at least one valid line item with quantity & rate');
+      return;
+    }
+
+    const res = receiveBatchInvoice({
+      supplierId: batchSupplierId || undefined,
+      supplierName: batchSupplierName.trim() || 'Supplier Intake',
+      godam: batchGodam,
+      date: batchDate,
+      referenceNo: batchRefNo.trim() || undefined,
+      note: batchNote.trim() || undefined,
+      lines: linesPayload,
     });
     if (res.ok) {
       onShowToast(res.message);
-      setSubTab('stock');
+      setBatchRefNo('');
+      setBatchNote('');
+      if (res.batch) setPreviewBatch(res.batch);
     } else {
       onShowToast(res.error);
     }
@@ -308,6 +408,23 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   const handleSavePrice = (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingPriceProduct) return;
+    if (isCashier) {
+      const res = requestPriceChangeApproval({
+        productId: editingPriceProduct.id,
+        requestedCost: editingPriceProduct.avgCost,
+        requestedSellPrice: Number(editSellInput),
+        reason: editReasonInput.trim() || 'Cashier requested customer sell rate adjustment',
+        requestedBy: 'Counter Cashier',
+      });
+      if (res.ok) {
+        onShowToast(res.message);
+        setEditingPriceProduct(null);
+      } else {
+        onShowToast(res.error);
+      }
+      return;
+    }
+
     const res = updateProductPricing({
       productId: editingPriceProduct.id,
       avgCost: Number(editCostInput),
@@ -323,70 +440,140 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
 
   return (
     <div className="space-y-4">
+      {isCashier && (
+        <div className="cadra-card px-4 py-2.5 flex items-center justify-between gap-2 bg-[var(--accent-amber)]/10 border border-[var(--accent-amber)]/30 text-[12px]">
+          <span className="inline-flex items-center gap-2 font-medium text-[var(--text-primary)]">
+            <Lock size={14} weight="bold" className="text-[var(--accent-amber)]" />
+            <span>
+              Cashier View-Only Mode — Cost &amp; stock valuation are hidden. Rate changes go to Admin Approvals.
+            </span>
+          </span>
+        </div>
+      )}
+
       <div className="flex flex-wrap items-center justify-between gap-3">
         <SlidingTabs
           variant="sub-tabs"
-          activeId={subTab}
+          activeId={effectiveSubTab}
           onChange={setSubTab}
-          items={[
-            { id: 'stock', label: 'Stock & Valuation' },
-            { id: 'godams', label: `Warehouses (${warehouses.length})` },
-            { id: 'intake', label: 'Purchase Intake' },
-            { id: 'new-sku', label: '+ New SKU' },
-          ]}
+          items={
+            isCashier
+              ? [
+                  { id: 'stock', label: 'Stock & Rates' },
+                  { id: 'godams', label: `Warehouses (${warehouses.length})` },
+                ]
+              : [
+                  { id: 'stock', label: 'Stock & Valuation' },
+                  { id: 'godams', label: `Warehouses (${warehouses.length})` },
+                  { id: 'intake', label: 'Receive Batch' },
+                  { id: 'new-sku', label: '+ New SKU' },
+                ]
+          }
         />
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {!isCashier && onOpenQuickModal && (
+            <>
+              <button
+                type="button"
+                onClick={() => onOpenQuickModal('brand')}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[11.5px] font-medium text-[var(--text-primary)] cursor-pointer btn-press"
+              >
+                <Plus size={12} weight="bold" />
+                <span>Add Brand</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenQuickModal('warehouse')}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[11.5px] font-medium text-[var(--text-primary)] cursor-pointer btn-press"
+              >
+                <Plus size={12} weight="bold" />
+                <span>Add Godam</span>
+              </button>
+            </>
+          )}
+
           <button
             type="button"
-            onClick={() => setSubTab('intake')}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12px] font-medium text-[var(--text-primary)] cursor-pointer btn-press shadow-[var(--shadow-pill)]"
+            onClick={() => setShowBulkRates(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[11.5px] font-medium text-[var(--text-primary)] cursor-pointer btn-press shadow-[var(--shadow-pill)]"
           >
-            <Plus size={14} weight="bold" />
-            <span>Add Batch</span>
+            <SlidersHorizontal size={13} weight="bold" />
+            <span>{isCashier ? 'Request Rates' : 'Bulk Rates'}</span>
           </button>
-          <button
-            type="button"
-            onClick={() => onOpenTransfer()}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--bg-active-pill)] text-[var(--text-active-pill)] text-[12px] font-medium cursor-pointer btn-press shadow-[var(--shadow-pill)]"
-          >
-            <ArrowsLeftRight size={14} />
-            <span>Transfer Godam</span>
-          </button>
+
+          {!isCashier && (
+            <>
+              <button
+                type="button"
+                onClick={() => setSubTab('intake')}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12px] font-medium text-[var(--text-primary)] cursor-pointer btn-press shadow-[var(--shadow-pill)]"
+              >
+                <Plus size={14} weight="bold" />
+                <span>Add Batch</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenTransfer()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--bg-active-pill)] text-[var(--text-active-pill)] text-[12px] font-medium cursor-pointer btn-press shadow-[var(--shadow-pill)]"
+              >
+                <ArrowsLeftRight size={14} />
+                <span>Transfer Godam</span>
+              </button>
+            </>
+          )}
         </div>
       </div>
 
-      {subTab === 'godams' && <GodamsView onShowToast={onShowToast} />}
+      {effectiveSubTab === 'godams' && <GodamsView onShowToast={onShowToast} />}
 
-      {subTab === 'new-sku' && (
+      {effectiveSubTab === 'new-sku' && !isCashier && (
         <form onSubmit={handleNewSkuSubmit} className="cadra-card p-6 max-w-2xl space-y-4">
           <div>
             <h2 className="maxim-bar text-[16px] font-bold text-[var(--text-primary)]">
               Add New Radiator / Exchanger / Tank SKU
             </h2>
-              <p className="text-[12px] text-[var(--text-muted)] m-0 mt-1">
-              Supports Alpha, Ravi, King, Super Tech, Fuji, Landhi Classic, Road &amp; Aluminium items across all {warehouses.length} Karachi warehouses.
+            <p className="text-[12px] text-[var(--text-muted)] m-0 mt-1">
+              Auto-generates smart SKU (e.g. King 26*25 → <strong className="text-[var(--text-primary)]">KI-2625</strong>) across all {warehouses.length} warehouses.
             </p>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-[12.5px]">
             <label className="block">
-              <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">SKU Code</span>
+              <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                SKU Code (blank = auto {autoSkuPreview})
+              </span>
               <input
                 type="text"
                 value={sku}
-                onChange={(e) => setSku(e.target.value)}
-                placeholder="MX-RAD-30"
-                className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+                onChange={(e) => setSku(e.target.value.toUpperCase())}
+                placeholder={autoSkuPreview}
+                className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] uppercase"
               />
             </label>
             <label className="block">
-              <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">Brand / Make</span>
-              <input
-                type="text"
+              <div className="flex items-center justify-between mb-1">
+                <span className="text-[11px] font-medium text-[var(--text-secondary)]">Brand / Make</span>
+                {onOpenQuickModal && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenQuickModal('brand')}
+                    className="text-[10.5px] font-semibold text-[var(--accent-blue)] hover:underline cursor-pointer"
+                  >
+                    + Brand
+                  </button>
+                )}
+              </div>
+              <select
                 value={brand}
                 onChange={(e) => setBrand(e.target.value)}
                 className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
-              />
+              >
+                {catalogBrands.map((b) => (
+                  <option key={b} value={b}>
+                    {b}
+                  </option>
+                ))}
+              </select>
             </label>
             <label className="block">
               <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">Category</span>
@@ -510,115 +697,290 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
         </form>
       )}
 
-      {subTab === 'intake' && (
-        <form onSubmit={handleIntakeSubmit} className="cadra-card p-6 max-w-2xl space-y-4">
-          <div>
-            <h2 className="text-[16px] font-semibold text-[var(--text-primary)]">
-              Stock Purchase Intake · Weighted Average Costing
-            </h2>
-            <p className="text-[12px] text-[var(--text-muted)] mt-0.5">
-              Receiving new batches automatically recalculates moving weighted average cost across all godams.
-            </p>
-          </div>
+      {effectiveSubTab === 'intake' && !isCashier && (
+        <div className="space-y-4">
+          <form onSubmit={handleIntakeSubmit} className="cadra-card p-6 space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <h2 className="text-[16px] font-semibold text-[var(--text-primary)]">
+                  Receiving Batch Invoice · Multi-Item Weighted Average Costing
+                </h2>
+                <p className="text-[12px] text-[var(--text-muted)] mt-0.5">
+                  Add multiple items in one challan. Generates an RCV-* batch invoice &amp; updates moving weighted average cost.
+                </p>
+              </div>
+              {onOpenQuickModal && (
+                <button
+                  type="button"
+                  onClick={() => onOpenQuickModal('warehouse')}
+                  className="text-[11.5px] font-semibold text-[var(--accent-blue)] hover:underline cursor-pointer"
+                >
+                  + Quick Add Godam
+                </button>
+              )}
+            </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[12.5px]">
-            <label className="block sm:col-span-2">
-              <span className="block text-[11.5px] font-medium text-[var(--text-secondary)] mb-1">
-                Product (Brand · Size · Unit Mode)
-              </span>
-              <select
-                value={intakeProductId}
-                onChange={(e) => {
-                  const id = e.target.value;
-                  setIntakeProductId(id);
-                  const found = products.find((p) => p.id === id);
-                  if (found) setIntakeCost(String(found.avgCost));
-                }}
-                className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
-              >
-                {products.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.brand} · {p.name} ({p.unitMode.toUpperCase()}) — Current Avg Rs {p.avgCost.toLocaleString()}
-                  </option>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-[12.5px]">
+              <label className="block">
+                <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                  Supplier / Mill
+                </span>
+                <select
+                  value={batchSupplierId}
+                  onChange={(e) => {
+                    const sid = e.target.value;
+                    setBatchSupplierId(sid);
+                    const found = suppliers.find((s) => s.id === sid);
+                    if (found) setBatchSupplierName(found.vendorName);
+                  }}
+                  className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
+                >
+                  {suppliers.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.vendorName}
+                    </option>
+                  ))}
+                  <option value="">Other / Direct Mill</option>
+                </select>
+              </label>
+
+              {batchSupplierId === '' && (
+                <label className="block">
+                  <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                    Custom Supplier Name
+                  </span>
+                  <input
+                    type="text"
+                    required
+                    value={batchSupplierName}
+                    onChange={(e) => setBatchSupplierName(e.target.value)}
+                    placeholder="Supplier or factory name"
+                    className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+                  />
+                </label>
+              )}
+
+              <label className="block">
+                <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                  Receiving Warehouse
+                </span>
+                <select
+                  value={batchGodam}
+                  onChange={(e) => setBatchGodam(e.target.value as GodamId)}
+                  className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
+                >
+                  {warehouses.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.code} · {w.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="block">
+                <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                  Batch Date
+                </span>
+                <input
+                  type="date"
+                  value={batchDate}
+                  onChange={(e) => setBatchDate(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
+                />
+              </label>
+
+              <label className="block">
+                <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                  Supplier Challan / Ref #
+                </span>
+                <input
+                  type="text"
+                  value={batchRefNo}
+                  onChange={(e) => setBatchRefNo(e.target.value)}
+                  placeholder="Optional e.g. CH-882"
+                  className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
+                />
+              </label>
+            </div>
+
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-[11.5px] font-semibold uppercase tracking-[0.06em] text-[var(--text-muted)]">
+                  Batch Line Items ({batchLines.length})
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setBatchLines((prev) => [
+                      ...prev,
+                      {
+                        productId: products[0]?.id ?? '',
+                        qty: '5',
+                        unitCost: String(products[0]?.avgCost ?? 40000),
+                      },
+                    ])
+                  }
+                  className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[11.5px] font-semibold text-[var(--text-primary)] cursor-pointer"
+                >
+                  <Plus size={12} weight="bold" />
+                  <span>Add Item Line</span>
+                </button>
+              </div>
+
+              {batchLines.map((line, idx) => {
+                const prod = products.find((p) => p.id === line.productId);
+                const q = Math.max(0, Number(line.qty) || 0);
+                const c = Math.max(0, Number(line.unitCost) || 0);
+                const mult = prod?.unitMode === 'kg' ? prod.kgPerPc : 1;
+                const lineTotal = Math.round(q * mult * c);
+                return (
+                  <div
+                    key={idx}
+                    className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center p-3 rounded-2xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[12px]"
+                  >
+                    <div className="md:col-span-6">
+                      <ProductSearchCombobox
+                        products={products}
+                        warehouses={warehouses}
+                        value={line.productId}
+                        showCostHint
+                        onSelect={(selected) =>
+                          setBatchLines((prev) =>
+                            prev.map((row, rIdx) =>
+                              rIdx === idx
+                                ? { ...row, productId: selected.id, unitCost: String(selected.avgCost) }
+                                : row
+                            )
+                          )
+                        }
+                      />
+                    </div>
+                    <label className="md:col-span-2 block">
+                      <span className="block text-[10px] text-[var(--text-muted)] mb-0.5">Qty (pcs)</span>
+                      <input
+                        type="number"
+                        min={1}
+                        value={line.qty}
+                        onChange={(e) =>
+                          setBatchLines((prev) =>
+                            prev.map((row, rIdx) => (rIdx === idx ? { ...row, qty: e.target.value } : row))
+                          )
+                        }
+                        className="w-full px-2.5 py-1.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] tabular-nums"
+                      />
+                    </label>
+                    <label className="md:col-span-2 block">
+                      <span className="block text-[10px] text-[var(--text-muted)] mb-0.5">
+                        Rate (Rs/{prod?.unitMode ?? 'pc'})
+                      </span>
+                      <input
+                        type="number"
+                        min={1}
+                        value={line.unitCost}
+                        onChange={(e) =>
+                          setBatchLines((prev) =>
+                            prev.map((row, rIdx) =>
+                              rIdx === idx ? { ...row, unitCost: e.target.value } : row
+                            )
+                          )
+                        }
+                        className="w-full px-2.5 py-1.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] tabular-nums"
+                      />
+                    </label>
+                    <div className="md:col-span-2 flex items-center justify-between gap-2">
+                      <div>
+                        <div className="text-[10px] text-[var(--text-muted)]">Subtotal</div>
+                        <div className="font-semibold text-[var(--text-primary)] tabular-nums">
+                          Rs {lineTotal.toLocaleString()}
+                        </div>
+                      </div>
+                      {batchLines.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setBatchLines((prev) => prev.filter((_, rIdx) => rIdx !== idx))
+                          }
+                          aria-label="Remove batch line"
+                          className="p-1.5 rounded-full text-[var(--brand-crimson)] hover:bg-[var(--brand-crimson-soft)] cursor-pointer"
+                        >
+                          <Trash size={14} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[var(--border-subtle)]">
+              <div className="flex items-center gap-4 text-[12.5px] tabular-nums">
+                <span>
+                  Total Pieces: <strong className="text-[var(--text-primary)]">{batchSummary.totalPieces} pcs</strong>
+                </span>
+                <span>
+                  Invoice Total: <strong className="text-[var(--brand-navy)]">Rs {batchSummary.totalAmount.toLocaleString()}</strong>
+                </span>
+              </div>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSubTab('stock')}
+                  className="px-4 py-2 rounded-full border border-[var(--border-subtle)] text-[12px] font-medium text-[var(--text-secondary)] cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-full bg-[var(--brand-crimson)] hover:bg-[var(--brand-crimson-hover)] text-white text-[12px] font-semibold cursor-pointer btn-press shadow-xs"
+                >
+                  Save Batch Invoice &amp; Open Slip
+                </button>
+              </div>
+            </div>
+          </form>
+
+          {receivingBatches.length > 0 && (
+            <section className="cadra-card p-5 space-y-3">
+              <h3 className="text-[14px] font-bold text-[var(--text-primary)]">
+                Recent Receiving Batch Invoices ({receivingBatches.length})
+              </h3>
+              <div className="space-y-2">
+                {receivingBatches.slice(0, 10).map((b) => (
+                  <div
+                    key={b.id}
+                    className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[12px]"
+                  >
+                    <div>
+                      <div className="font-semibold text-[var(--text-primary)]">
+                        {b.id} · {b.supplierName}
+                      </div>
+                      <div className="text-[11px] text-[var(--text-muted)] tabular-nums">
+                        {b.date} · Godam {b.godam} · {b.lines.length} items · {b.totalQty} pcs
+                        {b.referenceNo ? ` · Ref ${b.referenceNo}` : ''}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-3">
+                      <span className="font-bold text-[var(--text-primary)] tabular-nums">
+                        Rs {b.totalCost.toLocaleString()}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setPreviewBatch(b)}
+                        className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-[var(--brand-navy)] text-white text-[11px] font-semibold cursor-pointer"
+                      >
+                        <FileText size={12} weight="bold" />
+                        <span>View / PDF</span>
+                      </button>
+                    </div>
+                  </div>
                 ))}
-              </select>
-            </label>
-
-            <label className="block">
-              <span className="block text-[11.5px] font-medium text-[var(--text-secondary)] mb-1">
-                Receiving Warehouse
-              </span>
-              <select
-                value={intakeGodam}
-                onChange={(e) => setIntakeGodam(e.target.value as GodamId)}
-                className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
-              >
-                {warehouses.map((w) => (
-                  <option key={w.id} value={w.id}>
-                    {w.code} · {w.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <label className="block">
-              <span className="block text-[11.5px] font-medium text-[var(--text-secondary)] mb-1">
-                Batch Date
-              </span>
-              <input
-                type="date"
-                value={intakeDate}
-                onChange={(e) => setIntakeDate(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
-              />
-            </label>
-
-            <label className="block">
-              <span className="block text-[11.5px] font-medium text-[var(--text-secondary)] mb-1">
-                Quantity (pcs)
-              </span>
-              <input
-                type="number"
-                min={1}
-                value={intakeQty}
-                onChange={(e) => setIntakeQty(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[var(--text-primary)] tabular-nums"
-              />
-            </label>
-
-            <label className="block">
-              <span className="block text-[11.5px] font-medium text-[var(--text-secondary)] mb-1">
-                Purchase Rate (Rs per pc/kg)
-              </span>
-              <input
-                type="number"
-                min={1}
-                value={intakeCost}
-                onChange={(e) => setIntakeCost(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[var(--text-primary)] tabular-nums"
-              />
-            </label>
-          </div>
-
-          <div className="flex justify-end gap-2 pt-2">
-            <button
-              type="button"
-              onClick={() => setSubTab('stock')}
-              className="px-4 py-2 rounded-full border border-[var(--border-subtle)] text-[12px] font-medium text-[var(--text-secondary)] cursor-pointer"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              className="px-4 py-2 rounded-full bg-[var(--brand-crimson)] hover:bg-[var(--brand-crimson-hover)] text-white text-[12px] font-semibold cursor-pointer btn-press shadow-xs"
-            >
-              Receive Stock &amp; Update Avg Cost
-            </button>
-          </div>
-        </form>
+              </div>
+            </section>
+          )}
+        </div>
       )}
 
-      {subTab === 'stock' && (
+      {effectiveSubTab === 'stock' && (
         <>
           {/* 4 KPI Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -628,7 +990,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                 <span>Stock Evaluation (Total)</span>
               </div>
               <div className="text-[26px] leading-none font-semibold tracking-[-0.03em] tabular-nums my-2">
-                Rs {valuation.totalAmount.toLocaleString()}
+                {isCashier ? 'Restricted' : `Rs ${valuation.totalAmount.toLocaleString()}`}
               </div>
               <span className="inline-flex w-fit items-center px-2.5 py-0.5 rounded-full bg-[var(--bg-kpi-hero-chip)] text-[10.5px] font-medium tabular-nums">
                 {valuation.totalSkus} SKUs
@@ -696,7 +1058,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                   type="text"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Search 4 Row, 26&quot; 2x25, King..."
+                  placeholder="Search 26*25, KI-2625, 5r, bsm..."
                   aria-label="Search inventory"
                   className="w-full pl-8 pr-8 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
                 />
@@ -793,44 +1155,56 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                       </span>
                     </div>
                     <div className="flex items-center justify-between text-[11px] tabular-nums">
-                      <span className="text-[var(--text-muted)]">
-                        Avg Rs <strong className="text-[var(--text-primary)]">{p.avgCost.toLocaleString()}</strong>
-                      </span>
+                      {!isCashier && (
+                        <span className="text-[var(--text-muted)]">
+                          Avg Rs <strong className="text-[var(--text-primary)]">{p.avgCost.toLocaleString()}</strong>
+                        </span>
+                      )}
                       <span className="font-semibold text-[var(--accent-emerald)]">
                         Sell Rs {p.sellPrice.toLocaleString()}/{p.unitMode}
                       </span>
                     </div>
                     <GodamFiveDotStrip product={p} warehouses={warehouses} />
                     <div className="flex items-center gap-2 pt-2 border-t border-[var(--border-subtle)]">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setIntakeProductId(p.id);
-                          setIntakeCost(String(p.avgCost));
-                          setSubTab('intake');
-                        }}
-                        className="flex-1 py-1.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[11px] font-semibold text-[var(--text-primary)] cursor-pointer"
-                      >
-                        + Batch
-                      </button>
+                      {!isCashier && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setBatchLines([
+                              {
+                                productId: p.id,
+                                qty: '10',
+                                unitCost: String(p.avgCost),
+                              },
+                            ]);
+                            setSubTab('intake');
+                          }}
+                          className="flex-1 py-1.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[11px] font-semibold text-[var(--text-primary)] cursor-pointer"
+                        >
+                          + Batch
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => {
                           setEditingPriceProduct(p);
                           setEditCostInput(String(p.avgCost));
                           setEditSellInput(String(p.sellPrice));
+                          setEditReasonInput('');
                         }}
                         className="flex-1 py-1.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[11px] font-semibold text-[var(--text-secondary)] cursor-pointer"
                       >
-                        Edit Rate
+                        {isCashier ? 'Request Rate' : 'Edit Rate'}
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => onOpenTransfer(p.id)}
-                        className="flex-1 py-1.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[11px] font-semibold text-[var(--accent-blue)] cursor-pointer"
-                      >
-                        Transfer
-                      </button>
+                      {!isCashier && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenTransfer(p.id)}
+                          className="flex-1 py-1.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[11px] font-semibold text-[var(--accent-blue)] cursor-pointer"
+                        >
+                          Transfer
+                        </button>
+                      )}
                     </div>
                   </article>
                 );
@@ -895,10 +1269,13 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
             <div className="flex items-start justify-between gap-2">
               <div>
                 <h3 className="text-[15px] font-bold text-[var(--text-primary)]">
-                  Update Rate · {editingPriceProduct.brand} {editingPriceProduct.name}
+                  {isCashier ? 'Request Rate Approval' : 'Update Rate'} · {editingPriceProduct.brand} {editingPriceProduct.name}
                 </h3>
                 <p className="text-[11.5px] text-[var(--text-muted)] m-0 mt-0.5">
-                  SKU {editingPriceProduct.sku} · Replace placeholder prices with your exact market rates.
+                  SKU {editingPriceProduct.sku} ·{' '}
+                  {isCashier
+                    ? 'Sent to Admin Approvals Queue before taking effect.'
+                    : 'Updates live Cost & Sell Rate immediately.'}
                 </p>
               </div>
               <button
@@ -911,33 +1288,52 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
               </button>
             </div>
 
-            <div className="grid grid-cols-2 gap-3 text-[12.5px]">
+            <div className={`grid gap-3 text-[12.5px] ${isCashier ? 'grid-cols-1' : 'grid-cols-2'}`}>
+              {!isCashier && (
+                <label className="block">
+                  <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                    Avg Cost (Rs/{editingPriceProduct.unitMode})
+                  </span>
+                  <input
+                    type="number"
+                    min={0}
+                    autoFocus
+                    value={editCostInput}
+                    onChange={(e) => setEditCostInput(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] tabular-nums"
+                  />
+                </label>
+              )}
               <label className="block">
                 <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
-                  Avg Cost (Rs/{editingPriceProduct.unitMode})
-                </span>
-                <input
-                  type="number"
-                  min={0}
-                  autoFocus
-                  value={editCostInput}
-                  onChange={(e) => setEditCostInput(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] tabular-nums"
-                />
-              </label>
-              <label className="block">
-                <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
-                  Sell Rate (Rs/{editingPriceProduct.unitMode})
+                  {isCashier ? 'Requested Sell Rate' : 'Sell Rate'} (Rs/{editingPriceProduct.unitMode})
                 </span>
                 <input
                   type="number"
                   min={1}
+                  autoFocus={isCashier}
                   value={editSellInput}
                   onChange={(e) => setEditSellInput(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] tabular-nums"
                 />
               </label>
             </div>
+
+            {isCashier && (
+              <label className="block text-[12px]">
+                <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                  Reason for Rate Change
+                </span>
+                <input
+                  type="text"
+                  required
+                  value={editReasonInput}
+                  onChange={(e) => setEditReasonInput(e.target.value)}
+                  placeholder="e.g. Bulk 10pc market match requested by counter customer"
+                  className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+                />
+              </label>
+            )}
 
             <div className="flex justify-end gap-2 pt-1">
               <button
@@ -951,12 +1347,25 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                 type="submit"
                 className="px-4 py-1.5 rounded-full bg-[var(--brand-crimson)] hover:bg-[var(--brand-crimson-hover)] text-white text-[12px] font-semibold cursor-pointer btn-press"
               >
-                Save Rate
+                {isCashier ? 'Submit for Admin Approval' : 'Save Rate'}
               </button>
             </div>
           </form>
         </div>
       )}
+
+      <BulkRateEditorModal
+        open={showBulkRates}
+        onClose={() => setShowBulkRates(false)}
+        onShowToast={onShowToast}
+      />
+
+      <ReceivingBatchModal
+        batch={previewBatch}
+        warehouseName={warehouses.find((w) => w.id === previewBatch?.godam)?.name}
+        onClose={() => setPreviewBatch(null)}
+        onShowToast={onShowToast}
+      />
     </div>
   );
 };

@@ -1,6 +1,7 @@
 import { toPng } from 'html-to-image';
 import { jsPDF } from 'jspdf';
-import type { Invoice } from '../schemas/erpSchemas';
+import type { ExpenseRecord, Invoice, ReceivingBatch } from '../schemas/erpSchemas';
+import type { CustomerProfitRow, MonthlySummaryReport } from '../engine/analytics';
 import { amountToWordsPkr } from './currency';
 
 /**
@@ -96,11 +97,15 @@ export function buildInvoicePdfBytes(invoice: Invoice): Uint8Array {
     y += 6;
   });
 
+  const totalPieces = invoice.lines.reduce((s, l) => s + l.qty, 0);
+
   y += 4;
   pdf.setDrawColor(24, 27, 32);
   pdf.line(14, y, 196, y);
   y += 7;
   pdf.setFont('helvetica', 'bold');
+  pdf.setFontSize(10);
+  pdf.text(`TOTAL PIECES: ${totalPieces} pcs`, 14, y);
   pdf.setFontSize(11);
   pdf.text(`GRAND TOTAL: Rs ${invoice.subtotal.toLocaleString()}`, 193, y, { align: 'right' });
 
@@ -129,4 +134,227 @@ export function buildInvoicePdfBytes(invoice: Invoice): Uint8Array {
   );
 
   return new Uint8Array(pdf.output('arraybuffer'));
+}
+
+/**
+ * Generates an A4 Receiving Batch Invoice (GRN) PDF for multi-item supplier stock arrivals.
+ */
+export function buildReceivingBatchPdfBytes(
+  batch: ReceivingBatch,
+  warehouseName?: string
+): Uint8Array {
+  const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+
+  pdf.setFont('helvetica', 'bold');
+  pdf.setFontSize(15);
+  pdf.setTextColor(24, 27, 32);
+  pdf.text('UMAIR AUTOS — RECEIVING BATCH INVOICE (GRN)', 105, 16, { align: 'center' });
+
+  pdf.setFont('helvetica', 'normal');
+  pdf.setFontSize(9);
+  pdf.setTextColor(80, 88, 102);
+  pdf.text(
+    'Madina Plaza, Shop # G-11, M.A. Jinnah Rd, Karachi · S.M. Waleed: 0333-3018956',
+    105,
+    22,
+    { align: 'center' }
+  );
+
+  pdf.setDrawColor(184, 137, 45);
+  pdf.setLineWidth(0.7);
+  pdf.line(14, 26, 196, 26);
+
+  pdf.setFontSize(9.5);
+  pdf.setTextColor(25, 25, 25);
+  pdf.text(`Batch #: ${batch.id}`, 14, 33);
+  pdf.text(`Date: ${batch.date}`, 140, 33);
+  pdf.text(`Supplier: ${batch.supplierName}`, 14, 39);
+  pdf.text(`Warehouse: ${batch.godam}${warehouseName ? ` · ${warehouseName}` : ''}`, 140, 39);
+  if (batch.referenceNo) {
+    pdf.text(`Bilty / Ref #: ${batch.referenceNo}`, 14, 45);
+  }
+
+  let y = 53;
+  pdf.setFillColor(249, 245, 235);
+  pdf.rect(14, y - 4.5, 182, 7, 'F');
+  pdf.setFont('helvetica', 'bold');
+  pdf.setFontSize(9);
+  pdf.text('S.No', 16, y);
+  pdf.text('SKU', 27, y);
+  pdf.text('Brand & Item', 52, y);
+  pdf.text('Qty', 132, y, { align: 'right' });
+  pdf.text('Unit Cost', 162, y, { align: 'right' });
+  pdf.text('Total', 193, y, { align: 'right' });
+
+  y += 6.5;
+  pdf.setFont('helvetica', 'normal');
+  batch.lines.forEach((line, idx) => {
+    if (y > 260) {
+      pdf.addPage();
+      y = 20;
+    }
+    pdf.text(String(idx + 1), 16, y);
+    pdf.text(line.sku.slice(0, 14), 27, y);
+    pdf.text(`${line.brand} ${line.productName}`.slice(0, 42), 52, y);
+    pdf.text(`${line.qty} pcs`, 132, y, { align: 'right' });
+    pdf.text(`Rs ${line.unitCost.toLocaleString()}`, 162, y, { align: 'right' });
+    pdf.text(`Rs ${line.lineTotal.toLocaleString()}`, 193, y, { align: 'right' });
+    y += 6;
+  });
+
+  y += 4;
+  pdf.line(14, y, 196, y);
+  y += 7;
+  pdf.setFont('helvetica', 'bold');
+  pdf.setFontSize(10.5);
+  pdf.text(`TOTAL RECEIVED: ${batch.totalQty} pcs`, 14, y);
+  pdf.text(`BATCH COST TOTAL: Rs ${batch.totalCost.toLocaleString()}`, 193, y, { align: 'right' });
+
+  return new Uint8Array(pdf.output('arraybuffer'));
+}
+
+export function exportReceivingBatchPdf(batch: ReceivingBatch, warehouseName?: string): void {
+  const bytes = buildReceivingBatchPdfBytes(batch, warehouseName);
+  const blob = new Blob([bytes.buffer as ArrayBuffer], { type: 'application/pdf' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `Umair-Autos-${batch.id}.pdf`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+/**
+ * Generates an A4 Profit & Loss PDF Report with expense category breakdown and party profits.
+ */
+export function buildProfitReportPdfBytes(input: {
+  periodLabel: string;
+  summary: MonthlySummaryReport;
+  expenses: ExpenseRecord[];
+  customerProfits: CustomerProfitRow[];
+}): Uint8Array {
+  const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+
+  pdf.setFont('helvetica', 'bold');
+  pdf.setFontSize(15);
+  pdf.setTextColor(24, 27, 32);
+  pdf.text('UMAIR AUTOS — PROFIT & LOSS REPORT', 105, 16, { align: 'center' });
+
+  pdf.setFont('helvetica', 'normal');
+  pdf.setFontSize(9);
+  pdf.setTextColor(80, 88, 102);
+  pdf.text(
+    `Period: ${input.periodLabel} · Madina Plaza, M.A. Jinnah Road, Karachi`,
+    105,
+    22,
+    { align: 'center' }
+  );
+
+  pdf.setDrawColor(184, 137, 45);
+  pdf.setLineWidth(0.7);
+  pdf.line(14, 26, 196, 26);
+
+  const marginPct =
+    input.summary.revenue > 0
+      ? ((input.summary.grossProfit / input.summary.revenue) * 100).toFixed(1)
+      : '0.0';
+
+  const summaryRows: [string, string][] = [
+    ['Total Sales Revenue', `Rs ${input.summary.revenue.toLocaleString()}`],
+    ['Gross Trading Profit', `Rs ${input.summary.grossProfit.toLocaleString()} (${marginPct}%)`],
+    ['Total Operating Expenses', `Rs ${input.summary.expenses.toLocaleString()}`],
+    ['Net Profit (After Expenses)', `Rs ${input.summary.netProfit.toLocaleString()}`],
+    ['Inventory Valuation on Hand', `Rs ${input.summary.stockEvaluation.toLocaleString()}`],
+    ['Customer Receivables', `Rs ${input.summary.totalReceivables.toLocaleString()}`],
+    ['Supplier Payables', `Rs ${input.summary.totalPayables.toLocaleString()}`],
+  ];
+
+  let y = 34;
+  pdf.setFillColor(249, 245, 235);
+  pdf.rect(14, y - 4.5, 182, 7, 'F');
+  pdf.setFont('helvetica', 'bold');
+  pdf.setFontSize(9.5);
+  pdf.text('Financial Summary', 16, y);
+  pdf.text('Amount (PKR)', 193, y, { align: 'right' });
+
+  y += 6.5;
+  pdf.setFont('helvetica', 'normal');
+  pdf.setFontSize(9.5);
+  for (const [label, val] of summaryRows) {
+    const isNet = label.startsWith('Net Profit');
+    pdf.setFont('helvetica', isNet ? 'bold' : 'normal');
+    pdf.text(label, 16, y);
+    pdf.text(val, 193, y, { align: 'right' });
+    y += 6;
+  }
+
+  // Expenses by Category
+  y += 4;
+  pdf.setFillColor(240, 244, 248);
+  pdf.rect(14, y - 4.5, 182, 7, 'F');
+  pdf.setFont('helvetica', 'bold');
+  pdf.setFontSize(9.5);
+  pdf.text('Expenses by Category', 16, y);
+  pdf.text('Amount', 193, y, { align: 'right' });
+
+  y += 6.5;
+  const catTotals = new Map<string, number>();
+  for (const ex of input.expenses) {
+    catTotals.set(ex.category, (catTotals.get(ex.category) ?? 0) + ex.amount);
+  }
+  pdf.setFont('helvetica', 'normal');
+  for (const [cat, amt] of catTotals.entries()) {
+    pdf.text(cat, 16, y);
+    pdf.text(`Rs ${amt.toLocaleString()}`, 193, y, { align: 'right' });
+    y += 5.5;
+  }
+
+  // Customer-Wise Profit Table
+  y += 5;
+  pdf.setFillColor(249, 245, 235);
+  pdf.rect(14, y - 4.5, 182, 7, 'F');
+  pdf.setFont('helvetica', 'bold');
+  pdf.text('Customer / Party', 16, y);
+  pdf.text('Bills', 105, y, { align: 'right' });
+  pdf.text('Billed', 138, y, { align: 'right' });
+  pdf.text('Profit', 170, y, { align: 'right' });
+  pdf.text('Margin', 193, y, { align: 'right' });
+
+  y += 6.5;
+  pdf.setFont('helvetica', 'normal');
+  pdf.setFontSize(9);
+  for (const row of input.customerProfits.slice(0, 15)) {
+    if (y > 268) {
+      pdf.addPage();
+      y = 20;
+    }
+    pdf.text(row.customerName.slice(0, 38), 16, y);
+    pdf.text(String(row.invoiceCount), 105, y, { align: 'right' });
+    pdf.text(`Rs ${row.revenue.toLocaleString()}`, 138, y, { align: 'right' });
+    pdf.text(`Rs ${row.profit.toLocaleString()}`, 170, y, { align: 'right' });
+    pdf.text(`${row.marginPct}%`, 193, y, { align: 'right' });
+    y += 5.5;
+  }
+
+  return new Uint8Array(pdf.output('arraybuffer'));
+}
+
+export function exportProfitReportPdf(input: {
+  periodLabel: string;
+  summary: MonthlySummaryReport;
+  expenses: ExpenseRecord[];
+  customerProfits: CustomerProfitRow[];
+}): void {
+  const bytes = buildProfitReportPdfBytes(input);
+  const blob = new Blob([bytes.buffer as ArrayBuffer], { type: 'application/pdf' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `Umair-Autos-Profit-Report-${new Date().toISOString().slice(0, 10)}.pdf`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
 }

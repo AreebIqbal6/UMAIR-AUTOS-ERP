@@ -1,28 +1,52 @@
 import React, { useMemo, useState } from 'react';
-import { BookOpen, Plus, UserPlus, WhatsappLogo } from '@phosphor-icons/react';
-import { LedgerEntry } from '../schemas/erpSchemas';
+import {
+  Bank,
+  BookOpen,
+  ChartBar,
+  Coins,
+  Lock,
+  Plus,
+  UserPlus,
+  WhatsappLogo,
+} from '@phosphor-icons/react';
+import { ExpenseRecord, LedgerEntry } from '../schemas/erpSchemas';
 import { useErpStore } from '../store/useErpStore';
-import { computeCustomerBalance, computeDailyReceivables } from '../engine/ledger';
+import {
+  computeCashDrawerSummary,
+  computeCashFlowTimeline,
+  computeCustomerBalance,
+} from '../engine/ledger';
 import { buildWhatsAppUrl, generateLedgerWhatsAppText } from '../utils/whatsapp';
 import { PartyPaymentDots } from '../components/ActivityDotMatrix';
+import { LiveCashFlowChart } from '../components/Charts';
 import { DataTable, ErpColumnDef } from '../components/DataTable';
+import { QuickCreateType } from '../components/QuickCreateModals';
 import { SlidingTabs } from '../components/SlidingTabs';
 import { getKarachiTodayIso } from '../utils/date';
 
 export const LedgerView: React.FC<{
   initialPartyId?: string;
+  onOpenQuickModal?: (modal: QuickCreateType) => void;
   onShowToast: (msg: string) => void;
-}> = ({ initialPartyId = 'ALL', onShowToast }) => {
+}> = ({ initialPartyId = 'ALL', onOpenQuickModal, onShowToast }) => {
   const {
     customers,
     suppliers,
     ledgerEntries,
+    expenses,
+    openingCash,
+    openingBank,
+    operatorRole,
     recordPayment,
     recordSupplierPayment,
+    recordExpense,
     addCustomer,
   } = useErpStore();
+  const isCashier = operatorRole === 'cashier';
 
-  const [ledgerTab, setLedgerTab] = useState<'receivables' | 'payables'>('receivables');
+  const [ledgerTab, setLedgerTab] = useState<'flow' | 'receivables' | 'payables'>(
+    initialPartyId !== 'ALL' ? 'receivables' : 'flow'
+  );
   const [selectedPartyId, setSelectedPartyId] = useState<string>(initialPartyId);
   const [payCustomerId, setPayCustomerId] = useState(
     initialPartyId !== 'ALL' ? initialPartyId : (customers[1]?.id ?? customers[0]?.id ?? '')
@@ -32,6 +56,12 @@ export const LedgerView: React.FC<{
   const [payType, setPayType] = useState<'Payment' | 'Advance'>('Payment');
   const [payDate, setPayDate] = useState(() => getKarachiTodayIso());
   const [payNote, setPayNote] = useState('');
+
+  const [bankExpTitle, setBankExpTitle] = useState('');
+  const [bankExpCategory, setBankExpCategory] =
+    useState<ExpenseRecord['category']>('Rent & Overhead');
+  const [bankExpAmount, setBankExpAmount] = useState('');
+  const [bankExpDate, setBankExpDate] = useState(() => getKarachiTodayIso());
 
   const [supId, setSupId] = useState(suppliers[0]?.id ?? '');
   const [supAmount, setSupAmount] = useState('25000');
@@ -43,14 +73,19 @@ export const LedgerView: React.FC<{
   const [newCustPhone, setNewCustPhone] = useState('');
   const [newCustOpening, setNewCustOpening] = useState('0');
 
+  const drawer = useMemo(
+    () => computeCashDrawerSummary(openingCash, openingBank, ledgerEntries, expenses),
+    [openingCash, openingBank, ledgerEntries, expenses]
+  );
+
+  const cashFlowTimeline = useMemo(
+    () => computeCashFlowTimeline(openingCash, openingBank, ledgerEntries, expenses),
+    [openingCash, openingBank, ledgerEntries, expenses]
+  );
+
   const balances = useMemo(
     () => customers.map((c) => ({ customer: c, ...computeCustomerBalance(c, ledgerEntries) })),
     [customers, ledgerEntries]
-  );
-
-  const daily = useMemo(
-    () => computeDailyReceivables(ledgerEntries, payDate),
-    [ledgerEntries, payDate]
   );
 
   const totalReceivable = balances.reduce((s, b) => s + b.netReceivable, 0);
@@ -166,52 +201,96 @@ export const LedgerView: React.FC<{
     }
   };
 
+  const handleBankExpense = (e: React.FormEvent) => {
+    e.preventDefault();
+    const res = recordExpense({
+      title: bankExpTitle,
+      category: bankExpCategory,
+      amount: Number(bankExpAmount),
+      method: 'Bank',
+      date: bankExpDate,
+    });
+    if (res.ok) {
+      onShowToast(res.message);
+      setBankExpTitle('');
+      setBankExpAmount('');
+    } else {
+      onShowToast(res.error);
+    }
+  };
+
   return (
     <div className="space-y-4">
+      {isCashier && (
+        <div className="cadra-card px-4 py-2.5 flex items-center gap-2 bg-[var(--accent-amber)]/10 border border-[var(--accent-amber)]/30 text-[12px] font-medium text-[var(--text-primary)]">
+          <Lock size={14} weight="bold" className="text-[var(--accent-amber)]" />
+          <span>Cashier View-Only Mode — Ledger balances &amp; Cash Flow sheet are visible, but posting receipts or payouts requires Manager/Owner access.</span>
+        </div>
+      )}
+
       <div className="flex flex-wrap items-center justify-between gap-3">
         <SlidingTabs
           variant="sub-tabs"
           activeId={ledgerTab}
           onChange={setLedgerTab}
           items={[
-            { id: 'receivables', label: 'Customer Receivables (Auto-Ledger)' },
-            { id: 'payables', label: 'Supplier Payables', badge: suppliers.length },
+            { id: 'flow', label: 'Cash Flow & Bank Sheet' },
+            { id: 'receivables', label: 'Customer Khata', badge: customers.length },
+            { id: 'payables', label: 'Supplier Khata', badge: suppliers.length },
           ]}
         />
+
+        {!isCashier && onOpenQuickModal && (
+          <button
+            type="button"
+            onClick={() => onOpenQuickModal('customer')}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--brand-navy)] text-white text-[11.5px] font-semibold cursor-pointer btn-press shadow-xs"
+          >
+            <UserPlus size={13} weight="bold" />
+            <span>+ Add Customer</span>
+          </button>
+        )}
       </div>
 
-      {/* 4 Summary Tiles */}
+      {/* 4 Unambiguous Financial Clarity Cards ("what u have and what u dont") */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <article className="cadra-kpi-hero p-5">
-          <div className="text-[12px] text-[var(--text-kpi-hero-muted)]">Total Accounts Receivable</div>
-          <div className="text-[26px] font-semibold tracking-[-0.03em] tabular-nums mt-1.5">
-            Rs {totalReceivable.toLocaleString()}
+          <div className="inline-flex items-center gap-1.5 text-[12px] text-[var(--text-kpi-hero-muted)]">
+            <Coins size={14} /> Cash in Drawer Now
           </div>
-          <div className="text-[11px] text-[var(--text-kpi-hero-muted)] mt-1">
-            Auto-updated on bills &amp; receipts
+          <div className="text-[26px] font-semibold tracking-[-0.03em] tabular-nums mt-1.5">
+            Rs {drawer.cashInDrawer.toLocaleString()}
+          </div>
+          <div className="text-[11px] text-[var(--text-kpi-hero-muted)] mt-1 tabular-nums">
+            Physical cash after drawer expenses
           </div>
         </article>
 
         <article className="cadra-kpi-accent p-5">
-          <div className="text-[12px] text-[var(--text-kpi-accent-muted)]">Daily Receivable ({payDate})</div>
+          <div className="inline-flex items-center gap-1.5 text-[12px] text-[var(--text-kpi-accent-muted)]">
+            <Bank size={14} /> Bank Balance
+          </div>
           <div className="text-[26px] font-semibold tracking-[-0.03em] tabular-nums mt-1.5">
-            Rs {daily.totalCollectedToday.toLocaleString()}
+            Rs {drawer.bankBalance.toLocaleString()}
           </div>
           <div className="text-[11px] text-[var(--text-kpi-accent-muted)] mt-1 tabular-nums">
-            Ledger Rs {daily.ledgerCollectedToday.toLocaleString()} · Walking Rs {daily.walkingCollectedToday.toLocaleString()}
+            In Rs {drawer.bankInflows.toLocaleString()} − Out Rs{' '}
+            {(drawer.bankExpenses + drawer.supplierBankOutflows).toLocaleString()}
           </div>
         </article>
 
         <article className="cadra-card p-5">
-          <div className="text-[12px] text-[var(--text-secondary)]">Customer Advances</div>
+          <div className="text-[12px] text-[var(--text-secondary)]">Customers Owe You</div>
           <div className="text-[26px] font-semibold tracking-[-0.03em] text-[var(--accent-emerald)] tabular-nums mt-1.5">
-            Rs {totalAdvance.toLocaleString()}
+            Rs {totalReceivable.toLocaleString()}
           </div>
-          <div className="text-[11px] text-[var(--text-muted)] mt-1">Credit held on party accounts</div>
+          <div className="text-[11px] text-[var(--text-muted)] mt-1 tabular-nums">
+            Advances held: Rs {totalAdvance.toLocaleString()}
+          </div>
         </article>
 
         <article className="cadra-card p-5">
-          <div className="text-[12px] text-[var(--text-secondary)]">Vendor Payables Due</div>
+          <div className="text-[12px] text-[var(--text-secondary)]">Payable to Suppliers</div>
           <div className="text-[26px] font-semibold tracking-[-0.03em] text-[var(--brand-crimson)] tabular-nums mt-1.5">
             Rs {totalPayables.toLocaleString()}
           </div>
@@ -219,6 +298,150 @@ export const LedgerView: React.FC<{
         </article>
       </div>
 
+      {ledgerTab === 'flow' && (
+        <div className="space-y-4">
+          <section className="cadra-card p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="inline-flex items-center gap-2 text-[14.5px] font-bold maxim-bar text-[var(--text-primary)] m-0">
+                  <ChartBar size={16} />
+                  <span>Graphical Cash Flow, Expenses &amp; Bank Balance Sheet</span>
+                </h2>
+                <p className="text-[11.5px] text-[var(--text-muted)] m-0 mt-0.5">
+                  Daily Cash Inflow, Cash Outflow, Expenses &amp; Running Bank Balance across real ledger vouchers
+                </p>
+              </div>
+              <span className="text-[11px] text-[var(--text-secondary)] tabular-nums">
+                Total Liquid: <strong>Rs {drawer.totalLiquid.toLocaleString()}</strong>
+              </span>
+            </div>
+
+            <LiveCashFlowChart timeline={cashFlowTimeline} />
+          </section>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+            <section className={`${isCashier ? 'lg:col-span-12' : 'lg:col-span-8'} cadra-card p-5 overflow-x-auto`}>
+              <h3 className="text-[13.5px] font-bold text-[var(--text-primary)] mb-3">
+                Daily Cash Flow &amp; Bank Sheet ({cashFlowTimeline.length} active days)
+              </h3>
+              <table className="w-full text-left border-collapse text-[12px]">
+                <thead>
+                  <tr className="border-b border-[var(--border-subtle)] text-[10.5px] font-semibold uppercase tracking-[0.05em] text-[var(--text-muted)]">
+                    <th className="py-2 pr-3">Date</th>
+                    <th className="py-2 pr-3 text-right">Cash In</th>
+                    <th className="py-2 pr-3 text-right">Cash Out</th>
+                    <th className="py-2 pr-3 text-right">Expenses</th>
+                    <th className="py-2 pr-3 text-right">Cash Bal</th>
+                    <th className="py-2 text-right">Bank Bal</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--border-subtle)] tabular-nums">
+                  {[...cashFlowTimeline].reverse().map((row) => (
+                    <tr key={row.date}>
+                      <td className="py-2.5 pr-3 font-medium text-[var(--text-primary)]">{row.date}</td>
+                      <td className="py-2.5 pr-3 text-right text-[var(--accent-emerald)] font-semibold">
+                        +Rs {row.cashIn.toLocaleString()}
+                      </td>
+                      <td className="py-2.5 pr-3 text-right text-[var(--brand-crimson)]">
+                        −Rs {row.cashOut.toLocaleString()}
+                      </td>
+                      <td className="py-2.5 pr-3 text-right text-[var(--accent-amber)]">
+                        −Rs {row.cashExpense.toLocaleString()}
+                      </td>
+                      <td className="py-2.5 pr-3 text-right font-semibold text-[var(--text-primary)]">
+                        Rs {row.runningCash.toLocaleString()}
+                      </td>
+                      <td className="py-2.5 text-right font-semibold text-[var(--accent-blue)]">
+                        Rs {row.runningBank.toLocaleString()}
+                      </td>
+                    </tr>
+                  ))}
+                  {cashFlowTimeline.length === 0 && (
+                    <tr>
+                      <td colSpan={6} className="py-6 text-center text-[var(--text-muted)]">
+                        No cash flow transactions recorded yet.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </section>
+
+            {!isCashier && (
+              <form onSubmit={handleBankExpense} className="lg:col-span-4 cadra-card p-5 space-y-3 text-[12px]">
+                <div className="inline-flex items-center gap-2 text-[13.5px] font-bold maxim-bar text-[var(--text-primary)]">
+                  <Bank size={15} />
+                  <span>Record Bank Expense / Transfer</span>
+                </div>
+                <label className="block">
+                  <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                    Description
+                  </span>
+                  <input
+                    type="text"
+                    required
+                    value={bankExpTitle}
+                    onChange={(e) => setBankExpTitle(e.target.value)}
+                    placeholder="e.g. Shop rent IBFT, KE industrial bill"
+                    className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+                  />
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="block col-span-2">
+                    <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                      Category
+                    </span>
+                    <select
+                      value={bankExpCategory}
+                      onChange={(e) => setBankExpCategory(e.target.value as ExpenseRecord['category'])}
+                      className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+                    >
+                      <option value="Rent & Overhead">Rent &amp; Overhead</option>
+                      <option value="Electricity & Fuel">Electricity &amp; Fuel</option>
+                      <option value="Factory Labor">Factory Labor</option>
+                      <option value="Freight & Cartage">Freight &amp; Cartage</option>
+                      <option value="Materials & Consumables">Materials &amp; Consumables</option>
+                    </select>
+                  </label>
+                  <label className="block">
+                    <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                      Amount (Rs)
+                    </span>
+                    <input
+                      type="number"
+                      min={1}
+                      required
+                      value={bankExpAmount}
+                      onChange={(e) => setBankExpAmount(e.target.value)}
+                      placeholder="25000"
+                      className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] tabular-nums"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                      Date
+                    </span>
+                    <input
+                      type="date"
+                      value={bankExpDate}
+                      onChange={(e) => setBankExpDate(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+                    />
+                  </label>
+                </div>
+                <button
+                  type="submit"
+                  className="w-full py-2 rounded-full bg-[var(--brand-navy)] text-white text-[12px] font-semibold cursor-pointer btn-press"
+                >
+                  Deduct from Bank Account
+                </button>
+              </form>
+            )}
+          </div>
+        </div>
+      )}
+
+      {ledgerTab !== 'flow' && (
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         {/* Left: Balances & Entry Forms */}
         <div className="lg:col-span-5 space-y-4">
@@ -308,6 +531,8 @@ export const LedgerView: React.FC<{
                 </div>
               </section>
 
+              {!isCashier && (
+              <>
               <form onSubmit={handlePayment} className="cadra-card p-5 space-y-3 text-[12px]">
                 <div className="inline-flex items-center gap-2 text-[13.5px] font-bold maxim-bar text-[var(--text-primary)]">
                   <Plus size={15} />
@@ -454,6 +679,8 @@ export const LedgerView: React.FC<{
                   Create Party Ledger
                 </button>
               </form>
+              </>
+              )}
             </>
           ) : (
             <>
@@ -486,6 +713,7 @@ export const LedgerView: React.FC<{
                 </div>
               </section>
 
+              {!isCashier && (
               <form onSubmit={handleSupplierSettlement} className="cadra-card p-5 space-y-3 text-[12px]">
                 <div className="inline-flex items-center gap-2 text-[13.5px] font-bold maxim-bar text-[var(--text-primary)]">
                   <Plus size={15} />
@@ -538,6 +766,7 @@ export const LedgerView: React.FC<{
                   Settle Supplier Payable
                 </button>
               </form>
+              )}
             </>
           )}
         </div>
@@ -584,6 +813,7 @@ export const LedgerView: React.FC<{
           </div>
         </section>
       </div>
+      )}
     </div>
   );
 };

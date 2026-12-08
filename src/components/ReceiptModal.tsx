@@ -3,13 +3,19 @@ import { QRCodeSVG } from 'qrcode.react';
 import {
   DownloadSimple,
   FloppyDisk,
+  Package,
   Printer,
   Receipt as ReceiptIcon,
   WhatsappLogo,
   X,
 } from '@phosphor-icons/react';
 import type { Invoice } from '../schemas/erpSchemas';
-import { buildWhatsAppUrl, generateInvoiceWhatsAppText } from '../utils/whatsapp';
+import {
+  buildWhatsAppUrl,
+  generateInvoiceWhatsAppText,
+  generatePickingSlipText,
+} from '../utils/whatsapp';
+import { useErpStore } from '../store/useErpStore';
 import { amountToWordsPkr } from '../utils/currency';
 import { saveInvoiceBackupBundle } from '../utils/autoBackup';
 import { isEditableTarget } from '../utils/keyboard';
@@ -72,6 +78,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
   onClose,
   onShowToast,
 }) => {
+  const warehouses = useErpStore((s) => s.warehouses);
   const sheetRef = useRef<HTMLDivElement>(null);
   const [downloading, setDownloading] = useState(false);
   const [layoutMode, setLayoutMode] = useState<'a4' | 'thermal'>('a4');
@@ -149,7 +156,9 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
     );
   };
 
+  const totalPieces = invoice.lines.reduce((s, l) => s + l.qty, 0);
   const whatsappUrl = buildWhatsAppUrl(generateInvoiceWhatsAppText(invoice), customerPhone);
+  const parchiUrl = buildWhatsAppUrl(generatePickingSlipText(invoice, warehouses));
 
   return (
     <div
@@ -213,6 +222,16 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
           >
             <WhatsappLogo size={14} weight="fill" />
             <span>WhatsApp</span>
+          </a>
+          <a
+            href={parchiUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            title="Loader picking slip (warehouse + qty only, zero prices)"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-primary)] text-[11.5px] font-semibold cursor-pointer btn-press"
+          >
+            <Package size={13} />
+            <span>Godam Parchi</span>
           </a>
           <button
             type="button"
@@ -308,6 +327,10 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
               </div>
 
               <div className="space-y-1 text-[11px] tabular-nums">
+                <div className="flex justify-between">
+                  <span>TOTAL PIECES</span>
+                  <strong>{totalPieces} pcs</strong>
+                </div>
                 <div className="flex justify-between font-bold text-[12.5px]">
                   <span>GRAND TOTAL</span>
                   <span>Rs {invoice.subtotal.toLocaleString()}</span>

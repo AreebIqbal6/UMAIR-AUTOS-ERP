@@ -5,9 +5,11 @@ import {
   Check,
   ClockCounterClockwise,
   CurrencyDollar,
+  Lock,
   Percent,
   Plus,
   Receipt,
+  Tag,
   WarningOctagon,
   X,
 } from '@phosphor-icons/react';
@@ -27,8 +29,17 @@ type TypeFilter = 'All' | ApprovalType;
 export const ApprovalsView: React.FC<{ onShowToast: (msg: string) => void }> = ({
   onShowToast,
 }) => {
-  const { warehouses, approvals, products, customers, decideApproval, undoApprovalDecision, createApprovalRequest } =
-    useErpStore();
+  const {
+    warehouses,
+    approvals,
+    products,
+    customers,
+    operatorRole,
+    decideApproval,
+    undoApprovalDecision,
+    createApprovalRequest,
+  } = useErpStore();
+  const isCashier = operatorRole === 'cashier';
 
   const [queueTab, setQueueTab] = useState<QueueTab>('waiting');
   const [typeFilter, setTypeFilter] = useState<TypeFilter>('All');
@@ -69,6 +80,7 @@ export const ApprovalsView: React.FC<{ onShowToast: (msg: string) => void }> = (
 
   const countsByType = useMemo(() => {
     const counts: Record<ApprovalType, number> = {
+      'Price Change': 0,
       Discount: 0,
       Expense: 0,
       'Write-off': 0,
@@ -84,6 +96,11 @@ export const ApprovalsView: React.FC<{ onShowToast: (msg: string) => void }> = (
     ApprovalType,
     { label: string; badgeCls: string; icon: React.ReactNode }
   > = {
+    'Price Change': {
+      label: 'Price Change',
+      badgeCls: 'bg-[var(--accent-amber)]/15 text-[var(--accent-amber)]',
+      icon: <Tag size={12} weight="bold" />,
+    },
     Discount: {
       label: 'Discount',
       badgeCls: 'bg-[var(--brand-crimson-soft)] text-[var(--brand-crimson)]',
@@ -108,6 +125,10 @@ export const ApprovalsView: React.FC<{ onShowToast: (msg: string) => void }> = (
 
   const handleDecision = useCallback(
     (item: ApprovalItem, decision: 'approved' | 'rejected') => {
+      if (isCashier) {
+        onShowToast('Cashier view cannot approve or reject requests — Admin required');
+        return;
+      }
       const res = decideApproval(item.id, decision);
       if (!res.ok) {
         onShowToast(res.error);
@@ -123,7 +144,7 @@ export const ApprovalsView: React.FC<{ onShowToast: (msg: string) => void }> = (
         },
       });
     },
-    [decideApproval, undoApprovalDecision, onShowToast]
+    [decideApproval, undoApprovalDecision, isCashier, onShowToast]
   );
 
   const clampedFocus =
@@ -146,7 +167,7 @@ export const ApprovalsView: React.FC<{ onShowToast: (msg: string) => void }> = (
       } else if ((e.key === 'ArrowLeft' || lower === 'k') && visibleItems.length > 0) {
         e.preventDefault();
         setFocusedIdx((i) => (i - 1 + visibleItems.length) % visibleItems.length);
-      } else if (queueTab === 'waiting' && visibleItems[clampedFocus]) {
+      } else if (!isCashier && queueTab === 'waiting' && visibleItems[clampedFocus]) {
         if (lower === 'a') {
           e.preventDefault();
           handleDecision(visibleItems[clampedFocus], 'approved');
@@ -158,7 +179,7 @@ export const ApprovalsView: React.FC<{ onShowToast: (msg: string) => void }> = (
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [showNewModal, visibleItems, clampedFocus, queueTab, handleDecision]);
+  }, [showNewModal, visibleItems, clampedFocus, queueTab, isCashier, handleDecision]);
 
   const handleSubmitRequest = (e: React.FormEvent) => {
     e.preventDefault();
@@ -198,6 +219,13 @@ export const ApprovalsView: React.FC<{ onShowToast: (msg: string) => void }> = (
 
   return (
     <div className="space-y-4">
+      {isCashier && (
+        <div className="cadra-card px-4 py-2.5 flex items-center gap-2 bg-[var(--accent-amber)]/10 border border-[var(--accent-amber)]/30 text-[12px] font-medium text-[var(--text-primary)]">
+          <Lock size={14} weight="bold" className="text-[var(--accent-amber)]" />
+          <span>Cashier View-Only Queue — You can track your requested Price Changes here. Only Admin/Owner can Approve or Reject.</span>
+        </div>
+      )}
+
       {/* Header matching Invelo Approvals screen */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
@@ -205,7 +233,7 @@ export const ApprovalsView: React.FC<{ onShowToast: (msg: string) => void }> = (
             Approvals
           </h1>
           <p className="text-[13px] text-[var(--text-muted)] mt-0.5">
-            Factory expenses, khata discounts, godam write-offs &amp; transfers waiting on owner sign-off
+            Cashier price changes, factory expenses, khata discounts, write-offs &amp; transfers waiting on owner sign-off
           </p>
         </div>
 
@@ -219,14 +247,16 @@ export const ApprovalsView: React.FC<{ onShowToast: (msg: string) => void }> = (
               { id: 'decided', label: 'Decided', badge: decidedItems.length },
             ]}
           />
-          <button
-            type="button"
-            onClick={() => setShowNewModal(true)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[var(--brand-crimson)] hover:bg-[var(--brand-crimson-hover)] text-white text-[12px] font-semibold cursor-pointer btn-press shadow-[var(--shadow-pill)]"
-          >
-            <Plus size={13} weight="bold" />
-            <span>Submit Request</span>
-          </button>
+          {!isCashier && (
+            <button
+              type="button"
+              onClick={() => setShowNewModal(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[var(--brand-crimson)] hover:bg-[var(--brand-crimson-hover)] text-white text-[12px] font-semibold cursor-pointer btn-press shadow-[var(--shadow-pill)]"
+            >
+              <Plus size={13} weight="bold" />
+              <span>Submit Request</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -362,6 +392,21 @@ export const ApprovalsView: React.FC<{ onShowToast: (msg: string) => void }> = (
                     <div className="text-[22px] font-bold text-[var(--text-primary)] tabular-nums mt-1">
                       {item.amountLabel}
                     </div>
+                    {item.type === 'Price Change' && item.requestedSellPrice != null && (
+                      <div className="text-[11.5px] font-semibold text-[var(--accent-amber)] tabular-nums mt-0.5">
+                        Sell Rate: Rs {(item.previousSellPrice ?? 0).toLocaleString()} → Rs{' '}
+                        {item.requestedSellPrice.toLocaleString()}
+                        {!isCashier &&
+                          item.requestedCost != null &&
+                          item.previousCost != null &&
+                          item.requestedCost !== item.previousCost && (
+                            <span className="ml-2 text-[var(--text-muted)]">
+                              (Cost: Rs {item.previousCost.toLocaleString()} → Rs{' '}
+                              {item.requestedCost.toLocaleString()})
+                            </span>
+                          )}
+                      </div>
+                    )}
                     <div className="text-[11.5px] text-[var(--text-muted)] mt-0.5">
                       Scope: <strong className="text-[var(--text-secondary)]">{item.targetPartyOrGodam}</strong>
                     </div>
@@ -396,24 +441,30 @@ export const ApprovalsView: React.FC<{ onShowToast: (msg: string) => void }> = (
                   </div>
 
                   {item.status === 'pending' ? (
-                    <div className="grid grid-cols-2 gap-2.5 pt-2 border-t border-[var(--border-subtle)]">
-                      <button
-                        type="button"
-                        onClick={() => handleDecision(item, 'rejected')}
-                        className="inline-flex items-center justify-center gap-1.5 py-2 rounded-full bg-[var(--bg-surface)] border border-[var(--border-strong)] text-[12px] font-semibold text-[var(--text-secondary)] hover:text-[var(--brand-crimson)] hover:border-[var(--brand-crimson)] cursor-pointer btn-press"
-                      >
-                        <X size={13} weight="bold" />
-                        <span>Reject</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDecision(item, 'approved')}
-                        className="inline-flex items-center justify-center gap-1.5 py-2 rounded-full bg-[var(--brand-crimson)] hover:bg-[var(--brand-crimson-hover)] text-white text-[12px] font-semibold cursor-pointer btn-press shadow-xs"
-                      >
-                        <Check size={13} weight="bold" />
-                        <span>Approve</span>
-                      </button>
-                    </div>
+                    isCashier ? (
+                      <div className="pt-2 border-t border-[var(--border-subtle)] text-center text-[11.5px] font-semibold text-[var(--accent-amber)]">
+                        Pending Admin Approval
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-2 gap-2.5 pt-2 border-t border-[var(--border-subtle)]">
+                        <button
+                          type="button"
+                          onClick={() => handleDecision(item, 'rejected')}
+                          className="inline-flex items-center justify-center gap-1.5 py-2 rounded-full bg-[var(--bg-surface)] border border-[var(--border-strong)] text-[12px] font-semibold text-[var(--text-secondary)] hover:text-[var(--brand-crimson)] hover:border-[var(--brand-crimson)] cursor-pointer btn-press"
+                        >
+                          <X size={13} weight="bold" />
+                          <span>Reject</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDecision(item, 'approved')}
+                          className="inline-flex items-center justify-center gap-1.5 py-2 rounded-full bg-[var(--brand-crimson)] hover:bg-[var(--brand-crimson-hover)] text-white text-[12px] font-semibold cursor-pointer btn-press shadow-xs"
+                        >
+                          <Check size={13} weight="bold" />
+                          <span>Approve</span>
+                        </button>
+                      </div>
+                    )
                   ) : (
                     <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--border-subtle)]">
                       <span
@@ -427,16 +478,18 @@ export const ApprovalsView: React.FC<{ onShowToast: (msg: string) => void }> = (
                         <span className="capitalize">{item.status}</span>
                         {item.decidedAt && <span className="opacity-80">· {item.decidedAt}</span>}
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const res = undoApprovalDecision(item.id);
-                          if (res.ok) onShowToast(res.message);
-                        }}
-                        className="text-[11.5px] font-semibold text-[var(--accent-blue)] hover:underline cursor-pointer"
-                      >
-                        Reopen
-                      </button>
+                      {!isCashier && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const res = undoApprovalDecision(item.id);
+                            if (res.ok) onShowToast(res.message);
+                          }}
+                          className="text-[11.5px] font-semibold text-[var(--accent-blue)] hover:underline cursor-pointer"
+                        >
+                          Reopen
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>

@@ -816,17 +816,124 @@ function slugifyPart(raw: string): string {
     .replace(/^-|-$/g, '');
 }
 
-function makeSkuCode(brand: string, itemName: string, index: number): string {
-  const prefix = brand
-    .replace(/[^A-Za-z0-9]/g, '')
-    .toUpperCase()
-    .slice(0, 3)
-    .padEnd(3, 'X');
-  const codePart = itemName
-    .replace(/[^A-Za-z0-9]/g, '')
-    .toUpperCase()
-    .slice(0, 8);
-  return `${prefix}-${codePart}-${String(index + 1).padStart(3, '0')}`;
+const BRAND_SKU_CODES: Record<string, string> = {
+  King: 'KI',
+  Alpha: 'AL',
+  Ravi: 'RA',
+  Road: 'RO',
+  Fuji: 'FU',
+  'Super Tech': 'ST',
+  'Super Loads': 'SL',
+  'Landhi Classic': 'LC',
+  Landhi: 'LN',
+  'Landhi Eng': 'LE',
+  'Karachi Allwin': 'KA',
+  'Allwin Classic': 'AC',
+  'Allwin Pakistan': 'AP',
+  Allwin: 'AW',
+  Aluminium: 'AM',
+  'Aluminium Core': 'AX',
+  'Silver Core': 'SC',
+  Falcon: 'FA',
+  Prince: 'PR',
+  Grace: 'GR',
+  Master: 'MS',
+  Caterpillar: 'CT',
+  'Core Max': 'CM',
+  Golden: 'GD',
+  'Golden Landhi': 'GL',
+  Loads: 'LD',
+  Indus: 'IN',
+  Atom: 'AT',
+  Awami: 'AV',
+  Champion: 'CH',
+  'Ultra Force': 'UF',
+  Godoon: 'GO',
+  Shark: 'SH',
+  Maxim: 'MX',
+  'Umair China': 'UC',
+  Assembly: 'AS',
+  'Mazda Patti': 'MP',
+  Scrap: 'SR',
+  Others: 'OT',
+};
+
+function getBrandCode(brand: string): string {
+  const mapped = BRAND_SKU_CODES[brand];
+  if (mapped) return mapped;
+  const cleaned = brand.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+  if (cleaned.length >= 2) return cleaned.slice(0, 2);
+  return cleaned.padEnd(2, 'X');
+}
+
+export function generateSmartSku(brand: string, itemName: string, usedSkus: Set<string>): string {
+  const prefix = getBrandCode(brand);
+  const dimMatch = itemName.match(
+    /(\d+(?:\.\d+)?(?:\s+\d+\/\d+)?)\s*x\s*(\d+(?:\.\d+)?(?:\s+\d+\/\d+)?)/i
+  );
+
+  let core = '';
+  if (dimMatch) {
+    const cleanDim = (raw: string) =>
+      raw
+        .trim()
+        .replace(/\s+(\d+)\/(\d+)/g, '$1$2')
+        .replace(/\./g, '');
+    core = `${cleanDim(dimMatch[1])}${cleanDim(dimMatch[2])}`;
+  } else {
+    const tokens = itemName
+      .replace(/\b\dR\b/gi, '')
+      .replace(/[^A-Za-z0-9\s]/g, ' ')
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean);
+    core = tokens
+      .slice(0, 2)
+      .map((t) => t.toUpperCase())
+      .join('')
+      .slice(0, 8);
+  }
+  if (!core) core = 'ITEM';
+
+  const rowMatch = itemName.match(/\b(\d)R\b/i);
+  const rowTag = rowMatch ? `${rowMatch[1]}R` : '';
+  const qualTags: string[] = [];
+  if (/\bleak\b/i.test(itemName)) qualTags.push('LK');
+  for (const tag of ['ZZ', 'PP', 'TP', 'FF', 'FS', 'FD', 'LRC']) {
+    if (new RegExp(`\\b${tag}\\b`, 'i').test(itemName)) {
+      qualTags.push(tag);
+    }
+  }
+  if (/\bassy\b/i.test(itemName)) qualTags.push('AS');
+  if (/\bmaster\b/i.test(itemName)) qualTags.push('MS');
+  if (/\bnd\b/i.test(itemName)) qualTags.push('ND');
+  if (/\btrans(?:cool)?\b/i.test(itemName)) qualTags.push('TR');
+  const fpiMatch = itemName.match(/\b(\d+F(?:PI)?)\b/i);
+  if (fpiMatch) qualTags.push(fpiMatch[1].toUpperCase());
+  const mmMatch = itemName.match(/\b(\d+MM)\b/i);
+  if (mmMatch) qualTags.push(mmMatch[1].toUpperCase());
+
+  const qualStr = qualTags.slice(0, 2).join('');
+  const candidates: string[] = [`${prefix}-${core}`];
+  if (rowTag) candidates.push(`${prefix}-${core}-${rowTag}`);
+  if (qualStr) candidates.push(`${prefix}-${core}-${qualStr}`);
+  if (rowTag && qualStr) candidates.push(`${prefix}-${core}-${rowTag}${qualStr}`);
+
+  for (const c of candidates) {
+    if (!usedSkus.has(c)) {
+      usedSkus.add(c);
+      return c;
+    }
+  }
+
+  let seq = 2;
+  const fallbackBase = rowTag ? `${prefix}-${core}-${rowTag}` : `${prefix}-${core}`;
+  while (usedSkus.has(`${fallbackBase}-${seq}`)) {
+    seq += 1;
+  }
+  const uniqueSku = `${fallbackBase}-${seq}`;
+  usedSkus.add(uniqueSku);
+  return uniqueSku;
 }
 
 function compileCatalog(): {
@@ -878,6 +985,7 @@ function compileCatalog(): {
   }
 
   const products: Product[] = [];
+  const usedSkus = new Set<string>();
   let idx = 0;
   for (const entry of skuMap.values()) {
     const { size, rows } = inferSizeAndRows(entry.name);
@@ -887,7 +995,7 @@ function compileCatalog(): {
 
     products.push({
       id,
-      sku: makeSkuCode(entry.brand, entry.name, idx),
+      sku: generateSmartSku(entry.brand, entry.name, usedSkus),
       brand: entry.brand,
       name: entry.name,
       category: entry.category,
@@ -904,8 +1012,6 @@ function compileCatalog(): {
     idx += 1;
   }
 
-  // Sort active high-stock / hero brands cleanly first? Wait: keep stable readable order sorted by Brand then Name,
-  // or preserve sheet order so users can find items easily. Sorting alphabetically by Brand, Name makes search & browse intuitive.
   products.sort((a, b) => a.brand.localeCompare(b.brand) || a.name.localeCompare(b.name));
 
   return { products, totalsByWarehouse };
@@ -915,3 +1021,4 @@ const COMPILED_CATALOG = compileCatalog();
 
 export const INITIAL_PRODUCTS: Product[] = COMPILED_CATALOG.products;
 export const CATALOG_EXPECTED_TOTALS: Record<GodamId, number> = COMPILED_CATALOG.totalsByWarehouse;
+export const INITIAL_BRANDS: string[] = [...new Set(INITIAL_PRODUCTS.map((p) => p.brand))].sort();

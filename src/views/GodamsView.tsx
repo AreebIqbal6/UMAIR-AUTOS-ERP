@@ -1,8 +1,9 @@
 import React, { useMemo, useState } from 'react';
-import { Check, Info, Plus, Truck, Warehouse, X } from '@phosphor-icons/react';
+import { Info, Plus, Warehouse, WhatsappLogo, X } from '@phosphor-icons/react';
 import { ProductCategory } from '../schemas/erpSchemas';
 import { useErpStore } from '../store/useErpStore';
 import { SlidingTabs } from '../components/SlidingTabs';
+import { buildWhatsAppUrl, generateWarehouseStockWhatsAppText } from '../utils/whatsapp';
 
 type GodamCategoryFilter = 'All' | ProductCategory;
 
@@ -11,7 +12,8 @@ const COLOR_OPTIONS = ['#0f2a4d', '#0d7a4e', '#9a6d16', '#b45309', '#6d28d9', '#
 export const GodamsView: React.FC<{ onShowToast?: (msg: string) => void }> = ({
   onShowToast,
 }) => {
-  const { warehouses, products, inboundOrders, receiveInboundOrder, addWarehouse } = useErpStore();
+  const { warehouses, products, addWarehouse, operatorRole } = useErpStore();
+  const isCashier = operatorRole === 'cashier';
   const [filter, setFilter] = useState<GodamCategoryFilter>('All');
   const [hoveredBin, setHoveredBin] = useState<{ godam: string; idx: number; status: string } | null>(
     null
@@ -74,14 +76,16 @@ export const GodamsView: React.FC<{ onShowToast?: (msg: string) => void }> = ({
             <Info size={13} />
             <span>Live {warehouses.length} Warehouses synced with invoicing &amp; transfers</span>
           </span>
-          <button
-            type="button"
-            onClick={() => setShowAddForm((prev) => !prev)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--brand-navy)] text-white text-[11.5px] font-semibold cursor-pointer btn-press shadow-xs"
-          >
-            <Plus size={13} weight="bold" />
-            <span>New Warehouse</span>
-          </button>
+          {!isCashier && (
+            <button
+              type="button"
+              onClick={() => setShowAddForm((prev) => !prev)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--brand-navy)] text-white text-[11.5px] font-semibold cursor-pointer btn-press shadow-xs"
+            >
+              <Plus size={13} weight="bold" />
+              <span>New Warehouse</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -219,28 +223,17 @@ export const GodamsView: React.FC<{ onShowToast?: (msg: string) => void }> = ({
             .filter((x) => x.units > 0)
             .sort((a, b) => b.value - a.value);
 
-          const godamInbounds = inboundOrders.filter(
-            (o) => o.targetGodam === gMeta.id && o.status === 'In Transit'
-          );
           const totalUnits = itemsInGodam.reduce((s, x) => s + x.units, 0);
           const totalValue = itemsInGodam.reduce((s, x) => s + x.value, 0);
           const usedBins =
             totalUnits === 0
               ? 0
               : Math.min(gMeta.capacityBins, Math.max(itemsInGodam.length, Math.round(totalUnits * 0.45)));
-          const inboundQty = godamInbounds.reduce((s, o) => s + o.qty, 0);
-          const inboundBins = Math.min(
-            Math.max(0, gMeta.capacityBins - usedBins),
-            inboundQty > 0 ? Math.max(2, Math.ceil(inboundQty / 5)) : 0
-          );
-          const inboundStart = Math.max(usedBins, gMeta.capacityBins - inboundBins - 4);
           const usedPct = Math.min(100, Math.round((usedBins / gMeta.capacityBins) * 100));
 
-          const cells = Array.from({ length: gMeta.capacityBins }, (_, i) => {
-            if (i < usedBins) return 'used';
-            if (i >= inboundStart && i < inboundStart + inboundBins) return 'inbound';
-            return 'free';
-          });
+          const cells = Array.from({ length: gMeta.capacityBins }, (_, i) =>
+            i < usedBins ? 'used' : 'free'
+          );
 
           return (
             <article key={gMeta.id} className="cadra-card overflow-hidden flex flex-col justify-between">
@@ -281,10 +274,6 @@ export const GodamsView: React.FC<{ onShowToast?: (msg: string) => void }> = ({
                         <span className="w-2 h-2 rounded-[2px] bg-[var(--bg-surface-muted)]" />
                         Free
                       </span>
-                      <span className="inline-flex items-center gap-1">
-                        <span className="w-2 h-2 rounded-[2px] bg-[var(--accent-amber)] opacity-85" />
-                        Inbound
-                      </span>
                     </div>
                   </div>
 
@@ -299,11 +288,7 @@ export const GodamsView: React.FC<{ onShowToast?: (msg: string) => void }> = ({
                           onMouseEnter={() => setHoveredBin({ godam: gMeta.id, idx, status })}
                           onMouseLeave={() => setHoveredBin(null)}
                           className={`aspect-square rounded-[2px] ${
-                            status === 'free'
-                              ? 'bg-[var(--bg-surface-muted)]'
-                              : status === 'inbound'
-                                ? 'bg-[var(--accent-amber)] opacity-85'
-                                : ''
+                            status === 'free' ? 'bg-[var(--bg-surface-muted)]' : ''
                           }`}
                           style={
                             status === 'used'
@@ -324,7 +309,7 @@ export const GodamsView: React.FC<{ onShowToast?: (msg: string) => void }> = ({
                     <div className="rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] px-2.5 py-2">
                       <div className="text-[10px] text-[var(--text-muted)]">Valuation</div>
                       <div className="text-[12.5px] font-semibold text-[var(--text-primary)] tabular-nums mt-0.5">
-                        Rs {(totalValue / 1000).toFixed(0)}k
+                        {isCashier ? 'Restricted' : `Rs ${(totalValue / 1000).toFixed(0)}k`}
                       </div>
                     </div>
                     <div className="rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] px-2.5 py-2">
@@ -342,8 +327,19 @@ export const GodamsView: React.FC<{ onShowToast?: (msg: string) => void }> = ({
                   </div>
 
                   <div className="mt-4 pt-3 border-t border-[var(--border-subtle)]">
-                    <div className="text-[10px] font-semibold uppercase tracking-[0.07em] text-[var(--text-muted)] mb-2">
-                      MOST VALUE IN {gMeta.code}
+                    <div className="flex items-center justify-between gap-2 mb-2">
+                      <div className="text-[10px] font-semibold uppercase tracking-[0.07em] text-[var(--text-muted)]">
+                        {isCashier ? `TOP STOCK IN ${gMeta.code}` : `MOST VALUE IN ${gMeta.code}`}
+                      </div>
+                      <a
+                        href={buildWhatsAppUrl(generateWarehouseStockWhatsAppText(gMeta, visibleProducts))}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[var(--accent-emerald-soft)] text-[var(--accent-emerald)] text-[10.5px] font-semibold hover:opacity-90"
+                      >
+                        <WhatsappLogo size={12} weight="bold" />
+                        <span>WhatsApp Stock</span>
+                      </a>
                     </div>
                     <div className="space-y-2">
                       {itemsInGodam.slice(0, 3).map((item) => (
@@ -366,41 +362,6 @@ export const GodamsView: React.FC<{ onShowToast?: (msg: string) => void }> = ({
                       )}
                     </div>
                   </div>
-
-                  {godamInbounds.length > 0 && (
-                    <div className="mt-3 pt-3 border-t border-[var(--border-subtle)] space-y-1.5">
-                      <div className="text-[10px] font-bold uppercase tracking-[0.07em] text-[var(--accent-amber)] flex items-center gap-1">
-                        <Truck size={12} weight="bold" />
-                        <span>Inbound Shipments ({godamInbounds.length})</span>
-                      </div>
-                      {godamInbounds.map((inb) => (
-                        <div
-                          key={inb.id}
-                          className="flex items-center justify-between gap-2 text-[11px] p-2 rounded-xl bg-[var(--accent-amber)]/10 border border-[var(--accent-amber)]/25"
-                        >
-                          <div className="min-w-0">
-                            <div className="font-semibold text-[var(--text-primary)] truncate">
-                              {inb.productLabel}
-                            </div>
-                            <div className="text-[10px] text-[var(--text-muted)] tabular-nums">
-                              +{inb.qty} pcs · ETA {inb.etaDate}
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const res = receiveInboundOrder(inb.id);
-                              onShowToast?.(res.ok ? res.message : res.error);
-                            }}
-                            className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-[var(--accent-emerald)] text-white text-[10.5px] font-semibold shrink-0 cursor-pointer btn-press"
-                          >
-                            <Check size={11} weight="bold" />
-                            <span>Receive</span>
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  )}
                 </div>
               </div>
             </article>

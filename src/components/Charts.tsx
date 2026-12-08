@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { MONTHLY_CASH_BARS } from '../data/seedData';
+import type { CashFlowPoint } from '../engine/ledger';
 
 export const Sparkline: React.FC<{
   points: number[];
@@ -34,27 +34,43 @@ export const Sparkline: React.FC<{
   );
 };
 
-export const CashFlowBars: React.FC = () => {
+export const CashFlowBars: React.FC<{ timeline: readonly CashFlowPoint[] }> = ({
+  timeline,
+}) => {
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
-  const maxIn = 48;
-  const maxOut = 28;
+  const bars = timeline.slice(-14);
+  const maxIn = Math.max(1000, ...bars.map((b) => b.cashIn + b.bankIn));
+  const maxOut = Math.max(1000, ...bars.map((b) => b.cashOut + b.bankOut));
+
+  if (bars.length === 0) {
+    return (
+      <div className="py-6 text-center text-[11.5px] text-[var(--text-muted)]">
+        No cash or bank transactions recorded yet.
+      </div>
+    );
+  }
 
   return (
     <div className="relative pt-2">
-      <div className="relative h-[86px] flex items-center gap-1.5">
-        <div className="absolute left-0 right-0 h-px bg-[var(--chart-baseline)]" style={{ top: '54%' }} />
-        {MONTHLY_CASH_BARS.map((bar, idx) => {
-          const inHeightPct = Math.round((bar.inVal / maxIn) * 50);
-          const outHeightPct = Math.round((Math.abs(bar.outVal) / maxOut) * 38);
+      <div className="relative h-[96px] flex items-center gap-1.5">
+        <div
+          className="absolute left-0 right-0 h-px bg-[var(--chart-baseline)]"
+          style={{ top: '54%' }}
+        />
+        {bars.map((bar, idx) => {
+          const totalIn = bar.cashIn + bar.bankIn;
+          const totalOut = bar.cashOut + bar.bankOut;
+          const inHeightPct = totalIn > 0 ? Math.max(8, Math.round((totalIn / maxIn) * 48)) : 0;
+          const outHeightPct = totalOut > 0 ? Math.max(8, Math.round((totalOut / maxOut) * 38)) : 0;
           const isHovered = hoveredIdx === idx;
           return (
             <div
-              key={bar.label}
+              key={bar.date}
               onMouseEnter={() => setHoveredIdx(idx)}
               onMouseLeave={() => setHoveredIdx(null)}
               className="relative flex-1 h-full flex flex-col justify-center cursor-pointer"
             >
-              {bar.inVal > 0 && (
+              {totalIn > 0 && (
                 <div
                   style={{ height: `${inHeightPct}%`, bottom: '46%' }}
                   className={`absolute left-0.5 right-0.5 rounded-t-[4px] bg-[var(--accent-emerald)] transition-opacity ${
@@ -62,7 +78,7 @@ export const CashFlowBars: React.FC = () => {
                   }`}
                 />
               )}
-              {bar.outVal < 0 && (
+              {totalOut > 0 && (
                 <div
                   style={{ height: `${outHeightPct}%`, top: '54%' }}
                   className={`absolute left-0.5 right-0.5 rounded-b-[4px] bg-[var(--accent-coral)] transition-opacity ${
@@ -71,8 +87,8 @@ export const CashFlowBars: React.FC = () => {
                 />
               )}
               {isHovered && (
-                <div className="pointer-events-none absolute -top-8 left-1/2 -translate-x-1/2 z-20 px-2 py-0.5 rounded-lg bg-[var(--bg-dock)] text-white text-[10px] font-medium whitespace-nowrap shadow-[var(--shadow-tooltip)] tabular-nums">
-                  +{bar.inVal}k / {bar.outVal}k
+                <div className="pointer-events-none absolute -top-9 left-1/2 -translate-x-1/2 z-20 px-2.5 py-1 rounded-lg bg-[var(--bg-dock)] text-white text-[10px] font-medium whitespace-nowrap shadow-[var(--shadow-tooltip)] tabular-nums">
+                  {bar.label}: +{(totalIn / 1000).toFixed(0)}k / -{(totalOut / 1000).toFixed(0)}k
                 </div>
               )}
             </div>
@@ -80,14 +96,124 @@ export const CashFlowBars: React.FC = () => {
         })}
       </div>
 
-      <div className="flex items-center gap-4 mt-2.5 text-[11px] font-medium text-[var(--text-secondary)]">
+      <div className="flex flex-wrap items-center justify-between gap-2 mt-2.5 text-[11px] font-medium text-[var(--text-secondary)]">
+        <div className="flex items-center gap-4">
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-2 h-2 rounded-full bg-[var(--accent-emerald)]" />
+            Cash &amp; Bank In
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-2 h-2 rounded-full bg-[var(--accent-coral)]" />
+            Expenses &amp; Payouts
+          </span>
+        </div>
+        <span className="text-[10.5px] text-[var(--text-muted)] tabular-nums">
+          Last {bars.length} active days
+        </span>
+      </div>
+    </div>
+  );
+};
+
+export const LiveCashFlowChart: React.FC<{ timeline: readonly CashFlowPoint[] }> = ({
+  timeline,
+}) => {
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+
+  if (timeline.length === 0) {
+    return (
+      <div className="py-10 text-center text-[12px] text-[var(--text-muted)]">
+        Record receipts, payouts, or expenses to see your graphical Cash &amp; Bank flow.
+      </div>
+    );
+  }
+
+  const maxFlow = Math.max(
+    1000,
+    ...timeline.map((p) => Math.max(p.cashIn, p.cashOut, p.cashExpense, p.runningBank))
+  );
+  const active = hoverIdx !== null ? timeline[hoverIdx] : timeline[timeline.length - 1];
+
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px] p-2.5 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] tabular-nums">
+        <strong className="text-[var(--text-primary)]">{active.date}</strong>
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="text-[var(--accent-emerald)] font-semibold">
+            Cash In: Rs {active.cashIn.toLocaleString()}
+          </span>
+          <span className="text-[var(--accent-coral)] font-semibold">
+            Cash Out: Rs {active.cashOut.toLocaleString()}
+          </span>
+          <span className="text-[var(--accent-amber)] font-semibold">
+            Expenses: Rs {active.cashExpense.toLocaleString()}
+          </span>
+          <span className="text-[var(--accent-blue)] font-semibold">
+            Bank Bal: Rs {active.runningBank.toLocaleString()}
+          </span>
+        </div>
+      </div>
+
+      <div className="h-44 flex items-end gap-2 pt-3 pb-1 border-b border-[var(--border-subtle)] overflow-x-auto">
+        {timeline.map((pt, idx) => {
+          const hCashIn = pt.cashIn > 0 ? Math.max(8, Math.round((pt.cashIn / maxFlow) * 100)) : 2;
+          const hCashOut = pt.cashOut > 0 ? Math.max(8, Math.round((pt.cashOut / maxFlow) * 100)) : 2;
+          const hExp = pt.cashExpense > 0 ? Math.max(8, Math.round((pt.cashExpense / maxFlow) * 100)) : 2;
+          const hBank = pt.runningBank > 0 ? Math.max(8, Math.round((pt.runningBank / maxFlow) * 100)) : 2;
+          return (
+            <div
+              key={pt.date}
+              onMouseEnter={() => setHoverIdx(idx)}
+              className={`min-w-[54px] flex-1 h-full flex flex-col justify-end items-center gap-1.5 px-1 rounded-t-lg cursor-pointer transition-colors ${
+                hoverIdx === idx ? 'bg-[var(--bg-surface-subtle)]' : ''
+              }`}
+            >
+              <div className="w-full flex-1 flex items-end justify-center gap-1">
+                <div
+                  title={`Cash In: Rs ${pt.cashIn.toLocaleString()}`}
+                  style={{ height: `${hCashIn}%` }}
+                  className="w-2.5 rounded-t bg-[var(--accent-emerald)]"
+                />
+                <div
+                  title={`Cash Out: Rs ${pt.cashOut.toLocaleString()}`}
+                  style={{ height: `${hCashOut}%` }}
+                  className="w-2.5 rounded-t bg-[var(--accent-coral)]"
+                />
+                <div
+                  title={`Cash Expense: Rs ${pt.cashExpense.toLocaleString()}`}
+                  style={{ height: `${hExp}%` }}
+                  className="w-2.5 rounded-t bg-[var(--accent-amber)]"
+                />
+                <div
+                  title={`Bank Balance: Rs ${pt.runningBank.toLocaleString()}`}
+                  style={{ height: `${hBank}%` }}
+                  className="w-2.5 rounded-t bg-[var(--accent-blue)]"
+                />
+              </div>
+              <span className="text-[10px] font-medium text-[var(--text-muted)] tabular-nums">
+                {pt.label}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-4 text-[11px] text-[var(--text-secondary)]">
         <span className="inline-flex items-center gap-1.5">
-          <span className="w-2 h-2 rounded-full bg-[var(--accent-emerald)]" />
-          Cash in
+          <span className="w-2.5 h-2.5 rounded-sm bg-[var(--accent-emerald)]" />
+          Cash Inflow
         </span>
         <span className="inline-flex items-center gap-1.5">
-          <span className="w-2 h-2 rounded-full bg-[var(--accent-coral)]" />
-          Expenses &amp; out
+          <span className="w-2.5 h-2.5 rounded-sm bg-[var(--accent-coral)]" />
+          Cash Outflow
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span className="w-2.5 h-2.5 rounded-sm bg-[var(--accent-amber)]" />
+          Cash Expense
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span className="w-2.5 h-2.5 rounded-sm bg-[var(--accent-blue)]" />
+          Bank Balance
         </span>
       </div>
     </div>

@@ -8,6 +8,7 @@ import type {
   Invoice,
   LedgerEntry,
   Product,
+  ReceivingBatch,
   ShiftClosing,
   SupplierPayable,
   Warehouse,
@@ -325,6 +326,7 @@ export interface FullErpBackupPayload {
   system?: string;
   exportedAt?: string;
   warehouses?: Warehouse[];
+  brands?: string[];
   products: Product[];
   customers: Customer[];
   suppliers: SupplierPayable[];
@@ -332,6 +334,7 @@ export interface FullErpBackupPayload {
   ledgerEntries: LedgerEntry[];
   expenses: ExpenseRecord[];
   shifts: ShiftClosing[];
+  receivingBatches?: ReceivingBatch[];
   openingCash?: number;
   openingBank?: number;
   openingPayable?: number;

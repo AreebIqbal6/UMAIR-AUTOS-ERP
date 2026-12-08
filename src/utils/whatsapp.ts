@@ -1,4 +1,4 @@
-import type { Invoice } from '../schemas/erpSchemas';
+import type { Invoice, Product, Warehouse } from '../schemas/erpSchemas';
 
 /**
  * Normalizes Pakistani phone numbers (e.g. 0333-3018956 -> 923333018956) for wa.me links.
@@ -31,6 +31,7 @@ export function generateInvoiceWhatsAppText(
     })
     .join('\n');
 
+  const totalPieces = invoice.lines.reduce((s, l) => s + l.qty, 0);
   const parts = [
     `*UMAIR AUTOS*`,
     `_Wholesale Radiator Dealer · Karachi_`,
@@ -39,6 +40,7 @@ export function generateInvoiceWhatsAppText(
     `*Date:* ${invoice.date}`,
     `*Customer:* ${invoice.customerName}`,
     `*Payment:* ${invoice.paymentMethod}`,
+    `*Total Pieces:* ${totalPieces} pcs`,
     `--------------------------------`,
     lines,
     `--------------------------------`,
@@ -48,6 +50,91 @@ export function generateInvoiceWhatsAppText(
   ];
 
   return parts.join('\n');
+}
+
+/**
+ * Genius Feature #3: Loader Picking Slip (Godam Parchi) — warehouse + item + qty only, zero prices.
+ */
+export function generatePickingSlipText(
+  invoice: Invoice,
+  warehouses: readonly Warehouse[]
+): string {
+  const lines = invoice.lines
+    .map((line, idx) => {
+      const whName = warehouses.find((w) => w.id === line.godam)?.name;
+      const whLabel = whName ? `${line.godam} (${whName})` : line.godam;
+      const qtyStr =
+        line.unitMode === 'kg' ? `${line.qty} pc (${line.weightKg} kg)` : `${line.qty} pc`;
+      return `${idx + 1}. *[${whLabel}]* ${line.brand} ${line.productName} — *${qtyStr}*`;
+    })
+    .join('\n');
+
+  const totalPieces = invoice.lines.reduce((s, l) => s + l.qty, 0);
+  return [
+    `*GODAM PARCHI · PICKING SLIP*`,
+    `Bill: *${invoice.id}* · Party: ${invoice.customerName}`,
+    `Total Items to Pull: *${totalPieces} pcs*`,
+    `--------------------------------`,
+    lines,
+  ].join('\n');
+}
+
+/**
+ * Genius Feature #4: WhatsApp Warehouse Stock Sheet in shop's familiar *BRAND* format.
+ */
+export function generateWarehouseStockWhatsAppText(
+  warehouse: Warehouse,
+  products: readonly Product[]
+): string {
+  const inWh = products.filter((p) => (p.stockByGodam[warehouse.id] || 0) > 0);
+  const byBrand = new Map<string, { name: string; qty: number }[]>();
+  for (const p of inWh) {
+    const arr = byBrand.get(p.brand) ?? [];
+    arr.push({ name: p.name, qty: p.stockByGodam[warehouse.id] || 0 });
+    byBrand.set(p.brand, arr);
+  }
+
+  const sections: string[] = [];
+  for (const [brand, items] of byBrand.entries()) {
+    const body = items
+      .map((it) => `${it.name.replace(/x/g, '*')}    ${String(it.qty).padStart(2, '0')}pc`)
+      .join('\n');
+    sections.push(`*${brand.toUpperCase()}*\n${body}`);
+  }
+
+  const totalUnits = inWh.reduce((s, p) => s + (p.stockByGodam[warehouse.id] || 0), 0);
+  return [
+    `*${warehouse.name} (${warehouse.code})*`,
+    `Total: ${totalUnits} pcs across ${inWh.length} items`,
+    '',
+    sections.join('\n\n'),
+  ].join('\n');
+}
+
+/**
+ * Genius Feature #6: Raat ka Hisaab daily Owner closing WhatsApp summary.
+ */
+export function generateDailyOwnerDigestText(input: {
+  date: string;
+  salesToday: number;
+  cashCollectedToday: number;
+  bankCollectedToday: number;
+  cashExpensesToday: number;
+  cashInDrawer: number;
+  pendingApprovalsCount: number;
+}): string {
+  return [
+    `*UMAIR AUTOS — RAAT KA HISAAB (${input.date})*`,
+    `--------------------------------`,
+    `*Today Sales:* Rs ${input.salesToday.toLocaleString()}`,
+    `*Cash Collected:* Rs ${input.cashCollectedToday.toLocaleString()}`,
+    `*Bank Received:* Rs ${input.bankCollectedToday.toLocaleString()}`,
+    `*Cash Expenses:* Rs ${input.cashExpensesToday.toLocaleString()}`,
+    `*Cash in Drawer Now:* Rs ${input.cashInDrawer.toLocaleString()}`,
+    `*Pending Price Approvals:* ${input.pendingApprovalsCount}`,
+    `--------------------------------`,
+    `_Umair Autos ERP · Madina Plaza, Karachi_`,
+  ].join('\n');
 }
 
 export function generateLedgerWhatsAppText(input: {

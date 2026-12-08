@@ -1,20 +1,27 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
-  Check,
+  ArrowUUpLeft,
   CurrencyDollar,
+  Eye,
+  EyeSlash,
   FilePdf,
   MagnifyingGlass,
+  Package,
   WhatsappLogo,
 } from '@phosphor-icons/react';
-import type { Customer, Invoice } from '../../schemas/erpSchemas';
+import type { Customer, GodamId, Invoice, Warehouse } from '../../schemas/erpSchemas';
 import type { InvoiceAgingDetail } from '../../engine/analytics';
-import { buildWhatsAppUrl, generateInvoiceWhatsAppText } from '../../utils/whatsapp';
+import {
+  buildWhatsAppUrl,
+  generateInvoiceWhatsAppText,
+  generatePickingSlipText,
+} from '../../utils/whatsapp';
 
 export type DeskFilter = 'all' | 'overdue' | 'partial' | 'paid';
 
-const LIFECYCLE_STEPS = ['Created', 'Dispatched', 'Delivered', 'Due', 'Paid'] as const;
-
 interface InvoiceDeskTabProps {
+  warehouses: Warehouse[];
+  isCashier: boolean;
   filteredDeskInvoices: Invoice[];
   deskFilter: DeskFilter;
   onChangeDeskFilter: (f: DeskFilter) => void;
@@ -34,10 +41,21 @@ interface InvoiceDeskTabProps {
   quickPayMethod: 'Cash' | 'Bank';
   onChangeQuickPayMethod: (m: 'Cash' | 'Bank') => void;
   onQuickSettle: (e: React.FormEvent) => void;
+  onProcessReturn?: (input: {
+    invoiceId: string;
+    productId: string;
+    godam: GodamId;
+    qty: number;
+    reason: string;
+    isLeak: boolean;
+  }) => { ok: boolean; message?: string; error?: string };
   onOpenReceipt: (inv: Invoice) => void;
+  onShowToast: (msg: string) => void;
 }
 
 export const InvoiceDeskTab: React.FC<InvoiceDeskTabProps> = ({
+  warehouses,
+  isCashier,
   filteredDeskInvoices,
   deskFilter,
   onChangeDeskFilter,
@@ -57,15 +75,25 @@ export const InvoiceDeskTab: React.FC<InvoiceDeskTabProps> = ({
   quickPayMethod,
   onChangeQuickPayMethod,
   onQuickSettle,
+  onProcessReturn,
   onOpenReceipt,
+  onShowToast,
 }) => {
-  const lifecycleStepIndex = !selectedStatusMeta
-    ? 1
-    : selectedStatusMeta.status === 'paid'
-      ? 4
-      : selectedStatusMeta.status === 'overdue'
-        ? 3
-        : 2;
+  // Cost & profit masked by default for counter screen privacy
+  const [revealProfit, setRevealProfit] = useState(false);
+  const canShowProfit = !isCashier && revealProfit;
+
+  // Return / Leak claim form state
+  const [returningInvoiceId, setReturningInvoiceId] = useState<string | null>(null);
+  const [retProductId, setRetProductId] = useState('');
+  const [retGodam, setRetGodam] = useState<GodamId>(warehouses[0]?.id ?? '1FA');
+  const [retQty, setRetQty] = useState('1');
+  const [retIsLeak, setRetIsLeak] = useState(true);
+  const [retReason, setRetReason] = useState('Leak core claim');
+
+  const totalPieces = selectedInvoice
+    ? selectedInvoice.lines.reduce((s, l) => s + l.qty, 0)
+    : 0;
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
@@ -73,7 +101,7 @@ export const InvoiceDeskTab: React.FC<InvoiceDeskTabProps> = ({
       <section className="lg:col-span-5 cadra-card p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="text-[13.5px] font-bold text-[var(--text-primary)]">
-            Invoices ({filteredDeskInvoices.length})
+            Bills ({filteredDeskInvoices.length})
           </div>
           <div className="flex flex-wrap gap-1">
             {(['all', 'overdue', 'partial', 'paid'] as DeskFilter[]).map((f) => (
@@ -118,6 +146,7 @@ export const InvoiceDeskTab: React.FC<InvoiceDeskTabProps> = ({
                 : st?.status === 'overdue'
                   ? 'bg-[var(--brand-crimson-soft)] text-[var(--brand-crimson)]'
                   : 'bg-[var(--accent-amber)]/15 text-[var(--accent-amber)]';
+            const pcs = inv.lines.reduce((s, l) => s + l.qty, 0);
             return (
               <button
                 key={inv.id}
@@ -155,7 +184,7 @@ export const InvoiceDeskTab: React.FC<InvoiceDeskTabProps> = ({
                         isSelected ? 'text-slate-300' : 'text-[var(--text-muted)]'
                       }`}
                     >
-                      {inv.customerName} · {inv.date}
+                      {inv.customerName} · {inv.date} · {pcs} pcs
                     </div>
                   </div>
                 </div>
@@ -178,11 +207,11 @@ export const InvoiceDeskTab: React.FC<InvoiceDeskTabProps> = ({
         </div>
       </section>
 
-      {/* Right Live Detail Sheet */}
+      {/* Right Live Detail Sheet (no Order Status stepper) */}
       <section className="lg:col-span-7 cadra-card p-5 space-y-5">
         {!selectedInvoice ? (
           <div className="py-12 text-center text-[13px] text-[var(--text-muted)]">
-            Select an invoice from the left queue or create a new invoice.
+            Select a bill from the left queue or create a new bill.
           </div>
         ) : (
           <>
@@ -218,53 +247,27 @@ export const InvoiceDeskTab: React.FC<InvoiceDeskTabProps> = ({
                 </div>
               </div>
 
-              <div className="text-right">
-                <div className="text-[16px] font-bold text-[var(--text-primary)] tabular-nums">
-                  {selectedInvoice.id}
+              <div className="flex items-center gap-3">
+                {!isCashier && (
+                  <button
+                    type="button"
+                    onClick={() => setRevealProfit((v) => !v)}
+                    aria-label={canShowProfit ? 'Hide cost and profit' : 'Show cost and profit'}
+                    title={canShowProfit ? 'Hide Cost & Profit' : 'Reveal Cost & Profit'}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[11px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                  >
+                    {canShowProfit ? <EyeSlash size={13} /> : <Eye size={13} />}
+                    <span>{canShowProfit ? 'Hide Profit' : 'Show Profit'}</span>
+                  </button>
+                )}
+                <div className="text-right">
+                  <div className="text-[16px] font-bold text-[var(--text-primary)] tabular-nums">
+                    {selectedInvoice.id}
+                  </div>
+                  <div className="text-[11px] text-[var(--text-muted)] tabular-nums">
+                    {selectedInvoice.date} · {totalPieces} pcs
+                  </div>
                 </div>
-                <div className="text-[11px] text-[var(--text-muted)] tabular-nums">
-                  Issued {selectedInvoice.date}
-                </div>
-              </div>
-            </div>
-
-            {/* 5-Step Lifecycle Stepper */}
-            <div className="py-3 px-4 rounded-2xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]">
-              <div className="flex items-center justify-between gap-1">
-                {LIFECYCLE_STEPS.map((step, idx) => {
-                  const reached = idx <= lifecycleStepIndex;
-                  return (
-                    <React.Fragment key={step}>
-                      <div className="flex flex-col items-center gap-1 min-w-[54px]">
-                        <span
-                          className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold ${
-                            reached
-                              ? 'bg-[var(--brand-crimson)] text-white'
-                              : 'bg-[var(--bg-surface-muted)] text-[var(--text-muted)]'
-                          }`}
-                        >
-                          {reached ? <Check size={11} weight="bold" /> : idx + 1}
-                        </span>
-                        <span
-                          className={`text-[10px] font-semibold ${
-                            reached ? 'text-[var(--text-primary)]' : 'text-[var(--text-muted)]'
-                          }`}
-                        >
-                          {step}
-                        </span>
-                      </div>
-                      {idx < LIFECYCLE_STEPS.length - 1 && (
-                        <div
-                          className={`flex-1 h-0.5 mb-4 rounded-full ${
-                            idx < lifecycleStepIndex
-                              ? 'bg-[var(--brand-crimson)]'
-                              : 'bg-[var(--bg-surface-muted)]'
-                          }`}
-                        />
-                      )}
-                    </React.Fragment>
-                  );
-                })}
               </div>
             </div>
 
@@ -280,7 +283,7 @@ export const InvoiceDeskTab: React.FC<InvoiceDeskTabProps> = ({
               </div>
               <div>
                 <div className="text-[10px] uppercase tracking-wider text-[var(--text-muted)] font-semibold">
-                  Godams Fulfilled
+                  Warehouses
                 </div>
                 <div className="font-bold text-[var(--text-primary)] mt-0.5">
                   {[...new Set(selectedInvoice.lines.map((l) => l.godam))].join(', ')}
@@ -288,15 +291,10 @@ export const InvoiceDeskTab: React.FC<InvoiceDeskTabProps> = ({
               </div>
               <div>
                 <div className="text-[10px] uppercase tracking-wider text-[var(--text-muted)] font-semibold">
-                  Issue Date
+                  Total Pieces
                 </div>
                 <div className="font-bold text-[var(--text-primary)] tabular-nums mt-0.5">
-                  {selectedInvoice.date}
-                  {selectedInvoice.dueDate && (
-                    <span className="block text-[10px] font-medium text-[var(--accent-amber)]">
-                      Due: {selectedInvoice.dueDate}
-                    </span>
-                  )}
+                  {totalPieces} pcs
                 </div>
               </div>
               <div>
@@ -329,7 +327,8 @@ export const InvoiceDeskTab: React.FC<InvoiceDeskTabProps> = ({
                           {l.brand} · {l.productName}
                         </div>
                         <div className="text-[10.5px] text-[var(--text-muted)]">
-                          Size {l.size} · Cost basis Rs {l.avgCostSnapshot.toLocaleString()}
+                          Size {l.size}
+                          {canShowProfit && ` · Cost Rs ${l.avgCostSnapshot.toLocaleString()}`}
                         </div>
                       </td>
                       <td className="py-2.5">
@@ -352,21 +351,27 @@ export const InvoiceDeskTab: React.FC<InvoiceDeskTabProps> = ({
               </table>
             </div>
 
-            {/* Totals */}
+            {/* Totals (Cost & Profit hidden by Eye toggle) */}
             <div className="flex flex-col items-end space-y-1 text-[12.5px] tabular-nums pt-2 border-t border-[var(--border-subtle)]">
-              <div className="flex items-center justify-between w-60 text-[var(--text-muted)]">
+              <div className="flex items-center justify-between w-64 text-[var(--text-muted)]">
+                <span>Total Pieces</span>
+                <span className="font-semibold text-[var(--text-primary)]">{totalPieces} pcs</span>
+              </div>
+              <div className="flex items-center justify-between w-64 text-[var(--text-muted)]">
                 <span>Bill Subtotal</span>
                 <span className="font-semibold text-[var(--text-primary)]">
                   Rs {selectedInvoice.subtotal.toLocaleString()}
                 </span>
               </div>
-              <div className="flex items-center justify-between w-60 text-[var(--accent-emerald)]">
-                <span>Gross Trading Profit</span>
-                <span className="font-semibold">
-                  +Rs {selectedInvoice.totalProfit.toLocaleString()}
-                </span>
-              </div>
-              <div className="flex items-center justify-between w-60 pt-1 border-t border-[var(--border-subtle)] text-[14px] font-bold text-[var(--text-primary)]">
+              {canShowProfit && (
+                <div className="flex items-center justify-between w-64 text-[var(--accent-emerald)]">
+                  <span>Gross Trading Profit</span>
+                  <span className="font-semibold">
+                    +Rs {selectedInvoice.totalProfit.toLocaleString()}
+                  </span>
+                </div>
+              )}
+              <div className="flex items-center justify-between w-64 pt-1 border-t border-[var(--border-subtle)] text-[14px] font-bold text-[var(--text-primary)]">
                 <span>Balance due</span>
                 <span className="text-[var(--brand-crimson)]">
                   Rs {(selectedStatusMeta?.balanceDue ?? 0).toLocaleString()}
@@ -374,8 +379,8 @@ export const InvoiceDeskTab: React.FC<InvoiceDeskTabProps> = ({
               </div>
             </div>
 
-            {/* Quick Settle Form (inline drawer) */}
-            {payingInvoiceId === selectedInvoice.id && (
+            {/* Quick Settle Form */}
+            {payingInvoiceId === selectedInvoice.id && !isCashier && (
               <form
                 onSubmit={onQuickSettle}
                 className="p-3.5 rounded-2xl bg-[var(--bg-surface-subtle)] border border-[var(--border-strong)] flex flex-wrap items-center gap-2.5 text-[12px]"
@@ -414,6 +419,98 @@ export const InvoiceDeskTab: React.FC<InvoiceDeskTabProps> = ({
               </form>
             )}
 
+            {/* Genius Feature #5: Return / Leak Wapsi Drawer */}
+            {returningInvoiceId === selectedInvoice.id && !isCashier && onProcessReturn && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const pid = retProductId || selectedInvoice.lines[0]?.productId;
+                  if (!pid) return;
+                  const res = onProcessReturn({
+                    invoiceId: selectedInvoice.id,
+                    productId: pid,
+                    godam: retGodam,
+                    qty: Math.max(1, Number(retQty) || 1),
+                    reason: retReason,
+                    isLeak: retIsLeak,
+                  });
+                  if (res.ok) {
+                    onShowToast(res.message ?? 'Return recorded');
+                    setReturningInvoiceId(null);
+                  } else {
+                    onShowToast(res.error ?? 'Return failed');
+                  }
+                }}
+                className="p-3.5 rounded-2xl bg-[var(--accent-amber)]/10 border border-[var(--accent-amber)]/35 space-y-2.5 text-[12px]"
+              >
+                <div className="font-bold text-[var(--text-primary)]">
+                  Return / Leak Claim (Wapsi) — {selectedInvoice.id}
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <select
+                    value={retProductId || selectedInvoice.lines[0]?.productId || ''}
+                    onChange={(e) => setRetProductId(e.target.value)}
+                    className="sm:col-span-2 px-2.5 py-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)]"
+                  >
+                    {selectedInvoice.lines.map((l, idx) => (
+                      <option key={`${l.productId}-${idx}`} value={l.productId}>
+                        {l.brand} · {l.productName} ({l.qty} pcs)
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={retGodam}
+                    onChange={(e) => setRetGodam(e.target.value as GodamId)}
+                    className="px-2.5 py-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)]"
+                  >
+                    {warehouses.map((w) => (
+                      <option key={w.id} value={w.id}>
+                        Into {w.code}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="number"
+                    min={1}
+                    value={retQty}
+                    onChange={(e) => setRetQty(e.target.value)}
+                    placeholder="Qty"
+                    className="px-2.5 py-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] tabular-nums"
+                  />
+                  <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5">
+                    <input
+                      type="checkbox"
+                      checked={retIsLeak}
+                      onChange={(e) => setRetIsLeak(e.target.checked)}
+                    />
+                    <span>Route to Leak SKU</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={retReason}
+                    onChange={(e) => setRetReason(e.target.value)}
+                    placeholder="Reason..."
+                    className="px-2.5 py-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)]"
+                  />
+                </div>
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setReturningInvoiceId(null)}
+                    className="px-3 py-1 rounded-full border border-[var(--border-subtle)] text-[11px] cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-3.5 py-1 rounded-full bg-[var(--brand-navy)] text-white text-[11px] font-semibold cursor-pointer"
+                  >
+                    Credit Khata &amp; Restock
+                  </button>
+                </div>
+              </form>
+            )}
+
             {/* Bottom Actions */}
             <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-[var(--border-subtle)] no-print">
               <div className="flex flex-wrap items-center gap-2">
@@ -424,16 +521,26 @@ export const InvoiceDeskTab: React.FC<InvoiceDeskTabProps> = ({
                   )}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[var(--brand-whatsapp)]/15 border border-[var(--brand-whatsapp)]/40 text-[12px] font-semibold text-[var(--accent-emerald)] hover:bg-[var(--brand-whatsapp)]/25 cursor-pointer btn-press"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-full bg-[var(--brand-whatsapp)]/15 border border-[var(--brand-whatsapp)]/40 text-[11.5px] font-semibold text-[var(--accent-emerald)] hover:bg-[var(--brand-whatsapp)]/25 cursor-pointer btn-press"
                 >
                   <WhatsappLogo size={14} weight="fill" />
                   <span>WhatsApp</span>
+                </a>
+                <a
+                  href={buildWhatsAppUrl(generatePickingSlipText(selectedInvoice, warehouses))}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title="Loader picking slip (warehouse + qty only, zero prices)"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-full bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[11.5px] font-semibold text-[var(--text-primary)] hover:border-[var(--border-strong)] cursor-pointer btn-press"
+                >
+                  <Package size={14} />
+                  <span>Godam Parchi</span>
                 </a>
                 <button
                   type="button"
                   onClick={() => onOpenReceipt(selectedInvoice)}
                   title="Shortcut: R or Enter"
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[var(--bg-surface-subtle)] border border-[var(--border-strong)] text-[12px] font-semibold text-[var(--accent-blue)] hover:bg-[var(--bg-surface-muted)] cursor-pointer btn-press"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-full bg-[var(--bg-surface-subtle)] border border-[var(--border-strong)] text-[11.5px] font-semibold text-[var(--accent-blue)] hover:bg-[var(--bg-surface-muted)] cursor-pointer btn-press"
                 >
                   <FilePdf size={14} weight="bold" />
                   <span>Receipt / PDF</span>
@@ -441,17 +548,35 @@ export const InvoiceDeskTab: React.FC<InvoiceDeskTabProps> = ({
                 </button>
               </div>
 
-              {!selectedCustomerObj?.isWalking && (
-                <button
-                  type="button"
-                  onClick={() => onStartPay(selectedInvoice)}
-                  title="Shortcut: P"
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[var(--brand-crimson)] hover:bg-[var(--brand-crimson-hover)] text-white text-[12px] font-semibold cursor-pointer btn-press shadow-xs"
-                >
-                  <CurrencyDollar size={14} weight="bold" />
-                  <span>Record payment</span>
-                  <span className="opacity-75 text-[9.5px] hidden sm:inline">[P]</span>
-                </button>
+              {!isCashier && (
+                <div className="flex flex-wrap items-center gap-2">
+                  {onProcessReturn && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setReturningInvoiceId(
+                          returningInvoiceId === selectedInvoice.id ? null : selectedInvoice.id
+                        );
+                        setRetProductId(selectedInvoice.lines[0]?.productId ?? '');
+                      }}
+                      className="inline-flex items-center gap-1 px-3 py-2 rounded-full border border-[var(--border-strong)] text-[11.5px] font-semibold text-[var(--text-primary)] cursor-pointer"
+                    >
+                      <ArrowUUpLeft size={13} />
+                      <span>Return / Leak</span>
+                    </button>
+                  )}
+                  {!selectedCustomerObj?.isWalking && (
+                    <button
+                      type="button"
+                      onClick={() => onStartPay(selectedInvoice)}
+                      title="Shortcut: P"
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[var(--brand-crimson)] hover:bg-[var(--brand-crimson-hover)] text-white text-[11.5px] font-semibold cursor-pointer btn-press shadow-xs"
+                    >
+                      <CurrencyDollar size={14} weight="bold" />
+                      <span>Record payment</span>
+                    </button>
+                  )}
+                </div>
               )}
             </div>
           </>

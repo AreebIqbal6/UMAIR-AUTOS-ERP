@@ -3,18 +3,23 @@ import { DownloadSimple, Plus } from '@phosphor-icons/react';
 import { GodamId, Invoice } from '../schemas/erpSchemas';
 import { useErpStore } from '../store/useErpStore';
 import { computeLineAmounts } from '../engine/costing';
-import { checkGodamStockAvailability, pickBestGodam } from '../engine/inventory';
+import {
+  checkGodamStockAvailability,
+  matchesProductQuery,
+  pickBestGodam,
+} from '../engine/inventory';
 import { computeCustomerBalance } from '../engine/ledger';
 import { computeInvoiceAgingSummary } from '../engine/analytics';
 import { SlidingTabs } from '../components/SlidingTabs';
 import { ReceiptModal } from '../components/ReceiptModal';
+import { QuickCreateModals } from '../components/QuickCreateModals';
 import { isEditableTarget } from '../utils/keyboard';
 import { addDaysToIso, getKarachiTodayIso } from '../utils/date';
 import { DeskFilter, InvoiceDeskTab } from './invoices/InvoiceDeskTab';
 import { DraftLine, InvoiceBuilderTab } from './invoices/InvoiceBuilderTab';
-import { InvoiceAgingTab, InvoiceRemindersTab } from './invoices/InvoiceAgingTab';
+import { InvoiceAgingTab } from './invoices/InvoiceAgingTab';
 
-type InvoiceTab = 'desk' | 'builder' | 'aging' | 'reminders';
+type InvoiceTab = 'desk' | 'builder' | 'aging';
 
 export const InvoiceView: React.FC<{
   initialTab?: InvoiceTab;
@@ -30,9 +35,13 @@ export const InvoiceView: React.FC<{
     ledgerEntries,
     expenses,
     openingPayable,
+    operatorRole,
     createInvoice,
     recordPayment,
+    processInvoiceReturn,
   } = useErpStore();
+
+  const isCashier = operatorRole === 'cashier';
 
   const [activeTab, setActiveTab] = useState<InvoiceTab>(initialTab);
   const [deskFilter, setDeskFilter] = useState<DeskFilter>('all');
@@ -44,6 +53,7 @@ export const InvoiceView: React.FC<{
   const [payingInvoiceId, setPayingInvoiceId] = useState<string | null>(null);
   const [quickPayAmount, setQuickPayAmount] = useState('');
   const [quickPayMethod, setQuickPayMethod] = useState<'Cash' | 'Bank'>('Cash');
+  const [showAddCustomerModal, setShowAddCustomerModal] = useState(false);
 
   const deskSearchRef = useRef<HTMLInputElement>(null);
   const builderFormRef = useRef<HTMLFormElement>(null);
@@ -65,8 +75,8 @@ export const InvoiceView: React.FC<{
       productId: firstProd?.id ?? '',
       godam: pickBestGodam(firstProd, warehouses),
       unitMode: firstProd?.unitMode ?? 'pc',
-      qty: 2,
-      weightKg: firstProd ? firstProd.kgPerPc * 2 : 0,
+      qty: 1,
+      weightKg: firstProd ? firstProd.kgPerPc : 0,
       sellRate: firstProd?.sellPrice ?? 53000,
     },
   ]);
@@ -129,7 +139,7 @@ export const InvoiceView: React.FC<{
   const hasUnsavedBuilderDraft =
     activeTab === 'builder' &&
     (lines.length > 1 ||
-      lines[0]?.qty !== 2 ||
+      lines[0]?.qty !== 1 ||
       lines[0]?.productId !== (firstProd?.id ?? '') ||
       Boolean(paidAmount));
 
@@ -162,7 +172,7 @@ export const InvoiceView: React.FC<{
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (activeReceipt) return;
+      if (activeReceipt || showAddCustomerModal) return;
       if (activeTab === 'builder') {
         if (e.key === 'F2') {
           e.preventDefault();
@@ -217,7 +227,7 @@ export const InvoiceView: React.FC<{
             setActiveReceipt(selectedInvoice);
             return;
           }
-          if (lower === 'p' && selectedInvoice && !selectedCustomerObj?.isWalking) {
+          if (lower === 'p' && selectedInvoice && !selectedCustomerObj?.isWalking && !isCashier) {
             e.preventDefault();
             setPayingInvoiceId(selectedInvoice.id);
             setQuickPayAmount(String(selectedStatusMeta?.balanceDue || 25000));
@@ -230,12 +240,14 @@ export const InvoiceView: React.FC<{
     return () => window.removeEventListener('keydown', onKey);
   }, [
     activeReceipt,
+    showAddCustomerModal,
     activeTab,
     addDraftLine,
     filteredDeskInvoices,
     selectedInvoice,
     selectedCustomerObj,
     selectedStatusMeta,
+    isCashier,
   ]);
 
   const updateLine = (key: string, patch: Partial<DraftLine>) => {
@@ -271,11 +283,11 @@ export const InvoiceView: React.FC<{
     if (e.key !== 'Enter') return;
     e.preventDefault();
     e.stopPropagation();
-    const q = skuScanInput.trim().toLowerCase();
+    const q = skuScanInput.trim();
     if (!q) return;
     const match =
-      products.find((p) => p.sku.toLowerCase() === q) ??
-      products.find((p) => `${p.sku} ${p.brand} ${p.name} ${p.size}`.toLowerCase().includes(q));
+      products.find((p) => p.sku.toLowerCase() === q.toLowerCase()) ??
+      products.find((p) => matchesProductQuery(p, q, warehouses));
     if (!match) {
       onShowToast(`No SKU found matching "${skuScanInput}"`);
       return;
@@ -393,19 +405,21 @@ export const InvoiceView: React.FC<{
             Bills &amp; Invoices
           </h1>
           <p className="text-[13px] text-[var(--text-muted)] mt-0.5">
-            Fast counter billing (per piece or per kg), {warehouses.length}-warehouse Karachi stock checks &amp; customer credit
+            Live receipt preview, open sell rates &amp; {warehouses.length}-warehouse Karachi stock checks
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={handleExportExcel}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12px] font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-surface-subtle)] cursor-pointer btn-press shadow-xs"
-          >
-            <DownloadSimple size={14} weight="bold" />
-            <span>Export</span>
-          </button>
+          {!isCashier && (
+            <button
+              type="button"
+              onClick={handleExportExcel}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12px] font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-surface-subtle)] cursor-pointer btn-press shadow-xs"
+            >
+              <DownloadSimple size={14} weight="bold" />
+              <span>Export</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setActiveTab('builder')}
@@ -426,7 +440,6 @@ export const InvoiceView: React.FC<{
             { id: 'desk', label: 'Invoice desk', badge: invoices.length },
             { id: 'builder', label: 'New Invoice Builder' },
             { id: 'aging', label: 'Aging (AR)', badge: aging.overdueCount },
-            { id: 'reminders', label: 'Reminders' },
           ]}
         />
       </div>
@@ -435,7 +448,7 @@ export const InvoiceView: React.FC<{
       <section className="cadra-card p-5 space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-[var(--border-subtle)]">
           <div>
-            <div className="text-[11.5px] font-medium text-[var(--text-muted)]">Total unpaid</div>
+            <div className="text-[11.5px] font-medium text-[var(--text-muted)]">Total unpaid khata</div>
             <div className="text-[28px] sm:text-[32px] font-bold text-[var(--text-primary)] tabular-nums leading-tight mt-0.5">
               Rs {aging.totalUnpaid.toLocaleString()}
             </div>
@@ -505,13 +518,15 @@ export const InvoiceView: React.FC<{
             <div className="text-[20px] font-bold text-[var(--text-primary)] mt-0.5">
               {aging.avgDaysToPay} days
             </div>
-            <div className="text-[11px] text-[var(--accent-emerald)]">Karachi shop average turnaround</div>
+            <div className="text-[11px] text-[var(--accent-emerald)]">Karachi shop turnaround</div>
           </div>
         </div>
       </section>
 
       {activeTab === 'desk' && (
         <InvoiceDeskTab
+          warehouses={warehouses}
+          isCashier={isCashier}
           filteredDeskInvoices={filteredDeskInvoices}
           deskFilter={deskFilter}
           onChangeDeskFilter={setDeskFilter}
@@ -534,19 +549,24 @@ export const InvoiceView: React.FC<{
           quickPayMethod={quickPayMethod}
           onChangeQuickPayMethod={setQuickPayMethod}
           onQuickSettle={handleQuickSettle}
+          onProcessReturn={processInvoiceReturn}
           onOpenReceipt={setActiveReceipt}
+          onShowToast={onShowToast}
         />
       )}
 
       {activeTab === 'builder' && (
         <InvoiceBuilderTab
+          isCashier={isCashier}
           builderFormRef={builderFormRef}
           builderCustomerRef={builderCustomerRef}
           warehouses={warehouses}
           products={products}
           customers={customers}
+          invoices={invoices}
           customerId={customerId}
           onChangeCustomerId={setCustomerId}
+          onOpenQuickAddCustomer={() => setShowAddCustomerModal(true)}
           selectedBuilderCustomer={selectedBuilderCustomer}
           paymentMethod={paymentMethod}
           onChangePaymentMethod={setPaymentMethod}
@@ -577,14 +597,15 @@ export const InvoiceView: React.FC<{
         <InvoiceAgingTab customers={customers} ledgerEntries={ledgerEntries} />
       )}
 
-      {activeTab === 'reminders' && (
-        <InvoiceRemindersTab
-          invoices={invoices}
-          customers={customers}
-          invoiceStatuses={aging.invoiceStatuses}
-          onShowToast={onShowToast}
-        />
-      )}
+      <QuickCreateModals
+        type={showAddCustomerModal ? 'customer' : null}
+        onClose={() => setShowAddCustomerModal(false)}
+        onShowToast={onShowToast}
+        onCustomerCreated={(cust) => {
+          setCustomerId(cust.id);
+          setPaymentMethod('Credit');
+        }}
+      />
 
       <ReceiptModal
         invoice={activeReceipt}

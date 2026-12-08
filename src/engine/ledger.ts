@@ -135,3 +135,82 @@ export function computeCashDrawerSummary(
     totalExpenses: cashExpenses + bankExpenses,
   };
 }
+
+export interface CashFlowPoint {
+  date: string;
+  label: string;
+  cashIn: number;
+  cashOut: number;
+  cashExpense: number;
+  bankIn: number;
+  bankOut: number;
+  runningCash: number;
+  runningBank: number;
+}
+
+/**
+ * Computes real date-ordered daily Cash Inflow, Cash Outflow, Expenses & Bank Balance timeline.
+ */
+export function computeCashFlowTimeline(
+  openingCash: number,
+  openingBank: number,
+  entries: readonly LedgerEntry[],
+  expenses: readonly ExpenseRecord[]
+): CashFlowPoint[] {
+  const byDate = new Map<
+    string,
+    { cashIn: number; cashOut: number; cashExpense: number; bankIn: number; bankOut: number }
+  >();
+
+  const ensureDay = (date: string) => {
+    let cur = byDate.get(date);
+    if (!cur) {
+      cur = { cashIn: 0, cashOut: 0, cashExpense: 0, bankIn: 0, bankOut: 0 };
+      byDate.set(date, cur);
+    }
+    return cur;
+  };
+
+  for (const e of entries) {
+    const day = ensureDay(e.date);
+    if (e.partyType === 'Supplier') {
+      const outflow = e.debit > 0 ? e.debit : e.entryType === 'Payable' && e.credit > 0 ? e.credit : 0;
+      if (outflow > 0) {
+        if (e.method === 'Cash') day.cashOut += outflow;
+        if (e.method === 'Bank') day.bankOut += outflow;
+      }
+      continue;
+    }
+    if (e.credit > 0) {
+      if (e.method === 'Cash') day.cashIn += e.credit;
+      if (e.method === 'Bank') day.bankIn += e.credit;
+    }
+  }
+
+  for (const ex of expenses) {
+    const day = ensureDay(ex.date);
+    if (ex.method === 'Cash') {
+      day.cashExpense += ex.amount;
+      day.cashOut += ex.amount;
+    } else if (ex.method === 'Bank') {
+      day.bankOut += ex.amount;
+    }
+  }
+
+  const dates = [...byDate.keys()].sort();
+  let runningCash = openingCash;
+  let runningBank = openingBank;
+
+  return dates.map((date) => {
+    const d = byDate.get(date)!;
+    runningCash += d.cashIn - d.cashOut;
+    runningBank += d.bankIn - d.bankOut;
+    return {
+      date,
+      label: date.slice(5),
+      ...d,
+      runningCash,
+      runningBank,
+    };
+  });
+}

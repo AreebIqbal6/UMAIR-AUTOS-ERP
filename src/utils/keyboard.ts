@@ -24,8 +24,8 @@ export const KEYBOARD_SHORTCUT_GROUPS: ShortcutGroup[] = [
     items: [
       { keys: ['Ctrl', 'K'], label: 'Open Command Search (or press /)' },
       { keys: ['Alt', 'N'], label: 'Jump straight to New Invoice Builder' },
-      { keys: ['Alt', 'T'], label: 'Open Godam G1–G5 Stock Transfer' },
-      { keys: ['Alt', '1–9'], label: 'Switch modules (1 Overview … 9 Setup)' },
+      { keys: ['Alt', 'T'], label: 'Open Warehouse Stock Transfer' },
+      { keys: ['Alt', '1–8'], label: 'Switch modules (1 Home … 8 Setup)' },
       { keys: ['?'], label: 'Toggle this Keyboard Shortcut Guide' },
       { keys: ['Esc'], label: 'Close active modal or blur search' },
     ],

@@ -5,7 +5,6 @@ import { computeInvoiceAgingSummary } from '../engine/analytics';
 import {
   Bell,
   BookOpen,
-  CalendarBlank,
   ChartLineUp,
   CheckCircle,
   CheckSquare,
@@ -19,13 +18,13 @@ import {
   Package,
   Plus,
   Sun,
+  UserCheck,
   Warning,
 } from '@phosphor-icons/react';
 
 export type MainNavId =
   | 'dashboard'
   | 'approvals'
-  | 'calendar'
   | 'invoices'
   | 'stock'
   | 'ledgers'
@@ -45,6 +44,7 @@ interface TopNavProps {
   onOpenSearch: () => void;
   onOpenAuth?: () => void;
   cloudSessionEmail?: string | null;
+  cloudRoleLocked?: boolean;
 }
 
 export const TopNav: React.FC<TopNavProps> = ({
@@ -59,8 +59,12 @@ export const TopNav: React.FC<TopNavProps> = ({
   onOpenSearch,
   onOpenAuth,
   cloudSessionEmail,
+  cloudRoleLocked = false,
 }) => {
   const {
+    warehouses,
+    operatorRole,
+    setOperatorRole,
     deviceName,
     ownerAlerts,
     invoices,
@@ -69,6 +73,7 @@ export const TopNav: React.FC<TopNavProps> = ({
     markAlertRead,
     markAllAlertsRead,
   } = useErpStore();
+  const isCashier = operatorRole === 'cashier';
 
   const unreadAlerts = useMemo(
     () => ownerAlerts.filter((a) => !a.read),
@@ -103,45 +108,40 @@ export const TopNav: React.FC<TopNavProps> = ({
     {
       id: 'dashboard',
       label: 'Home',
-      icon: (active) => <House size={16} weight={active ? 'fill' : 'regular'} />,
-    },
-    {
-      id: 'approvals',
-      label: 'Approvals',
-      icon: (active) => <CheckSquare size={16} weight={active ? 'fill' : 'regular'} />,
-      badge: pendingApprovalsCount,
-    },
-    {
-      id: 'calendar',
-      label: 'Schedule',
-      icon: (active) => <CalendarBlank size={16} weight={active ? 'fill' : 'regular'} />,
+      icon: (active) => <House size={15} weight={active ? 'fill' : 'regular'} />,
     },
     {
       id: 'invoices',
       label: 'Bills',
-      icon: (active) => <FileText size={16} weight={active ? 'fill' : 'regular'} />,
+      icon: (active) => <FileText size={15} weight={active ? 'fill' : 'regular'} />,
     },
     {
       id: 'stock',
       label: 'Stock',
-      icon: (active) => <Package size={16} weight={active ? 'fill' : 'regular'} />,
+      icon: (active) => <Package size={15} weight={active ? 'fill' : 'regular'} />,
       badge: lowStockCount,
     },
     {
       id: 'ledgers',
-      label: 'Accounts',
-      icon: (active) => <BookOpen size={16} weight={active ? 'fill' : 'regular'} />,
+      label: 'Ledger',
+      icon: (active) => <BookOpen size={15} weight={active ? 'fill' : 'regular'} />,
       badge: openReceivablesCount,
     },
     {
       id: 'cash',
       label: 'Cash',
-      icon: (active) => <Coins size={16} weight={active ? 'fill' : 'regular'} />,
+      icon: (active) => <Coins size={15} weight={active ? 'fill' : 'regular'} />,
+    },
+    {
+      id: 'approvals',
+      label: 'Approvals',
+      icon: (active) => <CheckSquare size={15} weight={active ? 'fill' : 'regular'} />,
+      badge: pendingApprovalsCount,
     },
     {
       id: 'reporting',
       label: 'Reports',
-      icon: (active) => <ChartLineUp size={16} weight={active ? 'fill' : 'regular'} />,
+      icon: (active) => <ChartLineUp size={15} weight={active ? 'fill' : 'regular'} />,
     },
   ];
 
@@ -186,15 +186,13 @@ export const TopNav: React.FC<TopNavProps> = ({
                 onClick={() => onSelectNav(item.id)}
                 title={item.label}
                 aria-current={isActive ? 'page' : undefined}
-                className={`relative z-10 h-8 rounded-full flex items-center gap-1.5 text-[12px] font-semibold cursor-pointer transition-colors ${
-                  isActive
-                    ? 'px-3.5 text-white'
-                    : 'px-2.5 text-slate-300 hover:text-white'
+                className={`relative z-10 h-8 rounded-full flex items-center gap-1.5 px-2.5 text-[11.5px] font-semibold cursor-pointer transition-colors ${
+                  isActive ? 'text-white' : 'text-slate-200 hover:text-white'
                 }`}
               >
                 <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
                   {item.icon(isActive)}
-                  {isActive && <span>{item.label}</span>}
+                  <span>{item.label}</span>
                 </span>
                 {item.badge !== undefined && item.badge > 0 && (
                   <span
@@ -214,13 +212,34 @@ export const TopNav: React.FC<TopNavProps> = ({
       </nav>
 
       <div className="flex items-center gap-2 shrink-0 relative">
+        {!isCashier && (
+          <button
+            type="button"
+            onClick={onQuickInvoice}
+            className="hidden md:inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[var(--brand-crimson)] hover:bg-[var(--brand-crimson-hover)] text-white text-[12px] font-semibold shadow-[var(--shadow-pill)] cursor-pointer btn-press"
+          >
+            <Plus size={14} weight="bold" />
+            <span>New Invoice</span>
+          </button>
+        )}
+
         <button
           type="button"
-          onClick={onQuickInvoice}
-          className="hidden md:inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[var(--brand-crimson)] hover:bg-[var(--brand-crimson-hover)] text-white text-[12px] font-semibold shadow-[var(--shadow-pill)] cursor-pointer btn-press"
+          disabled={cloudRoleLocked}
+          onClick={() => setOperatorRole(isCashier ? 'owner' : 'cashier')}
+          title={
+            cloudRoleLocked
+              ? 'Role locked by cloud session'
+              : 'Toggle between Admin & Cashier (view-only + rate approval)'
+          }
+          className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full border text-[11px] font-semibold cursor-pointer disabled:opacity-65 disabled:cursor-not-allowed ${
+            isCashier
+              ? 'bg-[var(--accent-amber)]/20 border-[var(--accent-amber)] text-[var(--accent-amber)]'
+              : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-primary)]'
+          }`}
         >
-          <Plus size={14} weight="bold" />
-          <span>New Invoice</span>
+          <UserCheck size={13} weight="bold" />
+          <span>{isCashier ? 'Cashier' : 'Admin'}</span>
         </button>
 
         <button
@@ -366,7 +385,7 @@ export const TopNav: React.FC<TopNavProps> = ({
                     {lowStockCount} SKUs at or below reorder point
                   </div>
                   <div className="text-[11px] text-[var(--text-muted)]">
-                    Check Godams G1–G5 and intake batches
+                    Check all {warehouses.length} warehouses and receive batches
                   </div>
                 </div>
               </button>

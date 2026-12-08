@@ -3,14 +3,17 @@ import { computeLineAmounts, computeWeightedAverageCost } from './costing';
 import {
   checkGodamStockAvailability,
   filterProducts,
+  getCustomerLastRate,
   getStockValuation,
   getTotalStock,
+  matchesProductQuery,
   pickBestGodam,
   planGodamFulfillment,
 } from './inventory';
-import { CATALOG_EXPECTED_TOTALS } from '../data/inventoryCatalog';
+import { CATALOG_EXPECTED_TOTALS, generateSmartSku, INITIAL_WAREHOUSES } from '../data/inventoryCatalog';
 import {
   computeCashDrawerSummary,
+  computeCashFlowTimeline,
   computeCustomerBalance,
   computeDailyReceivables,
 } from './ledger';
@@ -34,6 +37,8 @@ import {
   buildWhatsAppUrl,
   formatPhoneNumberForWhatsApp,
   generateInvoiceWhatsAppText,
+  generatePickingSlipText,
+  generateWarehouseStockWhatsAppText,
 } from '../utils/whatsapp';
 import { idbGet, idbSet } from '../utils/idbStorage';
 import { clearSyncQueue, enqueueSyncMutation, flushSyncQueue, getPendingSyncQueue } from '../utils/safeSync';
@@ -41,7 +46,7 @@ import { amountToWordsPkr } from '../utils/currency';
 import { generateInvoiceSql, getBackupSnapshots, parseFullErpJsonBackup, recordRollingSnapshot } from '../utils/autoBackup';
 import { getKarachiTodayIso } from '../utils/date';
 import { escapeCsvField, sanitizeSpreadsheetCell } from '../utils/exportSafe';
-import { buildInvoicePdfBytes } from '../utils/exportPdf';
+import { buildInvoicePdfBytes, buildProfitReportPdfBytes, buildReceivingBatchPdfBytes } from '../utils/exportPdf';
 import { buildSingleInvoiceExcelBytes } from '../utils/exportExcel';
 import { compareVersions, isVersionOutdated } from '../utils/versionEnforcer';
 import { useErpStore } from '../store/useErpStore';
@@ -921,5 +926,207 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
       sellPrice: 0,
     });
     expect(badPriceRes.ok).toBe(false);
+  });
+
+  it('generates KI-2625 smart SKUs and matches multi-format product queries', () => {
+    const used = new Set<string>();
+    const first = generateSmartSku('King', '26*25 5R', used);
+    expect(first).toBe('KI-2625');
+    const second = generateSmartSku('King', '26x25 5R', used);
+    expect(second).not.toBe('KI-2625');
+
+    const kingProduct: Product = {
+      ...sampleProduct,
+      sku: 'KI-2625',
+      brand: 'King',
+      name: '26x25 5R Radiator',
+      size: '26x25',
+      rows: '5 Row',
+      stockByGodam: { BSM: 4 },
+    };
+
+    expect(matchesProductQuery(kingProduct, '26*25', INITIAL_WAREHOUSES)).toBe(true);
+    expect(matchesProductQuery(kingProduct, '26 25', INITIAL_WAREHOUSES)).toBe(true);
+    expect(matchesProductQuery(kingProduct, 'KI-2625', INITIAL_WAREHOUSES)).toBe(true);
+    expect(matchesProductQuery(kingProduct, '5 row', INITIAL_WAREHOUSES)).toBe(true);
+    expect(matchesProductQuery(kingProduct, 'bsm', INITIAL_WAREHOUSES)).toBe(true);
+    expect(matchesProductQuery(kingProduct, '99x99', INITIAL_WAREHOUSES)).toBe(false);
+  });
+
+  it('computes graphical Cash Flow & Bank timeline and customer last-sold rates', () => {
+    const timeline = computeCashFlowTimeline(
+      100000,
+      500000,
+      [
+        {
+          id: 'le-1',
+          date: '2026-12-01',
+          partyId: 'c1',
+          partyName: 'Plaza Auto',
+          partyType: 'Customer',
+          entryType: 'Payment',
+          method: 'Cash',
+          debit: 0,
+          credit: 75000,
+          note: 'Cash receipt',
+        },
+        {
+          id: 'le-2',
+          date: '2026-12-02',
+          partyId: 'sup-1',
+          partyName: 'Brass Mill',
+          partyType: 'Supplier',
+          entryType: 'Payable',
+          method: 'Bank',
+          debit: 120000,
+          credit: 0,
+          note: 'IBFT payment',
+        },
+      ],
+      [
+        {
+          id: 'ex-1',
+          date: '2026-12-01',
+          title: 'Bilty',
+          category: 'Freight & Cartage',
+          amount: 5000,
+          method: 'Cash',
+        },
+      ]
+    );
+
+    expect(timeline).toHaveLength(2);
+    expect(timeline[0].cashIn).toBe(75000);
+    expect(timeline[0].cashExpense).toBe(5000);
+    expect(timeline[0].runningCash).toBe(170000);
+    expect(timeline[1].bankOut).toBe(120000);
+    expect(timeline[1].runningBank).toBe(380000);
+
+    const lastRate = getCustomerLastRate(useErpStore.getState().invoices, 'cust-plaza', 'nonexistent');
+    expect(lastRate).toBeNull();
+  });
+
+  it('enforces Cashier view-only RBAC and routes Price Change requests through Admin Approval', () => {
+    const store = useErpStore.getState();
+    store.resetDemoData();
+    const targetSku = useErpStore.getState().products[0];
+    const origSell = targetSku.sellPrice;
+
+    // Switch to Cashier role
+    store.setOperatorRole('cashier');
+
+    // Direct mutations blocked for Cashier
+    expect(
+      useErpStore.getState().addBrand('TestDeniedBrand').ok
+    ).toBe(false);
+    expect(
+      useErpStore.getState().recordExpense({
+        title: 'Blocked Expense',
+        category: 'Factory Labor',
+        amount: 500,
+        method: 'Cash',
+        date: '2026-12-08',
+      }).ok
+    ).toBe(false);
+
+    // Cashier cannot directly overwrite live sellPrice via updateProductPricing
+    expect(
+      useErpStore.getState().updateProductPricing({
+        productId: targetSku.id,
+        avgCost: targetSku.avgCost,
+        sellPrice: origSell + 2500,
+      }).ok
+    ).toBe(false);
+
+    // Cashier requests Price Change for Admin Approval
+    const reqRes = useErpStore.getState().requestPriceChangeApproval({
+      productId: targetSku.id,
+      requestedCost: targetSku.avgCost,
+      requestedSellPrice: origSell + 2500,
+      reason: 'Customer counter rate negotiation',
+      requestedBy: 'Counter Cashier',
+    });
+    expect(reqRes.ok).toBe(true);
+
+    const pendingPriceChange = useErpStore
+      .getState()
+      .approvals.find((a) => a.type === 'Price Change' && a.productId === targetSku.id && a.status === 'pending')!;
+    expect(pendingPriceChange).toBeDefined();
+
+    // Cashier cannot self-approve
+    expect(useErpStore.getState().decideApproval(pendingPriceChange.id, 'approved').ok).toBe(false);
+
+    // Admin/Owner approves -> live sellPrice updates immediately
+    useErpStore.getState().setOperatorRole('owner');
+    const appRes = useErpStore.getState().decideApproval(pendingPriceChange.id, 'approved');
+    expect(appRes.ok).toBe(true);
+    expect(useErpStore.getState().products.find((p) => p.id === targetSku.id)?.sellPrice).toBe(
+      origSell + 2500
+    );
+
+    // Undo restores previous sellPrice
+    const undoRes = useErpStore.getState().undoApprovalDecision(pendingPriceChange.id);
+    expect(undoRes.ok).toBe(true);
+    expect(useErpStore.getState().products.find((p) => p.id === targetSku.id)?.sellPrice).toBe(origSell);
+  });
+
+  it('creates multi-line Receiving Batch invoices, processes Returns, and exports Slips/PDFs', () => {
+    const store = useErpStore.getState();
+    store.resetDemoData();
+    const state = useErpStore.getState();
+    const p1 = state.products[0];
+    const p2 = state.products[1];
+    const wh = state.warehouses[0].id;
+    const prevStock1 = p1.stockByGodam[wh] || 0;
+
+    const batchRes = store.receiveBatchInvoice({
+      supplierName: 'Al-Noor Copper Mill',
+      godam: wh,
+      date: '2026-12-08',
+      referenceNo: 'CH-771',
+      lines: [
+        { productId: p1.id, qty: 4, unitCost: p1.avgCost + 1000 },
+        { productId: p2.id, qty: 2, unitCost: p2.avgCost },
+      ],
+    });
+    expect(batchRes.ok).toBe(true);
+    if (!batchRes.ok || !batchRes.batch) {
+      throw new Error('Expected receiving batch to be created');
+    }
+    expect(batchRes.batch.totalQty).toBe(6);
+    expect(batchRes.batch.id.startsWith('RCV-')).toBe(true);
+    expect(
+      useErpStore.getState().products.find((p) => p.id === p1.id)?.stockByGodam[wh]
+    ).toBe(prevStock1 + 4);
+
+    // Receiving batch PDF & Profit Report PDF generate valid PDF headers
+    const rcvPdf = buildReceivingBatchPdfBytes(batchRes.batch, state.warehouses[0].name);
+    expect(String.fromCharCode(...rcvPdf.slice(0, 4))).toBe('%PDF');
+
+    const latestState = useErpStore.getState();
+    const summary = computeMonthlySummary({
+      invoices: latestState.invoices,
+      products: latestState.products,
+      customers: latestState.customers,
+      ledgerEntries: latestState.ledgerEntries,
+      expenses: latestState.expenses,
+      openingPayable: latestState.openingPayable,
+    });
+    const profitPdf = buildProfitReportPdfBytes({
+      periodLabel: '2026-12',
+      summary,
+      expenses: latestState.expenses,
+      customerProfits: computeCustomerProfitAnalysis(latestState.invoices),
+    });
+    expect(String.fromCharCode(...profitPdf.slice(0, 4))).toBe('%PDF');
+
+    // Picking slip excludes Rs prices; warehouse stock uses *BRAND* format
+    const inv = latestState.invoices[0];
+    const parchi = generatePickingSlipText(inv, latestState.warehouses);
+    expect(parchi).toContain('GODAM PARCHI');
+    expect(parchi).not.toContain(`Rs ${inv.subtotal.toLocaleString()}`);
+
+    const whText = generateWarehouseStockWhatsAppText(latestState.warehouses[0], latestState.products);
+    expect(whText).toContain('pc');
   });
 });

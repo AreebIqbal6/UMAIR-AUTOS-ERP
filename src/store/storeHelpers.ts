@@ -134,6 +134,21 @@ export function applyApprovalMutation(
           }
         : pr
     );
+  } else if (
+    item.type === 'Price Change' &&
+    item.productId &&
+    item.requestedSellPrice !== undefined
+  ) {
+    const p = state.products.find((pr) => pr.id === item.productId);
+    if (!p) {
+      return { ok: false, error: `Cannot approve ${item.refCode}: SKU not found.` };
+    }
+    const nextCost =
+      item.requestedCost !== undefined ? item.requestedCost : p.avgCost;
+    const nextSell = item.requestedSellPrice;
+    nextProducts = state.products.map((pr) =>
+      pr.id === item.productId ? { ...pr, avgCost: nextCost, sellPrice: nextSell } : pr
+    );
   } else if (item.type === 'Discount') {
     const cust = state.customers.find(
       (c) => c.name.toLowerCase() === item.targetPartyOrGodam.toLowerCase()
@@ -178,6 +193,20 @@ export function revertApprovalMutation(
                 [item.godam!]: (pr.stockByGodam[item.godam!] || 0) + item.qty!,
                 [item.toGodam!]: Math.max(0, (pr.stockByGodam[item.toGodam!] || 0) - item.qty!),
               },
+            }
+          : pr
+      );
+    } else if (
+      item.type === 'Price Change' &&
+      item.productId &&
+      item.previousSellPrice !== undefined
+    ) {
+      nextProducts = state.products.map((pr) =>
+        pr.id === item.productId
+          ? {
+              ...pr,
+              avgCost: item.previousCost !== undefined ? item.previousCost : pr.avgCost,
+              sellPrice: item.previousSellPrice!,
             }
           : pr
       );

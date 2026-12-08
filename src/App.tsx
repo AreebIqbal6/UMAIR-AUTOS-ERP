@@ -15,6 +15,7 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { VersionGate } from './components/VersionGate';
 import { PageHeader } from './components/PageHeader';
 import { AppModals, ModalType } from './components/AppModals';
+import { QuickCreateModals, QuickCreateType } from './components/QuickCreateModals';
 import { AuthModal } from './components/AuthModal';
 import { isEditableTarget } from './utils/keyboard';
 
@@ -23,9 +24,6 @@ const DashboardView = lazy(() =>
 );
 const ApprovalsView = lazy(() =>
   import('./views/ApprovalsView').then((m) => ({ default: m.ApprovalsView }))
-);
-const CalendarView = lazy(() =>
-  import('./views/CalendarView').then((m) => ({ default: m.CalendarView }))
 );
 const InventoryView = lazy(() =>
   import('./views/InventoryView').then((m) => ({ default: m.InventoryView }))
@@ -52,7 +50,6 @@ const NotFoundView = lazy(() =>
 const NAV_PATHS: Record<MainNavId, string> = {
   dashboard: '/',
   approvals: '/approvals',
-  calendar: '/calendar',
   invoices: '/invoices',
   stock: '/stock',
   ledgers: '/ledgers',
@@ -146,7 +143,8 @@ export function App() {
     'stock'
   );
   const [modal, setModal] = useState<ModalType>(null);
-  const [invoiceInitialTab, setInvoiceInitialTab] = useState<'desk' | 'builder' | 'aging' | 'reminders'>('desk');
+  const [quickCreateModal, setQuickCreateModal] = useState<QuickCreateType>(null);
+  const [invoiceInitialTab, setInvoiceInitialTab] = useState<'desk' | 'builder' | 'aging'>('desk');
   const [selectedInvoiceDeepLink, setSelectedInvoiceDeepLink] = useState<string | undefined>(undefined);
   const [invoiceKeyCounter, setInvoiceKeyCounter] = useState(0);
   const [selectedLedgerPartyId, setSelectedLedgerPartyId] = useState<string>('ALL');
@@ -204,13 +202,12 @@ export function App() {
         const navByDigit: Record<string, MainNavId> = {
           '1': 'dashboard',
           '2': 'approvals',
-          '3': 'calendar',
-          '4': 'invoices',
-          '5': 'stock',
-          '6': 'ledgers',
-          '7': 'cash',
-          '8': 'reporting',
-          '9': 'setup',
+          '3': 'invoices',
+          '4': 'stock',
+          '5': 'ledgers',
+          '6': 'cash',
+          '7': 'reporting',
+          '8': 'setup',
         };
         if (navByDigit[e.key]) {
           e.preventDefault();
@@ -309,6 +306,10 @@ export function App() {
     navigate('invoices');
   }, [navigate]);
 
+  const openReceiveBatch = useCallback(() => {
+    navigate('stock', 'intake');
+  }, [navigate]);
+
   const openInvoiceById = useCallback(
     (id: string) => {
       setInvoiceInitialTab('desk');
@@ -337,13 +338,12 @@ export function App() {
 
   const headerMap: Record<MainNavId, { breadcrumbs: string[]; title: string }> = {
     dashboard: { breadcrumbs: ['Umair Autos', 'Home'], title: 'Shop Overview' },
-    approvals: { breadcrumbs: ['Umair Autos', 'Owner Sign-Off', 'Approvals'], title: 'Approvals' },
-    calendar: { breadcrumbs: ['Umair Autos', 'Schedule', 'Calendar'], title: 'Payment & Stock Schedule' },
+    approvals: { breadcrumbs: ['Umair Autos', 'Admin Sign-Off', 'Approvals'], title: 'Approvals' },
     invoices: { breadcrumbs: ['Umair Autos', 'Counter Billing', 'Bills'], title: 'Bills & Invoices' },
     stock: { breadcrumbs: ['Umair Autos', 'Karachi Inventory', 'All Warehouses'], title: 'Stock & Warehouses' },
-    ledgers: { breadcrumbs: ['Umair Autos', 'Customer & Supplier', 'Accounts'], title: 'Customer & Supplier Accounts' },
-    cash: { breadcrumbs: ['Umair Autos', 'Shop Drawer', 'Cash & Expenses'], title: 'Cash & Expenses' },
-    reporting: { breadcrumbs: ['Umair Autos', 'Profit & Sales', 'Reports'], title: 'Profit & Sales Reports' },
+    ledgers: { breadcrumbs: ['Umair Autos', 'Cash Flow & Accounts', 'Ledger'], title: 'Ledger, Cash Flow & Bank' },
+    cash: { breadcrumbs: ['Umair Autos', 'Physical Drawer', 'Cash'], title: 'Cash Drawer & Expenses' },
+    reporting: { breadcrumbs: ['Umair Autos', 'Profit & Loss', 'Reports'], title: 'Profit & Sales Reports' },
     setup: { breadcrumbs: ['Umair Autos', 'Shop Settings', 'Opening Setup'], title: 'Shop Setup & Backups' },
   };
 
@@ -364,17 +364,16 @@ export function App() {
     }
   });
 
-  const showLegacyPageHeader = !['dashboard', 'approvals', 'calendar', 'invoices'].includes(activeNav);
+  const showLegacyPageHeader = !['dashboard', 'approvals', 'invoices'].includes(activeNav);
 
   const mobileSecondaryItems: { id: MainNavId; label: string; badge?: number }[] = [
-    { id: 'dashboard', label: 'Overview' },
-    { id: 'approvals', label: 'Approvals', badge: pendingApprovalsCount },
-    { id: 'calendar', label: 'Calendar' },
-    { id: 'invoices', label: 'Invoices' },
-    { id: 'stock', label: 'Godams' },
-    { id: 'ledgers', label: 'Ledgers' },
+    { id: 'dashboard', label: 'Home' },
+    { id: 'invoices', label: 'Bills' },
+    { id: 'stock', label: 'Stock', badge: lowStockCount },
+    { id: 'ledgers', label: 'Ledger', badge: openReceivablesCount },
     { id: 'cash', label: 'Cash' },
-    { id: 'reporting', label: 'Reporting' },
+    { id: 'approvals', label: 'Approvals', badge: pendingApprovalsCount },
+    { id: 'reporting', label: 'Reports' },
     { id: 'setup', label: 'Setup' },
   ];
 
@@ -399,6 +398,7 @@ export function App() {
         onOpenSearch={() => setModal('search')}
         onOpenAuth={() => setAuthModalOpen(true)}
         cloudSessionEmail={authSession?.email ?? null}
+        cloudRoleLocked={Boolean(authSession?.email)}
       />
 
       {/* Mobile & Tablet Horizontal Capsule Strip covering all 9 routes */}
@@ -467,16 +467,12 @@ export function App() {
                   onOpenInvoice={openInvoiceById}
                   onOpenPartyLedger={openPartyLedger}
                   onQuickInvoice={openInvoiceBuilder}
+                  onOpenReceiveBatch={openReceiveBatch}
+                  onOpenQuickModal={setQuickCreateModal}
                   onOpenTransfer={() => openTransferModal()}
                 />
               )}
               {routeState === 'approvals' && <ApprovalsView onShowToast={showToast} />}
-              {routeState === 'calendar' && (
-                <CalendarView
-                  onNavigate={(nav) => navigate(nav)}
-                  onShowToast={showToast}
-                />
-              )}
               {routeState === 'invoices' && (
                 <InvoiceView
                   key={invoiceKeyCounter}
@@ -490,6 +486,7 @@ export function App() {
                   key={stockInitialTab}
                   initialSubTab={stockInitialTab}
                   onOpenTransfer={(pid) => openTransferModal(pid)}
+                  onOpenQuickModal={setQuickCreateModal}
                   onShowToast={showToast}
                 />
               )}
@@ -497,6 +494,7 @@ export function App() {
                 <LedgerView
                   key={ledgerKeyCounter}
                   initialPartyId={selectedLedgerPartyId}
+                  onOpenQuickModal={setQuickCreateModal}
                   onShowToast={showToast}
                 />
               )}
@@ -536,6 +534,12 @@ export function App() {
           onShowToast={showToast}
         />
       )}
+
+      <QuickCreateModals
+        type={quickCreateModal}
+        onClose={() => setQuickCreateModal(null)}
+        onShowToast={showToast}
+      />
 
       <AuthModal
         open={authModalOpen}

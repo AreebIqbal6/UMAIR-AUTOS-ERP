@@ -26,7 +26,13 @@ export type ProductCategory = (typeof PRODUCT_CATEGORIES)[number];
 export const UNIT_MODES = ['pc', 'kg'] as const;
 export type UnitMode = (typeof UNIT_MODES)[number];
 
-export const OPERATOR_ROLES = ['owner', 'manager', 'billing_clerk', 'godam_keeper'] as const;
+export const OPERATOR_ROLES = [
+  'owner',
+  'cashier',
+  'manager',
+  'billing_clerk',
+  'godam_keeper',
+] as const;
 export type OperatorRole = (typeof OPERATOR_ROLES)[number];
 
 export const GodamIdSchema = z
@@ -71,7 +77,7 @@ export const UpdateProductPricingSchema = z.object({
 });
 
 export const CreateProductSchema = z.object({
-  sku: z.string().trim().min(2, 'Enter SKU code').max(32),
+  sku: z.string().trim().max(32).optional().default(''),
   brand: z.string().trim().min(2, 'Enter Brand / Make').max(40),
   name: z.string().trim().min(2, 'Enter Product name').max(100),
   category: ProductCategorySchema,
@@ -84,6 +90,40 @@ export const CreateProductSchema = z.object({
   reorderPoint: z.number().int().nonnegative().max(10000),
   initialGodam: GodamIdSchema,
   initialQty: z.number().int().nonnegative().max(100000),
+});
+
+export const CreateBrandSchema = z.object({
+  name: z.string().trim().min(2, 'Enter brand name').max(40),
+});
+
+export const BulkUpdatePricingSchema = z
+  .array(UpdateProductPricingSchema)
+  .min(1, 'Modify at least one item rate')
+  .max(600);
+
+export const ReceivingBatchLineInputSchema = z.object({
+  productId: z.string().min(1, 'Select product'),
+  qty: z.number().int().positive('Qty must be >= 1').max(100000),
+  unitCost: z.number().nonnegative('Unit cost cannot be negative').max(10000000),
+});
+
+export const CreateReceivingBatchSchema = z.object({
+  supplierId: z.string().optional(),
+  supplierName: z.string().trim().min(2, 'Enter supplier or source name').max(80),
+  godam: GodamIdSchema,
+  date: IsoDateSchema,
+  referenceNo: z.string().trim().max(40).optional(),
+  note: z.string().trim().max(160).optional(),
+  lines: z.array(ReceivingBatchLineInputSchema).min(1, 'Add at least one batch item').max(50),
+});
+
+export const ProcessReturnSchema = z.object({
+  invoiceId: z.string().min(1),
+  productId: z.string().min(1),
+  godam: GodamIdSchema,
+  qty: z.number().int().positive('Return qty must be >= 1').max(1000),
+  reason: z.string().trim().min(3, 'Enter return reason').max(160),
+  isLeak: z.boolean().default(true),
 });
 
 export const StockIntakeSchema = z.object({
@@ -221,15 +261,28 @@ export interface SupplierPayable {
   note: string;
 }
 
-export interface InboundOrder {
-  id: string;
+export interface ReceivingBatchLine {
   productId: string;
-  productLabel: string;
-  targetGodam: GodamId;
+  sku: string;
+  brand: string;
+  productName: string;
+  size: string;
   qty: number;
   unitCost: number;
-  etaDate: string;
-  status: 'In Transit' | 'Received';
+  lineTotal: number;
+}
+
+export interface ReceivingBatch {
+  id: string;
+  date: string;
+  supplierId?: string;
+  supplierName: string;
+  godam: GodamId;
+  referenceNo?: string;
+  note?: string;
+  totalQty: number;
+  totalCost: number;
+  lines: ReceivingBatchLine[];
 }
 
 export interface ShiftClosing {
@@ -323,7 +376,13 @@ export interface ExpenseRecord {
   method: 'Cash' | 'Bank';
 }
 
-export const APPROVAL_TYPES = ['Discount', 'Expense', 'Write-off', 'Transfer'] as const;
+export const APPROVAL_TYPES = [
+  'Price Change',
+  'Discount',
+  'Expense',
+  'Write-off',
+  'Transfer',
+] as const;
 export type ApprovalType = (typeof APPROVAL_TYPES)[number];
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected';
 
@@ -340,6 +399,10 @@ export const CreateApprovalSchema = z.object({
   godam: GodamIdSchema.optional(),
   toGodam: GodamIdSchema.optional(),
   qty: z.number().int().positive().optional(),
+  previousCost: z.number().nonnegative().max(10000000).optional(),
+  previousSellPrice: z.number().positive().max(10000000).optional(),
+  requestedCost: z.number().nonnegative().max(10000000).optional(),
+  requestedSellPrice: z.number().positive().max(10000000).optional(),
   expenseCategory: z
     .enum([
       'Factory Labor',
@@ -370,35 +433,11 @@ export interface ApprovalItem {
   godam?: GodamId;
   toGodam?: GodamId;
   qty?: number;
+  previousCost?: number;
+  previousSellPrice?: number;
+  requestedCost?: number;
+  requestedSellPrice?: number;
   expenseCategory?: ExpenseRecord['category'];
-}
-
-export const SCHEDULE_CATEGORIES = [
-  'invoice_due',
-  'inbound_batch',
-  'collection',
-  'tax_audit',
-] as const;
-export type ScheduleCategory = (typeof SCHEDULE_CATEGORIES)[number];
-
-export const CreateScheduleEventSchema = z.object({
-  date: IsoDateSchema,
-  title: z.string().trim().min(3, 'Enter event title').max(100),
-  category: z.enum(SCHEDULE_CATEGORIES),
-  partyOrGodam: z.string().trim().min(2).max(80),
-  amount: z.number().nonnegative().max(1000000000),
-});
-
-export interface ScheduleEvent {
-  id: string;
-  date: string;
-  title: string;
-  category: ScheduleCategory;
-  partyOrGodam: string;
-  amount: number;
-  status: 'open' | 'done';
-  refId?: string;
-  reminderCount: number;
 }
 
 const BackupProductSchema = z.object({
@@ -526,10 +565,35 @@ const BackupWarehouseSchema = z.object({
   cols: z.number().int().min(5).max(30).default(15),
 });
 
+const BackupReceivingBatchLineSchema = z.object({
+  productId: z.string().min(1),
+  sku: z.string().min(1),
+  brand: z.string().min(1),
+  productName: z.string().min(1),
+  size: z.string().default(''),
+  qty: z.number().int().positive(),
+  unitCost: z.number().nonnegative(),
+  lineTotal: z.number().nonnegative(),
+});
+
+const BackupReceivingBatchSchema = z.object({
+  id: z.string().min(1),
+  date: IsoDateSchema,
+  supplierId: z.string().optional(),
+  supplierName: z.string().min(1),
+  godam: GodamIdSchema,
+  referenceNo: z.string().optional(),
+  note: z.string().optional(),
+  totalQty: z.number().int().nonnegative(),
+  totalCost: z.number().nonnegative(),
+  lines: z.array(BackupReceivingBatchLineSchema).default([]),
+});
+
 export const FullErpBackupSchema = z.object({
   system: z.string().optional(),
   exportedAt: z.string().optional(),
   warehouses: z.array(BackupWarehouseSchema).max(100).optional(),
+  brands: z.array(z.string().min(1).max(40)).max(500).optional(),
   products: z.array(BackupProductSchema).max(5000),
   customers: z.array(BackupCustomerSchema).max(5000),
   suppliers: z.array(BackupSupplierSchema).max(1000).default([]),
@@ -537,6 +601,7 @@ export const FullErpBackupSchema = z.object({
   ledgerEntries: z.array(BackupLedgerEntrySchema).max(100000),
   expenses: z.array(BackupExpenseSchema).max(50000).default([]),
   shifts: z.array(BackupShiftSchema).max(10000).default([]),
+  receivingBatches: z.array(BackupReceivingBatchSchema).max(10000).optional(),
   openingCash: z.number().nonnegative().optional(),
   openingBank: z.number().nonnegative().optional(),
   openingPayable: z.number().nonnegative().optional(),

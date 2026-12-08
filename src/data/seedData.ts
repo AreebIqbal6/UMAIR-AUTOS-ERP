@@ -2,23 +2,23 @@ import {
   ApprovalItem,
   Customer,
   ExpenseRecord,
-  InboundOrder,
   Invoice,
   LedgerEntry,
   Product,
-  ScheduleEvent,
+  ReceivingBatch,
   ShiftClosing,
   SupplierPayable,
   Warehouse,
 } from '../schemas/erpSchemas';
 import {
   CATALOG_EXPECTED_TOTALS,
+  INITIAL_BRANDS,
   INITIAL_PRODUCTS,
   INITIAL_WAREHOUSES,
 } from './inventoryCatalog';
 
 export type GodamMeta = Warehouse;
-export { CATALOG_EXPECTED_TOTALS, INITIAL_PRODUCTS, INITIAL_WAREHOUSES };
+export { CATALOG_EXPECTED_TOTALS, INITIAL_BRANDS, INITIAL_PRODUCTS, INITIAL_WAREHOUSES };
 export const GODAMS_META: Warehouse[] = INITIAL_WAREHOUSES;
 
 function findCatalogProduct(brand: string, nameQuery: string): Product {
@@ -385,36 +385,6 @@ export const INITIAL_EXPENSES: ExpenseRecord[] = [
   },
 ];
 
-export const MONTHLY_CASH_BARS = [
-  { label: 'D1', inVal: 18, outVal: -10 },
-  { label: 'D2', inVal: 14, outVal: -8 },
-  { label: 'D3', inVal: 12, outVal: -6 },
-  { label: 'D4', inVal: 0, outVal: -24 },
-  { label: 'D5', inVal: 16, outVal: -5 },
-  { label: 'D6', inVal: 22, outVal: -9 },
-  { label: 'D7', inVal: 15, outVal: -11 },
-  { label: 'D8', inVal: 8, outVal: -18 },
-  { label: 'D9', inVal: 19, outVal: -7 },
-  { label: 'D10', inVal: 14, outVal: -6 },
-  { label: 'D11', inVal: 28, outVal: -4 },
-  { label: 'D12', inVal: 46, outVal: -8 },
-];
-
-export const YEARLY_REVENUE_SERIES = [
-  { month: 'Dec', rev: 820, cost: 640 },
-  { month: 'Jan', rev: 740, cost: 580 },
-  { month: 'Feb', rev: 790, cost: 610 },
-  { month: 'Mar', rev: 910, cost: 700 },
-  { month: 'Apr', rev: 1080, cost: 830 },
-  { month: 'May', rev: 1190, cost: 910 },
-  { month: 'Jun', rev: 1320, cost: 1010 },
-  { month: 'Jul', rev: 1140, cost: 890 },
-  { month: 'Aug', rev: 1060, cost: 825 },
-  { month: 'Sep', rev: 1020, cost: 790 },
-  { month: 'Oct', rev: 960, cost: 745 },
-  { month: 'Nov', rev: 1003, cost: 775 },
-];
-
 export const INITIAL_SUPPLIERS: SupplierPayable[] = [
   {
     id: 'sup-brass',
@@ -436,36 +406,39 @@ export const INITIAL_SUPPLIERS: SupplierPayable[] = [
   },
 ];
 
-export const INITIAL_INBOUND_ORDERS: InboundOrder[] = [
+export const INITIAL_RECEIVING_BATCHES: ReceivingBatch[] = [
   {
-    id: 'INB-201',
-    productId: pKingRocket.id,
-    productLabel: `${pKingRocket.brand} · ${pKingRocket.name}`,
-    targetGodam: '1FA',
-    qty: 12,
-    unitCost: pKingRocket.avgCost,
-    etaDate: '2026-12-09',
-    status: 'In Transit',
-  },
-  {
-    id: 'INB-202',
-    productId: pSuperLoads26.id,
-    productLabel: `${pSuperLoads26.brand} · ${pSuperLoads26.name}`,
-    targetGodam: 'BSM',
-    qty: 15,
-    unitCost: pSuperLoads26.avgCost,
-    etaDate: '2026-12-10',
-    status: 'In Transit',
-  },
-  {
-    id: 'INB-203',
-    productId: pAlu22.id,
-    productLabel: `${pAlu22.brand} · ${pAlu22.name}`,
-    targetGodam: 'GSA',
-    qty: 10,
-    unitCost: pAlu22.avgCost,
-    etaDate: '2026-12-11',
-    status: 'In Transit',
+    id: 'RCV-1001',
+    date: '2026-12-01',
+    supplierId: 'sup-brass',
+    supplierName: 'Karachi Brass & Copper Traders',
+    godam: 'BSM',
+    referenceNo: 'BLT-774',
+    note: 'Opening wholesale radiator & aluminium core delivery',
+    totalQty: 15,
+    totalCost: pKingRocket.avgCost * 10 + pAlu22.avgCost * 5,
+    lines: [
+      {
+        productId: pKingRocket.id,
+        sku: pKingRocket.sku,
+        brand: pKingRocket.brand,
+        productName: pKingRocket.name,
+        size: pKingRocket.size,
+        qty: 10,
+        unitCost: pKingRocket.avgCost,
+        lineTotal: pKingRocket.avgCost * 10,
+      },
+      {
+        productId: pAlu22.id,
+        sku: pAlu22.sku,
+        brand: pAlu22.brand,
+        productName: pAlu22.name,
+        size: pAlu22.size,
+        qty: 5,
+        unitCost: pAlu22.avgCost,
+        lineTotal: pAlu22.avgCost * 5,
+      },
+    ],
   },
 ];
 
@@ -483,6 +456,26 @@ export const INITIAL_SHIFTS: ShiftClosing[] = [
 ];
 
 export const INITIAL_APPROVALS: ApprovalItem[] = [
+  {
+    id: 'apr-0',
+    refCode: 'PRC-101',
+    type: 'Price Change',
+    title: `Sell Rate update — ${pKing25.brand} ${pKing25.name}`,
+    numericAmount: 55000,
+    amountLabel: `Rs ${pKing25.sellPrice.toLocaleString()} -> Rs 55,000`,
+    targetPartyOrGodam: `${pKing25.brand} ${pKing25.name} (${pKing25.sku})`,
+    productId: pKing25.id,
+    previousCost: pKing25.avgCost,
+    previousSellPrice: pKing25.sellPrice,
+    requestedCost: pKing25.avgCost,
+    requestedSellPrice: 55000,
+    reason: 'Market copper sheet rate increase; Cashier requested Admin sign-off for revised counter sell rate.',
+    requestedBy: 'Counter Cashier',
+    requesterRole: 'cashier',
+    requestedAtLabel: '1h ago',
+    createdDate: '2026-12-08',
+    status: 'pending',
+  },
   {
     id: 'apr-1',
     refCode: 'DSC-1041',
@@ -567,94 +560,5 @@ export const INITIAL_APPROVALS: ApprovalItem[] = [
     createdDate: '2026-11-28',
     status: 'approved',
     decidedAt: '2026-11-28',
-  },
-];
-
-export const INITIAL_SCHEDULE_EVENTS: ScheduleEvent[] = [
-  {
-    id: 'evt-1',
-    date: '2026-12-08',
-    title: 'INV-1041 Khata Payment Due',
-    category: 'invoice_due',
-    partyOrGodam: 'Plaza Auto Cooling',
-    amount: 250000,
-    status: 'open',
-    refId: 'INV-1041',
-    reminderCount: 2,
-  },
-  {
-    id: 'evt-2',
-    date: '2026-12-09',
-    title: `INB-201 ${pKingRocket.brand} Stock Arrival (12 pcs)`,
-    category: 'inbound_batch',
-    partyOrGodam: '1FA · 1st Floor A',
-    amount: pKingRocket.avgCost * 12,
-    status: 'open',
-    refId: 'INB-201',
-    reminderCount: 0,
-  },
-  {
-    id: 'evt-3',
-    date: '2026-12-10',
-    title: `INB-202 ${pSuperLoads26.brand} Arrival (15 pcs)`,
-    category: 'inbound_batch',
-    partyOrGodam: 'BSM · Basement',
-    amount: pSuperLoads26.avgCost * 15,
-    status: 'open',
-    refId: 'INB-202',
-    reminderCount: 0,
-  },
-  {
-    id: 'evt-4',
-    date: '2026-12-11',
-    title: `INB-203 ${pAlu22.name} Arrival (10 pcs)`,
-    category: 'inbound_batch',
-    partyOrGodam: 'GSA · Gnd Shop A',
-    amount: pAlu22.avgCost * 10,
-    status: 'open',
-    refId: 'INB-203',
-    reminderCount: 0,
-  },
-  {
-    id: 'evt-5',
-    date: '2026-12-12',
-    title: 'Weekly 7-Warehouse Karachi Stock Check',
-    category: 'tax_audit',
-    partyOrGodam: '1FA, 1FB, BSM, GSA, GSB, GSC & KRG',
-    amount: 0,
-    status: 'open',
-    reminderCount: 0,
-  },
-  {
-    id: 'evt-6',
-    date: '2026-12-14',
-    title: 'Karachi Brass & Copper Supplier Payment',
-    category: 'collection',
-    partyOrGodam: 'Karachi Brass & Copper Traders',
-    amount: 75000,
-    status: 'open',
-    refId: 'sup-brass',
-    reminderCount: 1,
-  },
-  {
-    id: 'evt-7',
-    date: '2026-12-15',
-    title: 'Monthly Shop Accounts & Rent Review',
-    category: 'tax_audit',
-    partyOrGodam: 'Umair Autos Accounts',
-    amount: 95000,
-    status: 'open',
-    reminderCount: 0,
-  },
-  {
-    id: 'evt-8',
-    date: '2026-11-30',
-    title: 'INV-1044 SITE Industrial Motors Payment',
-    category: 'collection',
-    partyOrGodam: 'SITE Industrial Motors',
-    amount: 197500,
-    status: 'done',
-    refId: 'INV-1044',
-    reminderCount: 0,
   },
 ];

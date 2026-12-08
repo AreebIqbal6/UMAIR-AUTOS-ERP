@@ -1,9 +1,8 @@
 import React from 'react';
-import { Bell, WhatsappLogo } from '@phosphor-icons/react';
-import type { Customer, Invoice, LedgerEntry } from '../../schemas/erpSchemas';
-import type { InvoiceAgingDetail } from '../../engine/analytics';
+import { WhatsappLogo } from '@phosphor-icons/react';
+import type { Customer, LedgerEntry } from '../../schemas/erpSchemas';
 import { computeCustomerBalance } from '../../engine/ledger';
-import { buildWhatsAppUrl, generateInvoiceWhatsAppText } from '../../utils/whatsapp';
+import { buildWhatsAppUrl } from '../../utils/whatsapp';
 
 export const InvoiceAgingTab: React.FC<{
   customers: Customer[];
@@ -57,55 +56,6 @@ export const InvoiceAgingTab: React.FC<{
                   </a>
                 )}
               </div>
-            </div>
-          );
-        })}
-    </div>
-  </section>
-);
-
-export const InvoiceRemindersTab: React.FC<{
-  invoices: Invoice[];
-  customers: Customer[];
-  invoiceStatuses: Record<string, InvoiceAgingDetail>;
-  onShowToast: (msg: string) => void;
-}> = ({ invoices, customers, invoiceStatuses, onShowToast }) => (
-  <section className="cadra-card p-5 space-y-3">
-    <h2 className="maxim-bar text-[15px] font-bold text-[var(--text-primary)]">
-      Automated WhatsApp Khata Reminders
-    </h2>
-    <div className="divide-y divide-[var(--border-subtle)]">
-      {invoices
-        .filter((inv) => (invoiceStatuses[inv.id]?.balanceDue ?? 0) > 0)
-        .map((inv) => {
-          const st = invoiceStatuses[inv.id];
-          const c = customers.find((x) => x.id === inv.customerId);
-          return (
-            <div
-              key={inv.id}
-              className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[12.5px]"
-            >
-              <div className="flex items-center gap-2.5">
-                <Bell size={15} className="text-[var(--brand-crimson)] shrink-0" />
-                <div>
-                  <div className="font-bold text-[var(--text-primary)]">
-                    {inv.id} · {inv.customerName}
-                  </div>
-                  <div className="text-[11px] text-[var(--text-muted)] tabular-nums">
-                    {st.ageDays} days old · Due Rs {st.balanceDue.toLocaleString()}
-                  </div>
-                </div>
-              </div>
-              <a
-                href={buildWhatsAppUrl(generateInvoiceWhatsAppText(inv), c?.phone)}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={() => onShowToast(`Opened WhatsApp reminder for ${inv.id}`)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--brand-whatsapp)]/15 border border-[var(--brand-whatsapp)]/40 text-[11.5px] font-semibold text-[var(--accent-emerald)] self-start sm:self-auto"
-              >
-                <WhatsappLogo size={13} weight="fill" />
-                <span>Send Khata Reminder</span>
-              </a>
             </div>
           );
         })}
