@@ -27,7 +27,7 @@ export default defineConfig({
         name: 'Umair Autos — Wholesale Radiator Dealer ERP (Karachi)',
         short_name: 'Umair Autos',
         description:
-          'Karachi Wholesale Radiator Dealer ERP for Umair Autos (Madina Plaza, M.A. Jinnah Road) — G1-G5 stock, billing, party accounts, cash drawer & reports.',
+          'Karachi Wholesale Radiator Dealer ERP for Umair Autos (Madina Plaza, M.A. Jinnah Road & Korangi) — 7 warehouses, billing, party accounts, cash drawer & reports.',
         theme_color: '#181b20',
         background_color: '#f5f6f8',
         display: 'standalone',
@@ -69,6 +69,22 @@ export default defineConfig({
             return 'export-pdf';
           }
           if (id.includes('node_modules/@phosphor-icons')) return 'icons';
+          if (
+            id.includes('node_modules/react/') ||
+            id.includes('node_modules/react-dom/') ||
+            id.includes('node_modules/scheduler/')
+          ) {
+            return 'react-vendor';
+          }
+          if (id.includes('node_modules/@tanstack/')) return 'tanstack-vendor';
+          if (
+            id.includes('node_modules/zod') ||
+            id.includes('node_modules/zustand') ||
+            id.includes('node_modules/idb-keyval') ||
+            id.includes('node_modules/sonner')
+          ) {
+            return 'state-vendor';
+          }
           if (id.includes('node_modules')) return 'vendor';
         },
       },

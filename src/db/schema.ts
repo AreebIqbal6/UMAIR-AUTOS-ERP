@@ -1,5 +1,7 @@
+import { sql } from 'drizzle-orm';
 import {
   boolean,
+  check,
   index,
   integer,
   numeric,
@@ -24,37 +26,45 @@ export const user = pgTable('user', {
   updatedAt: timestamp('updated_at').notNull().defaultNow(),
 });
 
-export const session = pgTable('session', {
-  id: text('id').primaryKey(),
-  expiresAt: timestamp('expires_at').notNull(),
-  token: text('token').notNull().unique(),
-  createdAt: timestamp('created_at').notNull().defaultNow(),
-  updatedAt: timestamp('updated_at').notNull().defaultNow(),
-  ipAddress: text('ip_address'),
-  userAgent: text('user_agent'),
-  deviceName: text('device_name'),
-  userId: text('user_id')
-    .notNull()
-    .references(() => user.id, { onDelete: 'cascade' }),
-});
+export const session = pgTable(
+  'session',
+  {
+    id: text('id').primaryKey(),
+    expiresAt: timestamp('expires_at').notNull(),
+    token: text('token').notNull().unique(),
+    createdAt: timestamp('created_at').notNull().defaultNow(),
+    updatedAt: timestamp('updated_at').notNull().defaultNow(),
+    ipAddress: text('ip_address'),
+    userAgent: text('user_agent'),
+    deviceName: text('device_name'),
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+  },
+  (table) => [index('session_user_idx').on(table.userId)]
+);
 
-export const account = pgTable('account', {
-  id: text('id').primaryKey(),
-  accountId: text('account_id').notNull(),
-  providerId: text('provider_id').notNull(),
-  userId: text('user_id')
-    .notNull()
-    .references(() => user.id, { onDelete: 'cascade' }),
-  accessToken: text('access_token'),
-  refreshToken: text('refresh_token'),
-  idToken: text('id_token'),
-  accessTokenExpiresAt: timestamp('access_token_expires_at'),
-  refreshTokenExpiresAt: timestamp('refresh_token_expires_at'),
-  scope: text('scope'),
-  password: text('password'),
-  createdAt: timestamp('created_at').notNull().defaultNow(),
-  updatedAt: timestamp('updated_at').notNull().defaultNow(),
-});
+export const account = pgTable(
+  'account',
+  {
+    id: text('id').primaryKey(),
+    accountId: text('account_id').notNull(),
+    providerId: text('provider_id').notNull(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    accessToken: text('access_token'),
+    refreshToken: text('refresh_token'),
+    idToken: text('id_token'),
+    accessTokenExpiresAt: timestamp('access_token_expires_at'),
+    refreshTokenExpiresAt: timestamp('refresh_token_expires_at'),
+    scope: text('scope'),
+    password: text('password'),
+    createdAt: timestamp('created_at').notNull().defaultNow(),
+    updatedAt: timestamp('updated_at').notNull().defaultNow(),
+  },
+  (table) => [index('account_user_idx').on(table.userId)]
+);
 
 export const verification = pgTable('verification', {
   id: text('id').primaryKey(),
@@ -118,6 +128,12 @@ export const warehouses = pgTable('warehouses', {
   createdAt: timestamp('created_at').notNull().defaultNow(),
 });
 
+export const brands = pgTable('brands', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull().unique(),
+  createdAt: timestamp('created_at').notNull().defaultNow(),
+});
+
 export const products = pgTable(
   'products',
   {
@@ -125,7 +141,7 @@ export const products = pgTable(
     sku: text('sku').notNull().unique(),
     brand: text('brand').notNull(),
     name: text('name').notNull(),
-    category: text('category').notNull(), // Radiator | Tank | Hose Pipe | Heat Exchanger | Oil Cooler | Condenser Coil
+    category: text('category').notNull(),
     size: text('size').notNull(),
     rows: text('rows'),
     unitMode: text('unit_mode').notNull().default('pc'), // pc | kg
@@ -138,6 +154,8 @@ export const products = pgTable(
   (table) => [
     index('products_brand_cat_idx').on(table.brand, table.category),
     index('products_size_idx').on(table.size),
+    check('products_cost_nonneg_chk', sql`${table.avgCost} >= 0`),
+    check('products_sell_nonneg_chk', sql`${table.sellPrice} >= 0`),
   ]
 );
 
@@ -148,12 +166,13 @@ export const godamStock = pgTable(
     productId: text('product_id')
       .notNull()
       .references(() => products.id, { onDelete: 'cascade' }),
-    godamId: text('godam_id').notNull(), // G1..G5
+    godamId: text('godam_id').notNull(),
     qty: integer('qty').notNull().default(0),
     updatedAt: timestamp('updated_at').notNull().defaultNow(),
   },
   (table) => [
     uniqueIndex('godam_stock_product_godam_idx').on(table.productId, table.godamId),
+    check('godam_stock_qty_nonneg_chk', sql`${table.qty} >= 0`),
   ]
 );
 
@@ -198,18 +217,46 @@ export const suppliers = pgTable('suppliers', {
   note: text('note').notNull().default(''),
 });
 
-export const inboundOrders = pgTable('inbound_orders', {
-  id: text('id').primaryKey(),
-  productId: text('product_id')
-    .notNull()
-    .references(() => products.id, { onDelete: 'cascade' }),
-  productLabel: text('product_label').notNull(),
-  targetGodam: text('target_godam').notNull(),
-  qty: integer('qty').notNull(),
-  unitCost: integer('unit_cost').notNull(),
-  etaDate: text('eta_date').notNull(),
-  status: text('status').notNull().default('In Transit'), // In Transit | Received
-});
+export const receivingBatches = pgTable(
+  'receiving_batches',
+  {
+    id: text('id').primaryKey(),
+    date: text('date').notNull(),
+    supplierId: text('supplier_id'),
+    supplierName: text('supplier_name').notNull(),
+    godamId: text('godam_id').notNull(),
+    referenceNo: text('reference_no'),
+    note: text('note'),
+    totalQty: integer('total_qty').notNull(),
+    totalCost: integer('total_cost').notNull(),
+    createdAt: timestamp('created_at').notNull().defaultNow(),
+  },
+  (table) => [check('receiving_batches_nonneg_chk', sql`${table.totalQty} >= 0 AND ${table.totalCost} >= 0`)]
+);
+
+export const receivingBatchLines = pgTable(
+  'receiving_batch_lines',
+  {
+    id: text('id').primaryKey(),
+    batchId: text('batch_id')
+      .notNull()
+      .references(() => receivingBatches.id, { onDelete: 'cascade' }),
+    productId: text('product_id')
+      .notNull()
+      .references(() => products.id),
+    sku: text('sku').notNull(),
+    brand: text('brand').notNull(),
+    productName: text('product_name').notNull(),
+    size: text('size').notNull(),
+    qty: integer('qty').notNull(),
+    unitCost: integer('unit_cost').notNull(),
+    lineTotal: integer('line_total').notNull(),
+  },
+  (table) => [
+    index('receiving_batch_lines_batch_idx').on(table.batchId),
+    index('receiving_batch_lines_prod_idx').on(table.productId),
+  ]
+);
 
 // ---------------------------------------------------------------------------
 // 5. Invoices, Invoice Lines, Immutable Ledgers, Cash Drawer & Approvals
@@ -238,6 +285,7 @@ export const invoices = pgTable(
     uniqueIndex('invoices_idempotency_idx').on(table.idempotencyKey),
     index('invoices_customer_date_idx').on(table.customerId, table.date),
     index('invoices_due_date_idx').on(table.dueDate),
+    check('invoices_amounts_nonneg_chk', sql`${table.subtotal} >= 0 AND ${table.paidAmount} >= 0`),
   ]
 );
 
@@ -263,7 +311,11 @@ export const invoiceLines = pgTable(
     lineTotal: integer('line_total').notNull(),
     lineProfit: integer('line_profit').notNull(),
   },
-  (table) => [index('invoice_lines_inv_idx').on(table.invoiceId)]
+  (table) => [
+    index('invoice_lines_inv_idx').on(table.invoiceId),
+    index('invoice_lines_prod_idx').on(table.productId),
+    check('invoice_lines_qty_pos_chk', sql`${table.qty} > 0 AND ${table.sellRate} >= 0`),
+  ]
 );
 
 export const ledgerEntries = pgTable(
@@ -282,7 +334,10 @@ export const ledgerEntries = pgTable(
     deviceName: text('device_name').notNull().default('Madina Plaza Counter PC'),
     createdAt: timestamp('created_at').notNull().defaultNow(),
   },
-  (table) => [index('ledger_party_date_idx').on(table.partyId, table.date)]
+  (table) => [
+    index('ledger_party_date_idx').on(table.partyId, table.date),
+    check('ledger_amounts_nonneg_chk', sql`${table.debit} >= 0 AND ${table.credit} >= 0`),
+  ]
 );
 
 export const expenses = pgTable(
@@ -297,7 +352,10 @@ export const expenses = pgTable(
     deviceName: text('device_name').notNull().default('Madina Plaza Counter PC'),
     createdAt: timestamp('created_at').notNull().defaultNow(),
   },
-  (table) => [index('expenses_date_idx').on(table.date)]
+  (table) => [
+    index('expenses_date_idx').on(table.date),
+    check('expenses_amount_pos_chk', sql`${table.amount} > 0`),
+  ]
 );
 
 export const shifts = pgTable('shifts', {
@@ -315,7 +373,7 @@ export const shifts = pgTable('shifts', {
 export const approvals = pgTable('approvals', {
   id: text('id').primaryKey(),
   refCode: text('ref_code').notNull().unique(),
-  type: text('type').notNull(), // Discount | Expense | Write-off | Transfer
+  type: text('type').notNull(), // Price Change | Discount | Expense | Write-off | Transfer
   title: text('title').notNull(),
   numericAmount: integer('numeric_amount').notNull(),
   amountLabel: text('amount_label').notNull(),
@@ -331,19 +389,11 @@ export const approvals = pgTable('approvals', {
   godam: text('godam'),
   toGodam: text('to_godam'),
   qty: integer('qty'),
+  previousCost: integer('previous_cost'),
+  previousSellPrice: integer('previous_sell_price'),
+  requestedCost: integer('requested_cost'),
+  requestedSellPrice: integer('requested_sell_price'),
   expenseCategory: text('expense_category'),
-});
-
-export const scheduleEvents = pgTable('schedule_events', {
-  id: text('id').primaryKey(),
-  date: text('date').notNull(),
-  title: text('title').notNull(),
-  category: text('category').notNull(),
-  partyOrGodam: text('party_or_godam').notNull(),
-  amount: integer('amount').notNull().default(0),
-  status: text('status').notNull().default('open'), // open | done
-  refId: text('ref_id'),
-  reminderCount: integer('reminder_count').notNull().default(0),
 });
 
 export const openingSettings = pgTable('opening_settings', {

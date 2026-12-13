@@ -44,10 +44,13 @@ import {
 } from '../utils/whatsapp';
 import {
   buildPriceListCsvTemplate,
+  hasZipMagicBytes,
+  MAX_PRICE_FILE_BYTES,
   matchPriceListRows,
   parseCsvPriceList,
+  parsePriceListFile,
 } from '../utils/priceListImport';
-import { idbGet, idbSet } from '../utils/idbStorage';
+import { ERP_VAULT_STORAGE_KEY, idbGet, idbSet } from '../utils/idbStorage';
 import { clearSyncQueue, enqueueSyncMutation, flushSyncQueue, getPendingSyncQueue } from '../utils/safeSync';
 import { amountToWordsPkr } from '../utils/currency';
 import { generateInvoiceSql, getBackupSnapshots, parseFullErpJsonBackup, recordRollingSnapshot } from '../utils/autoBackup';
@@ -1177,5 +1180,59 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
     expect(digest).toContain('New Udhaar (Credit):* Rs 70,000');
     expect(digest).toContain('Cash Collected:* Rs 100,000');
     expect(digest).toContain('Bank Received:* Rs 80,000');
+  });
+
+  it('enforces upload magic bytes & size caps, Cashier setup lock, and server fail-closed checks', async () => {
+    expect(ERP_VAULT_STORAGE_KEY).toBe('umair_autos_karachi_erp_v5');
+
+    // Magic-byte signature check for XLSX ZIP containers
+    expect(hasZipMagicBytes(new Uint8Array([0x50, 0x4b, 0x03, 0x04]))).toBe(true);
+    expect(hasZipMagicBytes(new Uint8Array([0x3c, 0x73, 0x76, 0x67]))).toBe(false);
+
+    // Reject oversized or spoofed .xlsx file
+    const fakeXlsx = new File(['not-a-zip'], 'rates.xlsx', {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    });
+    await expect(parsePriceListFile(fakeXlsx, useErpStore.getState().products)).rejects.toThrow(
+      /signature/i
+    );
+
+    const bigMockFile = {
+      name: 'huge.csv',
+      type: 'text/csv',
+      size: MAX_PRICE_FILE_BYTES + 1,
+    } as File;
+    await expect(parsePriceListFile(bigMockFile, useErpStore.getState().products)).rejects.toThrow(
+      /5 MB/i
+    );
+
+    // Cashier cannot reset demo data or overwrite opening balances
+    const store = useErpStore.getState();
+    store.setOperatorRole('owner');
+    store.resetDemoData();
+    const initialCash = useErpStore.getState().openingCash;
+    store.addBrand('CashierLockSentinelBrand');
+
+    useErpStore.getState().setOperatorRole('cashier');
+    expect(
+      useErpStore.getState().updateOpeningBalances({
+        openingCash: 1,
+        openingBank: 1,
+        openingPayable: 1,
+        startDate: '2026-12-01',
+      }).ok
+    ).toBe(false);
+    useErpStore.getState().resetDemoData();
+    expect(useErpStore.getState().openingCash).toBe(initialCash);
+    expect(useErpStore.getState().brands).toContain('CashierLockSentinelBrand');
+    useErpStore.getState().setOperatorRole('owner');
+
+    // API routes fail closed when database is unconfigured (503) instead of bypassing auth
+    const invRes = await erpApp.request('/api/erp/invoices', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    expect(invRes.status).toBe(503);
   });
 });

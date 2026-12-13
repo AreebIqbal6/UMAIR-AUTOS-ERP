@@ -6,13 +6,16 @@ on:
     - cron: '0 21 * * *'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   backup-neon:
     runs-on: ubuntu-latest
     if: ${{ secrets.DATABASE_URL != '' }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
       - name: Install PostgreSQL 17 client
         run: |
@@ -29,7 +32,7 @@ jobs:
           ls -lh backups/
 
       - name: Upload 30-day GitHub Actions Backup Artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6db9a8b9f2a4d0fe1225601bd1e24 # v4.6.2
         with:
           name: umair-autos-erp-postgres-backup-${{ github.run_id }}
           path: backups/*.sql.gz

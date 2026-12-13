@@ -1,6 +1,9 @@
 import { get, set, del } from 'idb-keyval';
 import type { StateStorage } from 'zustand/middleware';
 
+export const ERP_VAULT_STORAGE_KEY = 'umair_autos_karachi_erp_v5';
+export const LEGACY_VAULT_STORAGE_KEY = 'umair_autos_karachi_erp_v3';
+
 /**
  * Enterprise IndexedDB Storage Adapter (100MB+ capacity vs 5MB localStorage limit).
  * Gracefully degrades to localStorage in environments where IndexedDB is unavailable,

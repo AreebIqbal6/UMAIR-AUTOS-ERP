@@ -1,12 +1,12 @@
 # Umair Autos — Wholesale Radiator Dealer ERP (Karachi)
 
-Private Wholesale Radiator Counter, Multi-Godam Inventory (G1–G5), Dual-Unit Billing, Customer & Supplier Accounts, Cash Drawer, and Profit Reporting System for Umair Autos (A Maxim Thermal Enterprise), Madina Plaza, Shop # G-11, M.A. Jinnah Road, Near Saeed Manzil, Karachi.
+Private Wholesale Radiator Counter, 7-Warehouse Inventory (1FA, 1FB, BSM, GSA, GSB, GSC, KRG), Dual-Unit Billing, Customer & Supplier Accounts, Cash Drawer, and Profit Reporting System for Umair Autos, Madina Plaza, Shop # G-11, M.A. Jinnah Road, Near Saeed Manzil, Karachi.
 
 ## Core Capabilities
-- Five Karachi Godams (G1 Plaza Shop Counter, G2 Madina Plaza Basement, G3 Saeed Manzil Godam, G4 Preedy Annex Store, G5 Shershah Dispatch Yard)
-- Full Brand Lineup: King, Allwin, Force, Super Loads, Master, Fuji & Aluminium Radiators, Brass Tanks (Per Kg), and Hose Pipes (Per Piece)
-- Moving Weighted Average Costing & exact per-bill gross/net trading profit
-- Strict single-godam stock check with 1-click switch & split fulfillment
-- Clean Umair Autos A4 & 80mm thermal receipts with QR verification, Amount in Words, vector PDF & WhatsApp dispatch (no internal Godam codes or running Khata dues printed)
-- Automated Customer Receivables, Walking Cash, Advances & Supplier Payables
-- Shop Expense Sheet, Daily 80mm Shift Z-Report, Owner Approvals Queue & 4-Format Local/USB Backups
+- Seven Karachi Warehouses (1st Floor A, 1st Floor B, Basement, Gnd Shop A, Gnd Shop B, Gnd Shop C, Korangi) + dynamic Add Warehouse support
+- Full Brand Lineup: Alpha, Ravi, King, Allwin, Super Tech, Fuji, Landhi Classic, Road, Aluminium & Core items with smart XX-XXXX SKUs
+- Moving Weighted Average Costing, multi-line Receiving Batch Invoices (RCV-*), and CSV/Excel Bulk Rate Editor
+- Real-time Live Receipt Preview with Total Pieces, Open Sell Rate, Customer Last-Sold Rate hints, and Eye privacy toggle
+- Clean Umair Autos A4, 80mm thermal, and zero-price printable Godam Parchi slips with QR verification, Amount in Words & WhatsApp dispatch
+- Strict Cash Drawer vs. Ledger Bank & Graphical Cash Flow segregation, Daily Z-Report, Raat ka Hisaab & Owner Approvals RBAC
+- Offline-first IndexedDB vault + optional Neon Postgres & Better Auth RBAC sync

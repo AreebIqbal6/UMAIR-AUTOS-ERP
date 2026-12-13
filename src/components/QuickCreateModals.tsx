@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Tag, UserPlus, Warehouse as WarehouseIcon, X } from '@phosphor-icons/react';
 import { useErpStore } from '../store/useErpStore';
 import type { Customer } from '../schemas/erpSchemas';
+import { useFocusTrap } from '../hooks/useFocusTrap';
 
 export type QuickCreateType = null | 'customer' | 'warehouse' | 'brand';
 
@@ -39,6 +40,9 @@ export const QuickCreateModals: React.FC<QuickCreateModalsProps> = ({
 
   // Brand field
   const [brandName, setBrandName] = useState('');
+  const dialogRef = useRef<HTMLDivElement>(null);
+
+  useFocusTrap(Boolean(type), dialogRef, onClose);
 
   if (!type) return null;
 
@@ -97,6 +101,7 @@ export const QuickCreateModals: React.FC<QuickCreateModalsProps> = ({
       onClick={onClose}
     >
       <div
+        ref={dialogRef}
         className="w-full max-w-md cadra-card p-5 shadow-[var(--shadow-dock)] animate-[modalIn_180ms_cubic-bezier(0.23,1,0.32,1)]"
         onClick={(e) => e.stopPropagation()}
         role="dialog"

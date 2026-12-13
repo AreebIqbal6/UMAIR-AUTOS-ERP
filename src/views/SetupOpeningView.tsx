@@ -90,6 +90,8 @@ export const SetupOpeningView: React.FC<{
     void getBackupSnapshots().then(setSnapshots);
   }, [refreshSyncCount, lastBackupAt]);
 
+  const isCashier = operatorRole === 'cashier';
+
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
     const res = updateOpeningBalances({
@@ -102,6 +104,14 @@ export const SetupOpeningView: React.FC<{
   };
 
   return (
+    <div className="space-y-4">
+      {isCashier && (
+        <div className="cadra-card px-4 py-2.5 flex items-center gap-2 bg-[var(--accent-amber)]/10 border border-[var(--accent-amber)]/30 text-[12px] font-medium text-[var(--text-primary)]">
+          <span>
+            Cashier View-Only Mode — Opening balances, stock overrides, backup exports &amp; shop resets are restricted to Admin / Owner.
+          </span>
+        </div>
+      )}
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
       <form onSubmit={handleSave} className="lg:col-span-6 cadra-card p-6 space-y-4">
         <div className="inline-flex items-center gap-2 text-[15px] font-bold maxim-bar text-[var(--text-primary)]">
@@ -164,7 +174,8 @@ export const SetupOpeningView: React.FC<{
 
         <button
           type="submit"
-          className="px-5 py-2 rounded-full bg-[var(--brand-crimson)] hover:bg-[var(--brand-crimson-hover)] text-white text-[12.5px] font-semibold cursor-pointer btn-press shadow-xs"
+          disabled={isCashier}
+          className="px-5 py-2 rounded-full bg-[var(--brand-crimson)] hover:bg-[var(--brand-crimson-hover)] disabled:opacity-45 disabled:cursor-not-allowed text-white text-[12.5px] font-semibold cursor-pointer btn-press shadow-xs"
         >
           Save Opening Balances
         </button>
@@ -412,6 +423,7 @@ export const SetupOpeningView: React.FC<{
               </>
             )}
 
+            {!isCashier && (
             <button
               type="button"
               onClick={() => {
@@ -436,6 +448,7 @@ export const SetupOpeningView: React.FC<{
               <DownloadSimple size={14} />
               <span>Export Full Backup (.json)</span>
             </button>
+            )}
 
             <input
               ref={restoreInputRef}
@@ -456,6 +469,7 @@ export const SetupOpeningView: React.FC<{
                 onShowToast(res.ok ? res.message : res.error);
               }}
             />
+            {!isCashier && (
             <button
               type="button"
               onClick={() => restoreInputRef.current?.click()}
@@ -464,6 +478,7 @@ export const SetupOpeningView: React.FC<{
               <UploadSimple size={14} />
               <span>Restore Backup (.json)</span>
             </button>
+            )}
 
             <button
               type="button"
@@ -515,6 +530,7 @@ export const SetupOpeningView: React.FC<{
           )}
         </div>
 
+        {!isCashier && (
         <button
           type="button"
           onClick={() => {
@@ -526,7 +542,9 @@ export const SetupOpeningView: React.FC<{
           <ArrowCounterClockwise size={15} />
           <span>Reset to Initial Shop Data</span>
         </button>
+        )}
       </section>
+    </div>
     </div>
   );
 };

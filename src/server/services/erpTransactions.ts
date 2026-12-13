@@ -3,18 +3,19 @@ import { desc, eq, sql } from 'drizzle-orm';
 import type { ErpDatabase } from '../../db';
 import {
   approvals,
+  brands,
   customers,
   deviceTerminals,
   expenses,
   godamStock,
-  inboundOrders,
   invoiceLines,
   invoices,
   ledgerEntries,
   openingSettings,
   ownerAlerts,
   products,
-  scheduleEvents,
+  receivingBatchLines,
+  receivingBatches,
   shifts,
   stockBatches,
   suppliers,
@@ -53,6 +54,7 @@ export async function fetchBootstrapSnapshot(
   const canViewCostAndOwnerData = actorRole === 'owner' || actorRole === 'manager';
   const [
     warehouseRows,
+    brandRows,
     prodRows,
     stockRows,
     batchRows,
@@ -64,13 +66,14 @@ export async function fetchBootstrapSnapshot(
     expenseRows,
     shiftRows,
     approvalRows,
-    inboundRows,
-    scheduleRows,
+    receivingBatchRows,
+    receivingLineRows,
     openingRows,
     alertRows,
     deviceRows,
   ] = await Promise.all([
     db.select().from(warehouses),
+    db.select().from(brands),
     db.select().from(products),
     db.select().from(godamStock),
     db.select().from(stockBatches).orderBy(desc(stockBatches.createdAt)),
@@ -82,8 +85,8 @@ export async function fetchBootstrapSnapshot(
     db.select().from(expenses).orderBy(desc(expenses.createdAt)),
     db.select().from(shifts),
     db.select().from(approvals),
-    db.select().from(inboundOrders),
-    db.select().from(scheduleEvents),
+    db.select().from(receivingBatches).orderBy(desc(receivingBatches.createdAt)),
+    db.select().from(receivingBatchLines),
     db.select().from(openingSettings).where(eq(openingSettings.id, 'default')),
     db.select().from(ownerAlerts).orderBy(desc(ownerAlerts.createdAt)).limit(60),
     db.select().from(deviceTerminals),
@@ -159,8 +162,33 @@ export async function fetchBootstrapSnapshot(
     startDate: '2026-11-01',
   };
 
+  const hydratedReceivingBatches = receivingBatchRows.map((rb) => ({
+    id: rb.id,
+    date: rb.date,
+    supplierId: rb.supplierId ?? undefined,
+    supplierName: rb.supplierName,
+    godam: rb.godamId as GodamId,
+    referenceNo: rb.referenceNo ?? undefined,
+    note: rb.note ?? undefined,
+    totalQty: rb.totalQty,
+    totalCost: canViewCostAndOwnerData ? rb.totalCost : 0,
+    lines: receivingLineRows
+      .filter((rl) => rl.batchId === rb.id)
+      .map((rl) => ({
+        productId: rl.productId,
+        sku: rl.sku,
+        brand: rl.brand,
+        productName: rl.productName,
+        size: rl.size,
+        qty: rl.qty,
+        unitCost: canViewCostAndOwnerData ? rl.unitCost : 0,
+        lineTotal: canViewCostAndOwnerData ? rl.lineTotal : 0,
+      })),
+  }));
+
   return {
     warehouses: resolvedWarehouses,
+    brands: brandRows.length > 0 ? brandRows.map((b) => b.name) : [...new Set(prodRows.map((p) => p.brand))].sort(),
     products: hydratedProducts,
     customers: custRows,
     suppliers: supRows,
@@ -168,9 +196,12 @@ export async function fetchBootstrapSnapshot(
     ledgerEntries: ledgerRows,
     expenses: expenseRows,
     shifts: shiftRows,
-    approvals: approvalRows,
-    inboundOrders: inboundRows,
-    scheduleEvents: scheduleRows,
+    receivingBatches: hydratedReceivingBatches,
+    approvals: approvalRows.map((a) => ({
+      ...a,
+      previousCost: canViewCostAndOwnerData ? (a.previousCost ?? undefined) : undefined,
+      requestedCost: canViewCostAndOwnerData ? (a.requestedCost ?? undefined) : undefined,
+    })),
     openingCash: canViewCostAndOwnerData ? opening.openingCash : 0,
     openingBank: canViewCostAndOwnerData ? opening.openingBank : 0,
     openingPayable: canViewCostAndOwnerData ? opening.openingPayable : 0,

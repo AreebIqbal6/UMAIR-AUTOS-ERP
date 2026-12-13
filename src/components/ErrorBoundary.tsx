@@ -27,8 +27,8 @@ export class ErrorBoundary extends Component<Props, State> {
 
   private handleEmergencyBackup = async () => {
     try {
-      const { idbGet } = await import('../utils/idbStorage');
-      const vault = await idbGet<unknown>('umair_autos_karachi_erp_v3', null);
+      const { idbGet, ERP_VAULT_STORAGE_KEY } = await import('../utils/idbStorage');
+      const vault = await idbGet<unknown>(ERP_VAULT_STORAGE_KEY, null);
       const payload = JSON.stringify(
         {
           system: 'Umair Autos Emergency Recovery Export',
@@ -49,8 +49,11 @@ export class ErrorBoundary extends Component<Props, State> {
 
   private handleResetCacheAndReload = async () => {
     try {
-      const { idbDel } = await import('../utils/idbStorage');
-      await idbDel('umair_autos_karachi_erp_v3');
+      const { idbDel, ERP_VAULT_STORAGE_KEY, LEGACY_VAULT_STORAGE_KEY } = await import(
+        '../utils/idbStorage'
+      );
+      await idbDel(ERP_VAULT_STORAGE_KEY);
+      await idbDel(LEGACY_VAULT_STORAGE_KEY);
     } catch {
       // ignore delete error
     }

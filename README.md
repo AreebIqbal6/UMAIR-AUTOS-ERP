@@ -6,14 +6,14 @@
 
 <p align="center">
   <strong>A Maxim Thermal Enterprise &middot; Madina Plaza, Shop # G-11, M.A. Jinnah Road, Near Saeed Manzil, Karachi</strong><br />
-  English-only counter billing, 5 Karachi godams (<code>G1–G5</code>), weighted average costing, party accounts, cash drawer Z-Reports &amp; 4-format offline/USB backups.
+  English-only counter billing, 7 Karachi warehouses (<code>1FA</code>, <code>1FB</code>, <code>BSM</code>, <code>GSA–GSC</code>, <code>KRG</code>), weighted average costing, party accounts, cash drawer Z-Reports &amp; 4-format offline/USB backups.
 </p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/Operating_City-Karachi_Only-181b20?style=for-the-badge" alt="Karachi Only" />
   <img src="https://img.shields.io/badge/Stack-React_19_+_TypeScript-9a6d16?style=for-the-badge" alt="React 19 TypeScript" />
   <img src="https://img.shields.io/badge/Backend-Hono_+_Drizzle_+_Better_Auth-181b20?style=for-the-badge" alt="Hono Drizzle Better Auth" />
-  <img src="https://img.shields.io/badge/Tests-23%2F23_Passing-0f764a?style=for-the-badge" alt="23 of 23 Tests Passing" />
+  <img src="https://img.shields.io/badge/Tests-31%2F31_Passing-0f764a?style=for-the-badge" alt="31 of 31 Tests Passing" />
 </p>
 
 ---
@@ -33,7 +33,7 @@
 | **Karachi Address** | Madina Plaza, Shop # G-11, M.A. Jinnah Road, Near Saeed Manzil, Karachi |
 | **Direct Contacts** | **S.M. Waleed:** `0333-3018956` (WhatsApp), `0316-2586848` &middot; **M. Umair:** `0334-3978359` (WhatsApp) |
 | **Email** | `sheikh_umair1993@hotmail.com` |
-| **Brands Covered** | **King**, **Allwin**, **Force**, **Super Loads**, **Master**, **Fuji** &amp; **Aluminium Radiators** (`2–6 Row`), **Brass Tanks (`Per Kg`)**, **Hose Pipes (`Per Piece`)** |
+| **Brands Covered** | **Alpha**, **Ravi**, **King**, **Allwin**, **Super Tech**, **Fuji**, **Landhi Classic**, **Road**, **Core Max** &amp; **Aluminium Radiators/Cores** |
 
 ---
 
@@ -41,15 +41,14 @@
 
 | Screen | What It Handles for Umair Autos |
 | :--- | :--- |
-| **Home (`/`)** | Daily sales &amp; gross profit curve, Karachi `G1–G5` stock summary strip, Receivables Health gauge, and Shop Next-Up action checklist |
-| **Bills (`/invoices`)** | Instant **Per-Piece / Per-Kg** billing, strict Karachi godam check with 1-click Switch &amp; Split bay pills, 5-step invoice lifecycle desk, AR aging, WhatsApp reminders, and clean A4 / 80mm bills *(omitting internal Godam codes &amp; running Khata due)* |
-| **Stock (`/stock`)** | Five Karachi godams (**G1 Plaza Shop Counter**, **G2 Madina Plaza Basement**, **G3 Saeed Manzil Godam**, **G4 Preedy Annex Store**, **G5 Shershah Dispatch Yard**), moving weighted average cost, **TanStack Table v9**, purchase intake &amp; inter-godam moves |
-| **Accounts (`/ledgers`)** | Automatic Customer Receivables, Walking Cash, Advances &amp; Supplier Payables with chronological debit/credit statements and 1-click WhatsApp follow-up |
-| **Schedule (`/calendar`)** | Interactive Month &amp; Agenda view unifying credit due dates, inbound stock arrivals, and cycle counts |
-| **Cash (`/cash`)** | Physical Cash in Drawer vs. Bank balance segregation, shop expense vouchers, and printable **80mm Daily Shift Z-Reports** |
-| **Approvals (`/approvals`)** | Owner sign-off queue for early-payment discounts, Shershah cartage expenses, write-offs, and godam transfers with 1-click Undo |
-| **Reports (`/reporting`)** | Net profit after shop expenses, total stock valuation across `G1–G5`, customer profitability, demand velocity, and formatted 4-sheet **Excel (`.xlsx`)** / **CSV** exports |
-| **Setup (`/setup`)** | Day-1 opening balances, per-SKU `G1–G5` handover, Registered Terminal Name device audit, Primary + USB mirror linking (`PDF`, `XLSX`, `SQL`, `JSON`), and Local Offline sync status |
+| **Home (`/`)** | 1-click daily redirects (`+ Add Batch`, `+ Add Customer`, `+ Add Godam`, `+ Add Brand`, `+ Cash Expense`, `Raat ka Hisaab`), live invoice revenue/cost spline, and clarity cards |
+| **Bills (`/invoices`)** | Side-by-side **Live Receipt Preview** (`Total Pieces`, open Sell Rate, Customer Last-Sold Rate hint, Eye cost/profit privacy toggle), universal SKU search (`26*25`, `KI-2625`, `5r`), inline `+ New Customer`, AR Aging, Leak/Return `Wapsi`, and A4 / 80mm / zero-price `Godam Parchi` printouts |
+| **Stock (`/stock`)** | Seven Karachi warehouses (**1st Floor A**, **1st Floor B**, **Basement**, **Gnd Shop A/B/C**, **Korangi**) + dynamic `+ New Warehouse`, smart `XX-XXXX` SKUs, CSV/Excel Bulk Rate Editor, multi-line Receiving Batch Invoices (`RCV-*`), and WhatsApp `*BRAND*` stock exports |
+| **Ledger (`/ledgers`)** | Unified financial hub: live Cash/Bank/Receivable/Payable clarity cards, **Graphical Cash Flow & Bank Sheet**, Customer Khata, Supplier Khata, and Bank expenses |
+| **Cash (`/cash`)** | Strictly **Cash-only** register (Opening Cash, Cash Inflows, Cash Expenses & printable **80mm Daily Shift Z-Reports**) |
+| **Approvals (`/approvals`)** | Admin sign-off queue for Cashier **`Price Change` (`PRC-*`)** requests, discounts, expenses, write-offs, and godam transfers with 1-click Undo |
+| **Reports (`/reporting`)** | Net profit after expenses, live sales vs. cost spline, Profit & Loss **PDF** (`COGS`, customer & brand profit tables), and formatted 4-sheet **Excel (`.xlsx`)** / **CSV** exports |
+| **Setup (`/setup`)** | Day-1 opening balances, per-SKU handover, Registered Terminal Name device audit, Primary + USB mirror linking (`PDF`, `XLSX`, `SQL`, `JSON`), and Cashier view-only lock |
 
 ---
 
@@ -58,7 +57,7 @@
 ```mermaid
 flowchart LR
     UI["React 19 + Tailwind v4 UI<br/>(Native CSS Motion · TanStack Table/Query)"] --> Store["Zustand Store + Store Helpers<br/>(src/store/)"]
-    Store --> Engine["Pure Domain Engine<br/>(costing · strict G1–G5 inventory · ledger · PKT analytics)"]
+    Store --> Engine["Pure Domain Engine<br/>(costing · strict 7-warehouse inventory · ledger · PKT analytics)"]
     Store --> IDB["IndexedDB Vault + Dual Folder/USB Backup<br/>(idb-keyval · showDirectoryPicker)"]
     Store --> Sync["Mutex-Locked Offline Outbox<br/>(src/utils/safeSync.ts -> /api/erp/*)"]
     Sync --> API["Hono REST API + Better Auth RBAC<br/>(src/server/app.ts · api/index.ts)"]
@@ -68,7 +67,7 @@ flowchart LR
 ### Production Hardening Built In
 - **Strict Double-Entry Drawer Math:** Customer receipts add inflows; Supplier payouts (`debit`) and shop expenses strictly **subtract** from Cash Drawer / Bank without inflating daily receivables.
 - **ACID Multi-Line Stock & Sequence Integrity:** Sorted `SELECT ... FOR UPDATE` row locks per SKU prevent concurrent deadlocks and intra-invoice oversells; advisory transaction locks generate gap-free `INV-*` sequences.
-- **Server-Side RBAC Cost Privacy & Hardened HTTP:** `GET /api/erp/bootstrap` strips wholesale `avgCost`, `totalProfit`, batches, and owner alerts for counter staff; `vercel.json` enforces SHA-256 CSP (`script-src`), HSTS, `X-Frame-Options: DENY`; `src/server/app.ts` enforces 1 MB `bodyLimit`, per-IP rate limiting, `Idempotency-Key` deduplication, and timing-safe cron checks.
+- **Server-Side RBAC Cost Privacy & Hardened HTTP:** Better Auth disables privilege escalation (`role: input=false`), enforces `requireRoles(...)` across financial endpoints, strips cost/profit fields for `cashier`/`billing_clerk`, enforces SHA-256 CSP, HSTS, `X-Frame-Options: DENY`, 1 MB `bodyLimit`, trusted-IP rate limiting, and `Idempotency-Key` deduplication.
 - **Zero Formula-Injection Exports & Safe Backups:** Excel/CSV cells neutralize leading `=`, `+`, `-`, `@`, `\t`, `\r` payloads; JSON restores strip prototype-pollution keys and validate against strict Zod schemas.
 - **Asia/Karachi (`UTC+5`) Date Precision:** Dedicated PKT date helpers prevent midnight invoice/report date drift.
 
@@ -89,15 +88,17 @@ UMAIR-AUTOS-ERP/
 └── src/
     ├── App.tsx & main.tsx                # Router shell, per-route titles, query polling & recovery
     ├── components/                       # TopNav, ReceiptModal, ZReportModal, AuthModal, ErrorBoundary, PageHeader
-    ├── data/seedData.ts                  # Karachi-only G1-G5 godams, card brands & initial books
-    ├── db/                               # PostgreSQL pool (index.ts), 16-table Drizzle schema & Better Auth
+    ├── data/seedData.ts                  # Karachi 7-warehouse catalog feeds, brands & opening books
+    ├── db/                               # PostgreSQL pool (index.ts), CHECK-constrained Drizzle schema & Better Auth
     ├── engine/                           # Pure business math (costing, inventory, ledger, analytics) + Vitest suite
-    ├── lib/apiClient.ts                  # Terminal identity + /api fetch client
+    ├── hooks/                            # Shared accessibility focus-trap hook (useFocusTrap.ts)
+    ├── lib/apiClient.ts                  # Terminal identity + timeout-bounded /api fetch client
     ├── schemas/erpSchemas.ts             # Single source of truth Zod schemas & TypeScript contracts
     ├── server/                           # Hono app, auth/role/device middleware & ACID Postgres transactions
     ├── store/                            # useErpStore.ts + extracted pure storeHelpers.ts
-    ├── utils/                            # date (PKT), exportSafe, autoBackup, safeSync, exportPdf, exportExcel, whatsapp, pillMotion
-    └── views/                            # Dashboard, Approvals, Calendar, Inventory, Godams, Ledgers, Cash, Reporting, Setup
+    ├── utils/                            # date (PKT), exportSafe, priceListImport, autoBackup, safeSync, exportPdf, exportExcel, whatsapp, pillMotion
+    └── views/                            # Dashboard, Approvals, Inventory, Godams, Ledgers, Cash, Reporting, Setup
+        ├── inventory/                    # BulkRateEditorModal (CSV/Excel import & template)
         └── invoices/                     # Modular InvoiceDeskTab, InvoiceBuilderTab & InvoiceAgingTab
 ```
 
@@ -112,7 +113,7 @@ npm ci
 # 2. Start local Vite development server
 npm run dev
 
-# 3. Full quality gate (ESLint 0 warnings + 23 Vitest tests + tsc --noEmit + Vite PWA build)
+# 3. Full quality gate (ESLint 0 warnings + 31 Vitest tests + tsc --noEmit + Vite PWA build)
 npm run verify
 
 # 4. Synced version bump before tagging a release

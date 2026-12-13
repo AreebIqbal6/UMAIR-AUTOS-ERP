@@ -348,6 +348,10 @@ export function App() {
   };
 
   useEffect(() => {
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }, [routeState]);
+
+  useEffect(() => {
     const pageTitle =
       routeState === '404'
         ? 'Page Not Found — Umair Autos ERP (Karachi)'

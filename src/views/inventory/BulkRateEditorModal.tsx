@@ -5,6 +5,7 @@ import { matchesProductQuery } from '../../engine/inventory';
 import { useErpStore } from '../../store/useErpStore';
 import { buildPriceListCsvTemplate, parsePriceListFile } from '../../utils/priceListImport';
 import { triggerBlobDownload } from '../../utils/exportSafe';
+import { useFocusTrap } from '../../hooks/useFocusTrap';
 
 interface BulkRateEditorModalProps {
   open: boolean;
@@ -26,6 +27,9 @@ export const BulkRateEditorModal: React.FC<BulkRateEditorModalProps> = ({
   const [reason, setReason] = useState('');
   const [importing, setImporting] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const dialogRef = useRef<HTMLFormElement>(null);
+
+  useFocusTrap(open, dialogRef, onClose);
 
   const filtered = useMemo(() => {
     return products
@@ -114,6 +118,7 @@ export const BulkRateEditorModal: React.FC<BulkRateEditorModalProps> = ({
       onClick={onClose}
     >
       <form
+        ref={dialogRef}
         onSubmit={handleSaveAll}
         onClick={(e) => e.stopPropagation()}
         role="dialog"
@@ -146,7 +151,7 @@ export const BulkRateEditorModal: React.FC<BulkRateEditorModalProps> = ({
             <input
               ref={fileInputRef}
               type="file"
-              accept=".xlsx,.xls,.csv"
+              accept=".xlsx,.csv"
               onChange={handleFileImport}
               className="hidden"
             />

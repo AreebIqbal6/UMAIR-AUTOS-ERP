@@ -11,11 +11,13 @@ import {
   expenses,
   godamStock,
   ledgerEntries,
+  openingSettings,
   ownerAlerts,
   products,
   shifts,
   warehouses,
 } from '../db/schema';
+import { computeCashDrawerSummary } from '../engine/ledger';
 import {
   CreateInvoiceSchema,
   CreateWarehouseSchema,
@@ -49,8 +51,13 @@ const RATE_BUCKETS = new Map<string, { count: number; resetAt: number }>();
 
 function rateLimit(maxRequests: number, windowMs: number) {
   return async (c: Parameters<Next> extends never ? never : import('hono').Context, next: Next) => {
-    const forwarded = c.req.header('x-forwarded-for')?.split(',')[0]?.trim();
-    const key = `${c.req.path.startsWith('/api/auth') ? 'auth' : 'erp'}:${forwarded || 'local'}`;
+    // Prefer Vercel/reverse-proxy trusted rightmost IP headers (avoid spoofable leftmost XFF);
+    // pair with Upstash Redis / Postgres store when scaling across serverless instances.
+    const vercelIp = c.req.header('x-vercel-forwarded-for')?.split(',').pop()?.trim();
+    const realIp = c.req.header('x-real-ip')?.trim();
+    const xffTail = c.req.header('x-forwarded-for')?.split(',').pop()?.trim();
+    const clientIp = vercelIp || realIp || xffTail || 'local';
+    const key = `${c.req.path.startsWith('/api/auth') ? 'auth' : 'erp'}:${clientIp}`;
     const now = Date.now();
     const existing = RATE_BUCKETS.get(key);
     if (!existing || existing.resetAt <= now) {
@@ -104,6 +111,11 @@ async function parseBody<T>(req: Request, schema: z.ZodType<T>) {
 
 export function createErpApp() {
   const app = new Hono<{ Variables: AppVariables }>().basePath('/api');
+
+  app.onError((err, c) => {
+    console.error('[ERP API Error]', err instanceof Error ? err.message : 'Unknown error');
+    return c.json({ ok: false, error: 'Internal server error' }, 500);
+  });
 
   app.use(
     '/*',
@@ -186,7 +198,7 @@ export function createErpApp() {
     return c.json({ ok: true, data: snapshot });
   });
 
-  erp.post('/invoices', async (c) => {
+  erp.post('/invoices', requireRoles('owner', 'manager', 'billing_clerk'), async (c) => {
     const parsed = await parseBody(c.req.raw, CreateInvoiceSchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
     const db = getDb();
@@ -241,7 +253,7 @@ export function createErpApp() {
     return c.json(result, 200);
   });
 
-  erp.post('/payments', async (c) => {
+  erp.post('/payments', requireRoles('owner', 'manager', 'billing_clerk'), async (c) => {
     const parsed = await parseBody(c.req.raw, PaymentEntrySchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
     const db = getDb();
@@ -291,7 +303,7 @@ export function createErpApp() {
     return c.json({ ok: true, id: entryId }, 201);
   });
 
-  erp.post('/expenses', async (c) => {
+  erp.post('/expenses', requireRoles('owner', 'manager', 'billing_clerk'), async (c) => {
     const parsed = await parseBody(c.req.raw, ExpenseEntrySchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
     const db = getDb();
@@ -327,7 +339,7 @@ export function createErpApp() {
     return c.json({ ok: true, id: expenseId }, 201);
   });
 
-  erp.post('/shifts', async (c) => {
+  erp.post('/shifts', requireRoles('owner', 'manager', 'billing_clerk'), async (c) => {
     const parsed = await parseBody(c.req.raw, ShiftClosingSchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
     const db = getDb();
@@ -340,15 +352,52 @@ export function createErpApp() {
       return c.json({ ok: true, id: shiftId, deduplicated: true }, 200);
     }
 
+    const [openingRows, ledgerRows, expenseRows] = await Promise.all([
+      db.select().from(openingSettings).where(eq(openingSettings.id, 'default')),
+      db.select().from(ledgerEntries),
+      db.select().from(expenses),
+    ]);
+    const opening = openingRows[0] ?? { openingCash: 185000, openingBank: 420000 };
+    const drawerSummary = computeCashDrawerSummary(
+      opening.openingCash,
+      opening.openingBank,
+      ledgerRows.map((l) => ({
+        id: l.id,
+        date: l.date,
+        partyId: l.partyId,
+        partyName: l.partyName,
+        partyType: l.partyType as 'Customer' | 'Walking' | 'Supplier',
+        entryType: l.entryType as 'Opening' | 'Bill' | 'Payment' | 'Advance' | 'Payable',
+        method: l.method as 'Cash' | 'Bank' | 'Ledger',
+        debit: l.debit,
+        credit: l.credit,
+        note: l.note,
+      })),
+      expenseRows.map((e) => ({
+        id: e.id,
+        date: e.date,
+        title: e.title,
+        category: e.category as
+          | 'Factory Labor'
+          | 'Electricity & Fuel'
+          | 'Freight & Cartage'
+          | 'Materials & Consumables'
+          | 'Rent & Overhead',
+        amount: e.amount,
+        method: e.method as 'Cash' | 'Bank',
+      }))
+    );
+    const variance = parsed.data.countedCash - drawerSummary.cashInDrawer;
+
     await db.transaction(async (tx) => {
       await tx.insert(shifts).values({
         id: shiftId,
         date: parsed.data.date,
         operatorName: parsed.data.operatorName,
-        expectedCash: parsed.data.countedCash,
+        expectedCash: drawerSummary.cashInDrawer,
         countedCash: parsed.data.countedCash,
-        variance: 0,
-        bankTotal: 0,
+        variance,
+        bankTotal: drawerSummary.bankBalance,
         note: parsed.data.note || 'Synced counter shift closing',
         deviceName: actor.deviceName,
       });

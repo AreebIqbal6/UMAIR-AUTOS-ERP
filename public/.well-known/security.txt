@@ -1,0 +1,5 @@
+# Security Policy — Umair Autos ERP
+Contact: mailto:sheikh_umair1993@hotmail.com
+Preferred-Languages: en, ur
+Expires: 2027-12-31T23:59:59.000Z
+Canonical: https://umairautoserp.vercel.app/.well-known/security.txt

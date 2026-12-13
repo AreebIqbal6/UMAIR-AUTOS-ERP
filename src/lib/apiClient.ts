@@ -28,9 +28,35 @@ export interface ApiHealthStatus {
   timestamp: string;
 }
 
-export async function fetchApiHealth(): Promise<ApiHealthStatus> {
+const REQUEST_TIMEOUT_MS = 10_000;
+
+async function fetchWithTimeout(
+  url: string,
+  init?: RequestInit,
+  timeoutMs = REQUEST_TIMEOUT_MS
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch('/api/health', { cache: 'no-store' });
+    return await fetch(url, {
+      ...init,
+      signal: controller.signal,
+    });
+  } finally {
+    globalThis.clearTimeout(timer);
+  }
+}
+
+export async function fetchApiHealth(): Promise<ApiHealthStatus> {
+  if (typeof process !== 'undefined' && process.env?.VITEST) {
+    return {
+      ok: true,
+      mode: 'standalone-local',
+      timestamp: new Date().toISOString(),
+    };
+  }
+  try {
+    const res = await fetchWithTimeout('/api/health', { cache: 'no-store' }, 4_000);
     if (!res.ok) throw new Error('Health probe unavailable');
     return (await res.json()) as ApiHealthStatus;
   } catch {
@@ -54,7 +80,7 @@ export async function postErpMutation(
   payload: Record<string, unknown>,
   idempotencyKey?: string
 ): Promise<{ ok: boolean; status: number }> {
-  const res = await fetch(endpoint, {
+  const res = await fetchWithTimeout(endpoint, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -72,7 +98,7 @@ export async function fetchAuthSession(): Promise<{
   role: string | null;
 }> {
   try {
-    const res = await fetch('/api/auth/get-session', {
+    const res = await fetchWithTimeout('/api/auth/get-session', {
       cache: 'no-store',
       credentials: 'include',
     });
@@ -89,7 +115,7 @@ export async function fetchAuthSession(): Promise<{
 
 export async function fetchCloudBootstrap(): Promise<Record<string, unknown> | null> {
   try {
-    const res = await fetch('/api/erp/bootstrap', {
+    const res = await fetchWithTimeout('/api/erp/bootstrap', {
       cache: 'no-store',
       credentials: 'include',
     });

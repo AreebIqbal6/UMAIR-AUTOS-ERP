@@ -1,6 +1,6 @@
 import type { Context, Next } from 'hono';
 import { getAuth } from '../../db/auth';
-import { isDatabaseConfigured } from '../../db';
+import { isDatabaseConfigured, type ErpDatabase } from '../../db';
 import { deviceTerminals, ownerAlerts } from '../../db/schema';
 import type { AlertCategory, AlertSeverity, OperatorRole } from '../../schemas/erpSchemas';
 import { OPERATOR_ROLES } from '../../schemas/erpSchemas';
@@ -84,8 +84,7 @@ export function requireRoles(...allowed: OperatorRole[]) {
  * Upserts the terminal record and inserts a cross-device Owner Notification entry.
  */
 export async function emitOwnerAlert(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  dbOrTx: any,
+  dbOrTx: Pick<ErpDatabase, 'insert'>,
   input: {
     category: AlertCategory;
     severity?: AlertSeverity;

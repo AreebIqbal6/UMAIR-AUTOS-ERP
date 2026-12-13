@@ -133,20 +133,40 @@ export function matchPriceListRows(
   return { matched, matchedCount, skippedCount };
 }
 
+export const MAX_PRICE_FILE_BYTES = 5 * 1024 * 1024;
+
+export function hasZipMagicBytes(bytes: Uint8Array): boolean {
+  return (
+    bytes.length >= 4 &&
+    bytes[0] === 0x50 &&
+    bytes[1] === 0x4b &&
+    bytes[2] === 0x03 &&
+    bytes[3] === 0x04
+  );
+}
+
 export async function parsePriceListFile(
   file: File,
   products: readonly Product[]
 ): Promise<PriceImportMatchResult> {
+  if (file.size > MAX_PRICE_FILE_BYTES) {
+    throw new Error('Price list file exceeds the 5 MB safety limit');
+  }
+
   const lower = file.name.toLowerCase();
   if (lower.endsWith('.csv') || file.type === 'text/csv') {
     const text = await file.text();
     return matchPriceListRows(parseCsvPriceList(text), products);
   }
 
-  if (lower.endsWith('.xlsx') || lower.endsWith('.xls')) {
+  if (lower.endsWith('.xlsx')) {
+    const buffer = await file.arrayBuffer();
+    if (!hasZipMagicBytes(new Uint8Array(buffer.slice(0, 4)))) {
+      throw new Error('Invalid .xlsx file signature — upload a genuine Excel workbook or CSV');
+    }
     const ExcelJS = (await import('exceljs')).default;
     const wb = new ExcelJS.Workbook();
-    await wb.xlsx.load(await file.arrayBuffer());
+    await wb.xlsx.load(buffer);
     const ws = wb.worksheets[0];
     if (!ws) return { matched: {}, matchedCount: 0, skippedCount: 0 };
 
@@ -158,7 +178,7 @@ export async function parsePriceListFile(
     return matchPriceListRows(mapRawGridToRows(grid), products);
   }
 
-  throw new Error('Upload a .xlsx or .csv price list file');
+  throw new Error('Upload a valid .xlsx or .csv price list file');
 }
 
 export function buildPriceListCsvTemplate(

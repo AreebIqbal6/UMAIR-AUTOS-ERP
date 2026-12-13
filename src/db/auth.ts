@@ -23,6 +23,7 @@ function createAuthInstance() {
     }),
     emailAndPassword: {
       enabled: true,
+      disableSignUp: process.env.ALLOW_PUBLIC_SIGNUP !== 'true',
     },
     user: {
       additionalFields: {
@@ -30,6 +31,7 @@ function createAuthInstance() {
           type: 'string',
           required: false,
           defaultValue: 'billing_clerk',
+          input: false,
         },
       },
     },

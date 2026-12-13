@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { LockKey, SignOut, UserCheck, X } from '@phosphor-icons/react';
 import { useErpStore } from '../store/useErpStore';
 import { broadcastSecurityEvent } from '../utils/authSecurity';
+import { useFocusTrap } from '../hooks/useFocusTrap';
 
 interface AuthModalProps {
   open: boolean;
@@ -26,6 +27,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
+  const dialogRef = useRef<HTMLDivElement>(null);
+
+  useFocusTrap(open, dialogRef, onClose);
 
   if (!open) return null;
 
@@ -41,7 +45,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       const payload =
         mode === 'signin'
           ? { email: email.trim(), password }
-          : { name: name.trim() || 'Operator', email: email.trim(), password, role: operatorRole };
+          : { name: name.trim() || 'Operator', email: email.trim(), password };
 
       const res = await fetch(endpoint, {
         method: 'POST',
@@ -98,6 +102,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       onClick={onClose}
     >
       <div
+        ref={dialogRef}
         className="w-full max-w-md cadra-card p-6 space-y-4 animate-[modalIn_180ms_ease-out]"
         onClick={(e) => e.stopPropagation()}
       >
@@ -172,14 +177,20 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             </div>
 
             {mode === 'signup' && (
-              <input
-                type="text"
-                required
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="Operator Full Name"
-                className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
-              />
+              <>
+                <input
+                  type="text"
+                  required
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="Operator Full Name"
+                  className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+                />
+                <div className="text-[11px] text-[var(--text-muted)]">
+                  New staff accounts default to Billing Clerk and require Admin provisioning or{' '}
+                  <code className="font-mono">ALLOW_PUBLIC_SIGNUP=true</code>.
+                </div>
+              </>
             )}
             <input
               type="email"

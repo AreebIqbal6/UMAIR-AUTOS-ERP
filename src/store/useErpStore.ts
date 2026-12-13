@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
-import { zustandIdbStorage } from '../utils/idbStorage';
+import { ERP_VAULT_STORAGE_KEY, zustandIdbStorage } from '../utils/idbStorage';
 import {
   ApprovalItem,
   BulkUpdatePricingSchema,
@@ -1591,6 +1591,7 @@ export const useErpStore = create<ErpState>()(
         })),
 
       resetDemoData: () => {
+        if (get().operatorRole === 'cashier') return;
         set({
           warehouses: INITIAL_WAREHOUSES,
           brands: INITIAL_BRANDS,
@@ -1612,7 +1613,7 @@ export const useErpStore = create<ErpState>()(
       },
     }),
     {
-      name: 'umair_autos_karachi_erp_v5',
+      name: ERP_VAULT_STORAGE_KEY,
       version: 5,
       storage: createJSONStorage(() => zustandIdbStorage),
     }
