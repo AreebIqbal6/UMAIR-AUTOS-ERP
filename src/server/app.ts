@@ -7,6 +7,8 @@ import type { z } from 'zod';
 import { getDb, isDatabaseConfigured } from '../db';
 import { getAuth } from '../db/auth';
 import {
+  approvals,
+  brands,
   customers,
   expenses,
   godamStock,
@@ -18,9 +20,17 @@ import {
   warehouses,
 } from '../db/schema';
 import { computeCashDrawerSummary } from '../engine/ledger';
+import { generateSmartSku } from '../data/inventoryCatalog';
 import {
+  BulkUpdatePricingSchema,
+  CreateApprovalSchema,
+  CreateBrandSchema,
+  CreateCustomerSchema,
   CreateInvoiceSchema,
+  CreateProductSchema,
+  CreateReceivingBatchSchema,
   CreateWarehouseSchema,
+  DecideApprovalSchema,
   ExpenseEntrySchema,
   OpeningStockUpdateSchema,
   PaymentEntrySchema,
@@ -39,6 +49,7 @@ import {
   fetchBootstrapSnapshot,
   txAddStockIntake,
   txCreateInvoice,
+  txReceiveBatchInvoice,
   txScanOverdueInvoices,
   txTransferGodam,
 } from './services/erpTransactions';
@@ -510,6 +521,215 @@ export function createErpApp() {
     });
 
     return c.json({ ok: true, id: code }, 201);
+  });
+
+  erp.post('/brands', requireRoles('owner', 'manager'), async (c) => {
+    const parsed = await parseBody(c.req.raw, CreateBrandSchema);
+    if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
+    const db = getDb();
+    if (!db) return c.json({ ok: false, error: 'Database unavailable' }, 503);
+
+    const id = `br-${parsed.data.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+    await db.insert(brands).values({ id, name: parsed.data.name }).onConflictDoNothing();
+    return c.json({ ok: true, id, name: parsed.data.name }, 201);
+  });
+
+  erp.post('/customers', requireRoles('owner', 'manager', 'billing_clerk'), async (c) => {
+    const parsed = await parseBody(c.req.raw, CreateCustomerSchema);
+    if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
+    const db = getDb();
+    if (!db) return c.json({ ok: false, error: 'Database unavailable' }, 503);
+
+    const customerId = parsed.data.id || sanitizeIdempotencyId('c', c.req.header('idempotency-key'));
+    await db
+      .insert(customers)
+      .values({
+        id: customerId,
+        name: parsed.data.name,
+        city: parsed.data.city || 'Local',
+        phone: parsed.data.phone ?? null,
+        isWalking: false,
+        openingReceivable: parsed.data.openingReceivable,
+      })
+      .onConflictDoNothing();
+    return c.json({ ok: true, id: customerId }, 201);
+  });
+
+  erp.post('/products', requireRoles('owner', 'manager'), async (c) => {
+    const parsed = await parseBody(c.req.raw, CreateProductSchema);
+    if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
+    const db = getDb();
+    if (!db) return c.json({ ok: false, error: 'Database unavailable' }, 503);
+
+    const existingRows = await db.select({ sku: products.sku }).from(products);
+    const usedSkus = new Set(existingRows.map((r) => r.sku.toUpperCase()));
+    const d = parsed.data;
+    const finalSku = d.sku ? d.sku.toUpperCase() : generateSmartSku(d.brand, d.name, usedSkus);
+    if (d.sku && usedSkus.has(finalSku)) {
+      return c.json({ ok: false, error: `SKU ${finalSku} already exists` }, 409);
+    }
+
+    const productId = sanitizeIdempotencyId('p', c.req.header('idempotency-key'));
+    await db.transaction(async (tx) => {
+      await tx.insert(products).values({
+        id: productId,
+        sku: finalSku,
+        brand: d.brand,
+        name: d.name,
+        category: d.category,
+        size: d.size,
+        rows: d.rows ?? null,
+        unitMode: d.unitMode,
+        avgCost: d.avgCost,
+        sellPrice: d.sellPrice,
+        kgPerPc: String(d.kgPerPc),
+        reorderPoint: d.reorderPoint,
+      });
+
+      if (d.initialQty > 0) {
+        await tx
+          .insert(godamStock)
+          .values({
+            id: `${productId}-${d.initialGodam}`,
+            productId,
+            godamId: d.initialGodam,
+            qty: d.initialQty,
+          })
+          .onConflictDoUpdate({
+            target: [godamStock.productId, godamStock.godamId],
+            set: { qty: d.initialQty, updatedAt: new Date() },
+          });
+      }
+
+      const brandId = `br-${d.brand.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+      await tx.insert(brands).values({ id: brandId, name: d.brand }).onConflictDoNothing();
+    });
+
+    return c.json({ ok: true, id: productId, sku: finalSku }, 201);
+  });
+
+  erp.post('/pricing', requireRoles('owner', 'manager'), async (c) => {
+    const parsed = await parseBody(c.req.raw, BulkUpdatePricingSchema);
+    if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
+    const db = getDb();
+    if (!db) return c.json({ ok: false, error: 'Database unavailable' }, 503);
+
+    await db.transaction(async (tx) => {
+      for (const u of parsed.data) {
+        await tx
+          .update(products)
+          .set({ avgCost: u.avgCost, sellPrice: u.sellPrice, updatedAt: new Date() })
+          .where(eq(products.id, u.productId));
+      }
+    });
+
+    return c.json({ ok: true, updated: parsed.data.length }, 200);
+  });
+
+  erp.post(
+    '/receiving-batches',
+    requireRoles('owner', 'manager', 'godam_keeper'),
+    async (c) => {
+      const parsed = await parseBody(c.req.raw, CreateReceivingBatchSchema);
+      if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
+      const db = getDb();
+      if (!db) return c.json({ ok: false, error: 'Database unavailable' }, 503);
+
+      const actor = c.get('actor');
+      const result = await txReceiveBatchInvoice(db, {
+        ...parsed.data,
+        deviceName: actor.deviceName,
+        actorRole: actor.role,
+        actorName: actor.userName,
+      });
+      if (!result.ok) return c.json(result, result.status);
+      return c.json(result, 201);
+    }
+  );
+
+  erp.post('/approvals', async (c) => {
+    const parsed = await parseBody(c.req.raw, CreateApprovalSchema);
+    if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
+    const db = getDb();
+    if (!db) return c.json({ ok: false, error: 'Database unavailable' }, 503);
+
+    const actor = c.get('actor');
+    if (actor.role === 'cashier' && parsed.data.type !== 'Price Change') {
+      return c.json({ ok: false, error: 'Cashier can only submit Price Change approvals' }, 403);
+    }
+
+    const d = parsed.data;
+    const approvalId = sanitizeIdempotencyId('apr', c.req.header('idempotency-key'));
+    const prefixMap = {
+      'Price Change': 'PRC',
+      Discount: 'DSC',
+      Expense: 'EXP',
+      'Write-off': 'WRF',
+      Transfer: 'TRF',
+    } as const;
+    const refCode = `${prefixMap[d.type]}-${String(Date.now()).slice(-4)}`;
+
+    await db
+      .insert(approvals)
+      .values({
+        id: approvalId,
+        refCode,
+        type: d.type,
+        title: d.title,
+        numericAmount: d.numericAmount,
+        amountLabel: d.amountLabel,
+        targetPartyOrGodam: d.targetPartyOrGodam,
+        reason: d.reason,
+        requestedBy: d.requestedBy,
+        requesterRole: actor.role,
+        requestedAtLabel: 'Just now',
+        createdDate: getKarachiTodayIso(),
+        status: 'pending',
+        productId: d.productId ?? null,
+        godam: d.godam ?? null,
+        toGodam: d.toGodam ?? null,
+        qty: d.qty ?? null,
+        previousCost: d.previousCost ?? null,
+        previousSellPrice: d.previousSellPrice ?? null,
+        requestedCost: d.requestedCost ?? null,
+        requestedSellPrice: d.requestedSellPrice ?? null,
+        expenseCategory: d.expenseCategory ?? null,
+      })
+      .onConflictDoNothing();
+
+    return c.json({ ok: true, id: approvalId, refCode }, 201);
+  });
+
+  erp.post('/approvals/:id/decide', requireRoles('owner', 'manager'), async (c) => {
+    const parsed = await parseBody(c.req.raw, DecideApprovalSchema);
+    if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
+    const db = getDb();
+    if (!db) return c.json({ ok: false, error: 'Database unavailable' }, 503);
+
+    const approvalId = c.req.param('id') ?? '';
+    const [item] = await db.select().from(approvals).where(eq(approvals.id, approvalId));
+    if (!item) return c.json({ ok: false, error: 'Approval request not found' }, 404);
+    if (item.status !== 'pending') {
+      return c.json({ ok: false, error: 'Approval already decided' }, 409);
+    }
+
+    const today = getKarachiTodayIso();
+    await db.transaction(async (tx) => {
+      if (parsed.data.decision === 'approved' && item.type === 'Price Change' && item.productId) {
+        const patch: { avgCost?: number; sellPrice?: number; updatedAt: Date } = {
+          updatedAt: new Date(),
+        };
+        if (item.requestedCost != null) patch.avgCost = item.requestedCost;
+        if (item.requestedSellPrice != null) patch.sellPrice = item.requestedSellPrice;
+        await tx.update(products).set(patch).where(eq(products.id, item.productId));
+      }
+      await tx
+        .update(approvals)
+        .set({ status: parsed.data.decision, decidedAt: today })
+        .where(eq(approvals.id, approvalId));
+    });
+
+    return c.json({ ok: true, status: parsed.data.decision }, 200);
   });
 
   erp.post('/alerts/:id/read', requireRoles('owner', 'manager'), async (c) => {

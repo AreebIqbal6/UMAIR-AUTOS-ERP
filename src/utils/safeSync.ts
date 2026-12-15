@@ -10,7 +10,13 @@ export interface OfflineSyncMutation {
     | 'PAYMENT'
     | 'EXPENSE'
     | 'SHIFT_CLOSE'
-    | 'ADD_WAREHOUSE';
+    | 'ADD_WAREHOUSE'
+    | 'ADD_BRAND'
+    | 'ADD_CUSTOMER'
+    | 'ADD_PRODUCT'
+    | 'UPDATE_PRICING'
+    | 'RECEIVE_BATCH'
+    | 'CREATE_APPROVAL';
   summary: string;
   payload: Record<string, unknown>;
   createdAt: string;
@@ -81,6 +87,12 @@ const KIND_ENDPOINT_MAP: Record<
   | '/api/erp/expenses'
   | '/api/erp/shifts'
   | '/api/erp/warehouses'
+  | '/api/erp/brands'
+  | '/api/erp/customers'
+  | '/api/erp/products'
+  | '/api/erp/pricing'
+  | '/api/erp/receiving-batches'
+  | '/api/erp/approvals'
 > = {
   INVOICE: '/api/erp/invoices',
   STOCK_INTAKE: '/api/erp/intake',
@@ -89,6 +101,12 @@ const KIND_ENDPOINT_MAP: Record<
   EXPENSE: '/api/erp/expenses',
   SHIFT_CLOSE: '/api/erp/shifts',
   ADD_WAREHOUSE: '/api/erp/warehouses',
+  ADD_BRAND: '/api/erp/brands',
+  ADD_CUSTOMER: '/api/erp/customers',
+  ADD_PRODUCT: '/api/erp/products',
+  UPDATE_PRICING: '/api/erp/pricing',
+  RECEIVE_BATCH: '/api/erp/receiving-batches',
+  CREATE_APPROVAL: '/api/erp/approvals',
 };
 
 async function performFlush(): Promise<{

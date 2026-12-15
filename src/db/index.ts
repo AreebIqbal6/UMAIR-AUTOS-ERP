@@ -8,10 +8,20 @@ let cachedPool: Pool | null = null;
 let cachedDb: ErpDatabase | null = null;
 
 /**
+ * Resolves the Neon / PostgreSQL connection URL (supports both DATABASE_URL and Vercel Marketplace POSTGRES_URL).
+ */
+export function resolveDatabaseUrl(): string | undefined {
+  if (typeof process === 'undefined') return undefined;
+  const raw = process.env?.DATABASE_URL || process.env?.POSTGRES_URL;
+  const trimmed = raw?.trim();
+  return trimmed || undefined;
+}
+
+/**
  * Checks whether Neon Serverless Postgres is configured in runtime environment.
  */
 export function isDatabaseConfigured(): boolean {
-  return typeof process !== 'undefined' && Boolean(process.env?.DATABASE_URL);
+  return Boolean(resolveDatabaseUrl());
 }
 
 /**
@@ -19,7 +29,7 @@ export function isDatabaseConfigured(): boolean {
  * so full ACID Postgres transactions (db.transaction) work without crashing unconfigured builds.
  */
 export function getDb(): ErpDatabase | null {
-  const url = typeof process !== 'undefined' ? process.env?.DATABASE_URL : undefined;
+  const url = resolveDatabaseUrl();
   if (!url) return null;
 
   if (!cachedDb) {
@@ -27,4 +37,12 @@ export function getDb(): ErpDatabase | null {
     cachedDb = drizzle(cachedPool, { schema });
   }
   return cachedDb;
+}
+
+export async function closeDb(): Promise<void> {
+  if (cachedPool) {
+    await cachedPool.end();
+    cachedPool = null;
+    cachedDb = null;
+  }
 }

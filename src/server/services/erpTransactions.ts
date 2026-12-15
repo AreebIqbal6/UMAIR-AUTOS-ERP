@@ -646,3 +646,165 @@ export async function txScanOverdueInvoices(db: ErpDatabase, referenceDate: stri
   }
   return created;
 }
+
+export async function txReceiveBatchInvoice(
+  db: ErpDatabase,
+  input: {
+    supplierId?: string;
+    supplierName: string;
+    godam: GodamId;
+    date: string;
+    referenceNo?: string;
+    note?: string;
+    lines: { productId: string; qty: number; unitCost: number }[];
+    deviceName: string;
+    actorRole: OperatorRole;
+    actorName: string;
+  }
+) {
+  return db.transaction(async (tx) => {
+    const uniqueIds = [...new Set(input.lines.map((l) => l.productId))].sort();
+    const prodById = new Map<string, { id: string; sku: string; brand: string; name: string; size: string; avgCost: number }>();
+    const totalByProduct = new Map<string, number>();
+    const godamRowByProduct = new Map<string, { id: string; qty: number } | undefined>();
+
+    for (const pid of uniqueIds) {
+      const prodRes = await tx.execute(
+        sql`SELECT id, sku, brand, name, size, avg_cost FROM products WHERE id = ${pid} FOR UPDATE`
+      );
+      const prod = prodRes.rows[0] as
+        | { id: string; sku: string; brand: string; name: string; size: string; avg_cost: number }
+        | undefined;
+      if (!prod) {
+        return { ok: false as const, status: 404 as const, error: `Product ${pid} not found` };
+      }
+      prodById.set(pid, { ...prod, avgCost: Number(prod.avg_cost) });
+
+      const stockRes = await tx.execute(
+        sql`SELECT id, godam_id, qty FROM godam_stock WHERE product_id = ${pid} FOR UPDATE`
+      );
+      const rows = stockRes.rows as { id: string; godam_id: string; qty: number }[];
+      totalByProduct.set(
+        pid,
+        rows.reduce((s, r) => s + Number(r.qty), 0)
+      );
+      const targetRow = rows.find((r) => r.godam_id === input.godam);
+      godamRowByProduct.set(pid, targetRow ? { id: targetRow.id, qty: Number(targetRow.qty) } : undefined);
+    }
+
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(7042102)`);
+    const maxRes = await tx.execute(
+      sql`SELECT COALESCE(MAX(NULLIF(regexp_replace(id, '[^0-9]', '', 'g'), '')::int), 1000) AS max_num FROM receiving_batches`
+    );
+    const nextNum = Number((maxRes.rows[0] as { max_num?: number })?.max_num ?? 1000) + 1;
+    const batchId = `RCV-${nextNum}`;
+
+    let totalQty = 0;
+    let totalCost = 0;
+    const batchLinesPayload: {
+      id: string;
+      batchId: string;
+      productId: string;
+      sku: string;
+      brand: string;
+      productName: string;
+      size: string;
+      qty: number;
+      unitCost: number;
+      lineTotal: number;
+    }[] = [];
+
+    for (let idx = 0; idx < input.lines.length; idx += 1) {
+      const l = input.lines[idx];
+      const prod = prodById.get(l.productId)!;
+      const curTotal = totalByProduct.get(prod.id) ?? 0;
+      const newAvg = computeWeightedAverageCost(curTotal, prod.avgCost, l.qty, l.unitCost);
+      prod.avgCost = newAvg;
+      totalByProduct.set(prod.id, curTotal + l.qty);
+
+      await tx
+        .update(products)
+        .set({ avgCost: newAvg, updatedAt: new Date() })
+        .where(eq(products.id, prod.id));
+
+      const existingRow = godamRowByProduct.get(prod.id);
+      if (existingRow) {
+        existingRow.qty += l.qty;
+        await tx
+          .update(godamStock)
+          .set({ qty: existingRow.qty, updatedAt: new Date() })
+          .where(eq(godamStock.id, existingRow.id));
+      } else {
+        const newRowId = `${prod.id}-${input.godam}`;
+        godamRowByProduct.set(prod.id, { id: newRowId, qty: l.qty });
+        await tx.insert(godamStock).values({
+          id: newRowId,
+          productId: prod.id,
+          godamId: input.godam,
+          qty: l.qty,
+        });
+      }
+
+      await tx.insert(stockBatches).values({
+        id: makeServerId('b'),
+        productId: prod.id,
+        date: input.date,
+        godamId: input.godam,
+        qty: l.qty,
+        unitCost: l.unitCost,
+        deviceName: input.deviceName,
+      });
+
+      const lineTotal = Math.round(l.qty * l.unitCost);
+      totalQty += l.qty;
+      totalCost += lineTotal;
+      batchLinesPayload.push({
+        id: `${batchId}-L${idx + 1}`,
+        batchId,
+        productId: prod.id,
+        sku: prod.sku,
+        brand: prod.brand,
+        productName: prod.name,
+        size: prod.size,
+        qty: l.qty,
+        unitCost: l.unitCost,
+        lineTotal,
+      });
+    }
+
+    await tx.insert(receivingBatches).values({
+      id: batchId,
+      date: input.date,
+      supplierId: input.supplierId ?? null,
+      supplierName: input.supplierName,
+      godamId: input.godam,
+      referenceNo: input.referenceNo ?? null,
+      note: input.note ?? null,
+      totalQty,
+      totalCost,
+    });
+    if (batchLinesPayload.length > 0) {
+      await tx.insert(receivingBatchLines).values(batchLinesPayload);
+    }
+
+    if (input.supplierId) {
+      await tx
+        .update(suppliers)
+        .set({ totalBilled: sql`${suppliers.totalBilled} + ${totalCost}` })
+        .where(eq(suppliers.id, input.supplierId));
+    }
+
+    await emitOwnerAlert(tx, {
+      category: 'device_activity',
+      severity: 'info',
+      deviceName: input.deviceName,
+      actorRole: input.actorRole,
+      actorName: input.actorName,
+      title: `${batchId} received +${totalQty} pcs -> ${input.godam}`,
+      detail: `${input.supplierName} · Rs ${totalCost.toLocaleString()}`,
+      refId: batchId,
+    });
+
+    return { ok: true as const, batchId, totalQty, totalCost };
+  });
+}

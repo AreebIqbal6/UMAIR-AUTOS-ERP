@@ -96,6 +96,18 @@ export const CreateBrandSchema = z.object({
   name: z.string().trim().min(2, 'Enter brand name').max(40),
 });
 
+export const CreateCustomerSchema = z.object({
+  id: z.string().trim().min(1).max(60).optional(),
+  name: z.string().trim().min(2, 'Customer name must be at least 2 characters').max(80),
+  city: z.string().trim().max(60).default('Local'),
+  phone: z.string().trim().max(32).optional(),
+  openingReceivable: z.number().nonnegative().max(1000000000).default(0),
+});
+
+export const DecideApprovalSchema = z.object({
+  decision: z.enum(['approved', 'rejected']),
+});
+
 export const BulkUpdatePricingSchema = z
   .array(UpdateProductPricingSchema)
   .min(1, 'Modify at least one item rate')

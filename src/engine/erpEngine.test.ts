@@ -61,6 +61,7 @@ import { buildSingleInvoiceExcelBytes } from '../utils/exportExcel';
 import { compareVersions, isVersionOutdated } from '../utils/versionEnforcer';
 import { useErpStore } from '../store/useErpStore';
 import { erpApp } from '../server/app';
+import { resolveDatabaseUrl } from '../db';
 
 const sampleProduct: Product = {
   id: 'p-king-4r',
@@ -1234,5 +1235,37 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
       body: JSON.stringify({}),
     });
     expect(invRes.status).toBe(503);
+
+    for (const ep of [
+      '/api/erp/brands',
+      '/api/erp/customers',
+      '/api/erp/products',
+      '/api/erp/pricing',
+      '/api/erp/receiving-batches',
+      '/api/erp/approvals',
+    ]) {
+      const r = await erpApp.request(ep, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      expect(r.status).toBe(503);
+    }
+
+    // Database URL resolver supports both DATABASE_URL and Vercel POSTGRES_URL
+    const prevDb = process.env.DATABASE_URL;
+    const prevPg = process.env.POSTGRES_URL;
+    try {
+      delete process.env.DATABASE_URL;
+      process.env.POSTGRES_URL = 'postgresql://neon:pass@ep-demo.neon.tech/neondb?sslmode=require';
+      expect(resolveDatabaseUrl()).toContain('ep-demo.neon.tech');
+      process.env.DATABASE_URL = 'postgresql://neon:pass@ep-primary.neon.tech/neondb?sslmode=require';
+      expect(resolveDatabaseUrl()).toContain('ep-primary.neon.tech');
+    } finally {
+      if (prevDb === undefined) delete process.env.DATABASE_URL;
+      else process.env.DATABASE_URL = prevDb;
+      if (prevPg === undefined) delete process.env.POSTGRES_URL;
+      else process.env.POSTGRES_URL = prevPg;
+    }
   });
 });

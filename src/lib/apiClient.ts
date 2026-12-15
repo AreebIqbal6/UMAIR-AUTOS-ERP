@@ -76,7 +76,13 @@ export async function postErpMutation(
     | '/api/erp/payments'
     | '/api/erp/expenses'
     | '/api/erp/shifts'
-    | '/api/erp/warehouses',
+    | '/api/erp/warehouses'
+    | '/api/erp/brands'
+    | '/api/erp/customers'
+    | '/api/erp/products'
+    | '/api/erp/pricing'
+    | '/api/erp/receiving-batches'
+    | '/api/erp/approvals',
   payload: Record<string, unknown>,
   idempotencyKey?: string
 ): Promise<{ ok: boolean; status: number }> {

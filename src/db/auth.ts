@@ -11,7 +11,11 @@ function createAuthInstance() {
 
   const baseURL =
     process.env.BETTER_AUTH_URL ??
-    (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : 'http://localhost:5173');
+    (process.env.VERCEL_ENV === 'production'
+      ? 'https://umairautoserp.vercel.app'
+      : process.env.VERCEL_URL
+        ? `https://${process.env.VERCEL_URL}`
+        : 'http://localhost:5173');
 
   return betterAuth({
     appName: 'Umair Autos ERP (Karachi)',

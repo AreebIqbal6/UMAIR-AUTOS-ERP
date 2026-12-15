@@ -11,7 +11,12 @@
     "lint": "eslint .",
     "test": "vitest run",
     "bump": "node scripts/bump.cjs",
-    "verify": "npm run lint && npm run test && npm run build"
+    "verify": "npm run lint && npm run test && npm run build",
+    "db:push": "drizzle-kit push",
+    "db:generate": "drizzle-kit generate",
+    "db:seed": "node --env-file-if-exists=.env.local ./node_modules/tsx/dist/cli.mjs scripts/seed-neon.ts",
+    "db:seed:clean": "node --env-file-if-exists=.env.local ./node_modules/tsx/dist/cli.mjs scripts/seed-neon.ts --clean-start",
+    "db:studio": "drizzle-kit studio"
   },
   "dependencies": {
     "@neondatabase/serverless": "^1.2.2",

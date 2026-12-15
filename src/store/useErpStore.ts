@@ -417,6 +417,9 @@ export const useErpStore = create<ErpState>()(
           return { ok: false, error: `Brand "${clean}" already exists` };
         }
         set((s) => ({ brands: [...s.brands, clean].sort() }));
+        void enqueueSyncMutation('ADD_BRAND', `Add brand ${clean}`, { name: clean }).then(
+          (count) => set({ pendingSyncCount: count })
+        );
         return { ok: true, message: `Added brand "${clean}"` };
       },
 
@@ -447,6 +450,11 @@ export const useErpStore = create<ErpState>()(
             ...s.ownerAlerts,
           ].slice(0, 60),
         }));
+        void enqueueSyncMutation(
+          'UPDATE_PRICING',
+          `Update pricing · ${target.sku}`,
+          [{ productId, avgCost, sellPrice }] as unknown as Record<string, unknown>
+        ).then((count) => set({ pendingSyncCount: count }));
         return {
           ok: true,
           message: `Updated ${target.brand} ${target.name} rates (Cost Rs ${avgCost.toLocaleString()} · Sell Rs ${sellPrice.toLocaleString()})`,
@@ -501,6 +509,11 @@ export const useErpStore = create<ErpState>()(
             ...s.ownerAlerts,
           ].slice(0, 60),
         }));
+        void enqueueSyncMutation(
+          'UPDATE_PRICING',
+          `Bulk rate update (${updatedCount} SKUs)`,
+          parsed.data as unknown as Record<string, unknown>
+        ).then((count) => set({ pendingSyncCount: count }));
         return { ok: true, message: `Saved updated rates for ${updatedCount} SKU(s)` };
       },
 
@@ -583,6 +596,10 @@ export const useErpStore = create<ErpState>()(
             ? s.brands
             : [...s.brands, newProd.brand].sort(),
         }));
+        void enqueueSyncMutation('ADD_PRODUCT', `Add SKU ${newProd.sku}`, {
+          ...d,
+          sku: finalSku,
+        }).then((count) => set({ pendingSyncCount: count }));
         return { ok: true, message: `Added ${newProd.brand} ${newProd.name} (${newProd.sku})` };
       },
 
@@ -726,13 +743,11 @@ export const useErpStore = create<ErpState>()(
           ].slice(0, 60),
         });
 
-        for (const l of builtLines) {
-          void enqueueSyncMutation(
-            'STOCK_INTAKE',
-            `${batchId} · ${l.sku} +${l.qty} into ${godam}`,
-            { productId: l.productId, godam, qty: l.qty, unitCost: l.unitCost, date }
-          ).then((count) => set({ pendingSyncCount: count }));
-        }
+        void enqueueSyncMutation(
+          'RECEIVE_BATCH',
+          `${batchId} · ${totalQty} pcs into ${godam}`,
+          parsed.data as unknown as Record<string, unknown>
+        ).then((count) => set({ pendingSyncCount: count }));
 
         return {
           ok: true,
@@ -1398,6 +1413,13 @@ export const useErpStore = create<ErpState>()(
           openingReceivable: safeOpening,
         };
         set((s) => ({ customers: [...s.customers, newCust] }));
+        void enqueueSyncMutation('ADD_CUSTOMER', `Add customer ${cleanName}`, {
+          id: newCust.id,
+          name: cleanName,
+          city: cleanCity,
+          phone: phone?.trim() || undefined,
+          openingReceivable: safeOpening,
+        }).then((count) => set({ pendingSyncCount: count }));
         return { ok: true, message: `Added ledger customer ${cleanName}`, customer: newCust };
       },
 
@@ -1440,6 +1462,11 @@ export const useErpStore = create<ErpState>()(
           expenseCategory: d.expenseCategory,
         };
         set((s) => ({ approvals: [item, ...s.approvals] }));
+        void enqueueSyncMutation(
+          'CREATE_APPROVAL',
+          `${item.refCode} · ${item.title}`,
+          parsed.data as unknown as Record<string, unknown>
+        ).then((count) => set({ pendingSyncCount: count }));
         return { ok: true, message: `Queued ${item.refCode} for Admin sign-off` };
       },
 
