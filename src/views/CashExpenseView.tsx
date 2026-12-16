@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowDownLeft, ArrowUpRight, CheckCircle, Coins, Lock, Plus, Printer, Receipt, ShieldCheck } from '@phosphor-icons/react';
+import { ArrowDownLeft, ArrowUpRight, CheckCircle, Coins, Plus, Printer, Receipt, ShieldCheck } from '@phosphor-icons/react';
 import { ExpenseRecord, ShiftClosing } from '../schemas/erpSchemas';
 import { useErpStore } from '../store/useErpStore';
 import { computeCashDrawerSummary } from '../engine/ledger';
@@ -15,11 +15,9 @@ export const CashExpenseView: React.FC<{ onShowToast: (msg: string) => void }> =
     ledgerEntries,
     expenses,
     shifts,
-    operatorRole,
     recordExpense,
     recordShiftClosing,
   } = useErpStore();
-  const isCashier = operatorRole === 'cashier';
 
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState<ExpenseRecord['category']>('Factory Labor');
@@ -81,13 +79,6 @@ export const CashExpenseView: React.FC<{ onShowToast: (msg: string) => void }> =
 
   return (
     <div className="space-y-4">
-      {isCashier && (
-        <div className="cadra-card px-4 py-2.5 flex items-center gap-2 bg-[var(--accent-amber)]/10 border border-[var(--accent-amber)]/30 text-[12px] font-medium text-[var(--text-primary)]">
-          <Lock size={14} weight="bold" className="text-[var(--accent-amber)]" />
-          <span>Cashier View-Only Mode — Cash drawer history is visible, but vouchers &amp; shift closings require Manager/Owner access.</span>
-        </div>
-      )}
-
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <article className="cadra-kpi-hero p-5">
           <div className="inline-flex items-center gap-1.5 text-[12px] text-[var(--text-kpi-hero-muted)]">
@@ -127,7 +118,6 @@ export const CashExpenseView: React.FC<{ onShowToast: (msg: string) => void }> =
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        {!isCashier && (
           <form onSubmit={handleAddExpense} className="lg:col-span-5 cadra-card p-5 space-y-3 text-[12px]">
             <div className="flex items-center justify-between gap-2">
               <div className="inline-flex items-center gap-2 text-[14px] font-bold maxim-bar text-[var(--text-primary)]">
@@ -204,9 +194,8 @@ export const CashExpenseView: React.FC<{ onShowToast: (msg: string) => void }> =
               Deduct from Cash Drawer
             </button>
           </form>
-        )}
 
-        <section className={`${isCashier ? 'lg:col-span-12' : 'lg:col-span-7'} cadra-card p-5`}>
+        <section className="lg:col-span-7 cadra-card p-5">
           <div className="inline-flex items-center gap-2 text-[14px] font-bold maxim-bar text-[var(--text-primary)] mb-3">
             <Receipt size={16} />
             <span>Cash Expense Sheet ({cashExpensesList.length})</span>
@@ -236,7 +225,6 @@ export const CashExpenseView: React.FC<{ onShowToast: (msg: string) => void }> =
 
       {/* Shift Z-Report Drawer Closing & Handover */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        {!isCashier && (
           <form onSubmit={handleCloseShift} className="lg:col-span-5 cadra-card p-5 space-y-3 text-[12px]">
           <div className="inline-flex items-center gap-2 text-[14px] font-bold maxim-bar text-[var(--text-primary)]">
             <ShieldCheck size={16} />
@@ -305,9 +293,8 @@ export const CashExpenseView: React.FC<{ onShowToast: (msg: string) => void }> =
             Log Shift Z-Report
           </button>
         </form>
-        )}
 
-        <section className={`${isCashier ? 'lg:col-span-12' : 'lg:col-span-7'} cadra-card p-5`}>
+        <section className="lg:col-span-7 cadra-card p-5">
           <div className="inline-flex items-center gap-2 text-[14px] font-bold maxim-bar text-[var(--text-primary)] mb-3">
             <CheckCircle size={15} className="text-[var(--accent-emerald)]" />
             <span>Closed Shifts History ({shifts.length})</span>

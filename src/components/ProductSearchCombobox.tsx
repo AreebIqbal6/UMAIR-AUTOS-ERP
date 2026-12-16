@@ -17,7 +17,7 @@ export const ProductSearchCombobox: React.FC<ProductSearchComboboxProps> = ({
   warehouses,
   value,
   onSelect,
-  placeholder = 'Search brand, size (26*25), SKU (KI-2625), 5R, godam...',
+  placeholder = 'Search brand, size (26*25 or 26,5), SKU (KI-2625), 5R, godown...',
   showCostHint = false,
 }) => {
   const selected = products.find((p) => p.id === value);
@@ -37,10 +37,19 @@ export const ProductSearchCombobox: React.FC<ProductSearchComboboxProps> = ({
   }, []);
 
   const matches = useMemo(() => {
-    const filtered = query.trim()
+    const trimmed = query.trim().toLowerCase();
+    const filtered = trimmed
       ? products.filter((p) => matchesProductQuery(p, query, warehouses))
-      : products;
-    return filtered.slice(0, 40);
+      : [...products];
+    if (trimmed) {
+      filtered.sort((a, b) => {
+        const aExact = a.sku.toLowerCase() === trimmed ? 0 : a.sku.toLowerCase().startsWith(trimmed) ? 1 : 2;
+        const bExact = b.sku.toLowerCase() === trimmed ? 0 : b.sku.toLowerCase().startsWith(trimmed) ? 1 : 2;
+        if (aExact !== bExact) return aExact - bExact;
+        return getTotalStock(b) - getTotalStock(a);
+      });
+    }
+    return filtered.slice(0, 60);
   }, [products, warehouses, query]);
 
   const safeIdx = matches.length > 0 ? Math.min(highlightIdx, matches.length - 1) : 0;

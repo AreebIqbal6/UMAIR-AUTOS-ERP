@@ -7,7 +7,13 @@ import { computeCustomerBalance } from './engine/ledger';
 import { fetchApiHealth, fetchAuthSession, fetchCloudBootstrap } from './lib/apiClient';
 import { sweepUnbackedInvoices, type FullErpBackupPayload } from './utils/autoBackup';
 import { subscribeCrossTabSecurity } from './utils/authSecurity';
-import { OPERATOR_ROLES, OperatorRole } from './schemas/erpSchemas';
+import {
+  canSeeModule,
+  normalizeOperatorRole,
+  OPERATOR_ROLES,
+  OperatorRole,
+  ROLE_LABELS,
+} from './schemas/erpSchemas';
 import { MainNavId, TopNav } from './components/TopNav';
 import { FloatingDock } from './components/FloatingDock';
 import { MobileBottomNav } from './components/MobileBottomNav';
@@ -70,13 +76,27 @@ export function App() {
     products,
     customers,
     ledgerEntries,
-    approvals,
+    registeredDevices,
+    currentDeviceId,
+    operatorRole,
+    profileVisibility,
+    authenticatedLocally,
+    authenticateLocalProfile,
+    ensureCurrentDeviceRegistered,
+    decideDeviceAccess,
     hydrateFromCloud,
     refreshSyncCount,
     runSyncFlush,
   } = useErpStore();
   const queryClient = useQueryClient();
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [gateRole, setGateRole] = useState<OperatorRole>('admin_1');
+  const [gatePassword, setGatePassword] = useState('');
+  const [deviceUnlockPw, setDeviceUnlockPw] = useState('');
+
+  useEffect(() => {
+    ensureCurrentDeviceRegistered();
+  }, [ensureCurrentDeviceRegistered]);
 
   const { data: apiHealth } = useQuery({
     queryKey: ['api-health'],
@@ -109,8 +129,8 @@ export function App() {
   // Enforce server-authenticated role when signed into Neon Auth so UI cannot self-escalate
   useEffect(() => {
     const r = authSession?.role;
-    if (r && (OPERATOR_ROLES as readonly string[]).includes(r)) {
-      useErpStore.setState({ operatorRole: r as OperatorRole });
+    if (r) {
+      useErpStore.setState({ operatorRole: normalizeOperatorRole(r) });
     }
   }, [authSession?.role]);
 
@@ -288,8 +308,13 @@ export function App() {
   );
 
   const pendingApprovalsCount = useMemo(
-    () => approvals.filter((a) => a.status === 'pending').length,
-    [approvals]
+    () => registeredDevices.filter((d) => d.status === 'pending').length,
+    [registeredDevices]
+  );
+
+  const currentDevice = useMemo(
+    () => registeredDevices.find((d) => d.id === currentDeviceId),
+    [registeredDevices, currentDeviceId]
   );
 
   const openInvoiceBuilder = useCallback(() => {
@@ -338,9 +363,9 @@ export function App() {
 
   const headerMap: Record<MainNavId, { breadcrumbs: string[]; title: string }> = {
     dashboard: { breadcrumbs: ['Umair Autos', 'Home'], title: 'Shop Overview' },
-    approvals: { breadcrumbs: ['Umair Autos', 'Admin Sign-Off', 'Approvals'], title: 'Approvals' },
+    approvals: { breadcrumbs: ['Umair Autos', 'ADMIN 1 Security', 'Devices'], title: 'Device Approvals & Access' },
     invoices: { breadcrumbs: ['Umair Autos', 'Counter Billing', 'Bills'], title: 'Bills & Invoices' },
-    stock: { breadcrumbs: ['Umair Autos', 'Karachi Inventory', 'All Warehouses'], title: 'Stock & Warehouses' },
+    stock: { breadcrumbs: ['Umair Autos', 'Karachi Inventory', 'All Godowns'], title: 'Stock & Godowns' },
     ledgers: { breadcrumbs: ['Umair Autos', 'Cash Flow & Accounts', 'Ledger'], title: 'Ledger, Cash Flow & Bank' },
     cash: { breadcrumbs: ['Umair Autos', 'Physical Drawer', 'Cash'], title: 'Cash Drawer & Expenses' },
     reporting: { breadcrumbs: ['Umair Autos', 'Profit & Loss', 'Reports'], title: 'Profit & Sales Reports' },
@@ -370,16 +395,129 @@ export function App() {
 
   const showLegacyPageHeader = !['dashboard', 'approvals', 'invoices'].includes(activeNav);
 
-  const mobileSecondaryItems: { id: MainNavId; label: string; badge?: number }[] = [
-    { id: 'dashboard', label: 'Home' },
-    { id: 'invoices', label: 'Bills' },
-    { id: 'stock', label: 'Stock', badge: lowStockCount },
-    { id: 'ledgers', label: 'Ledger', badge: openReceivablesCount },
-    { id: 'cash', label: 'Cash' },
-    { id: 'approvals', label: 'Approvals', badge: pendingApprovalsCount },
-    { id: 'reporting', label: 'Reports' },
-    { id: 'setup', label: 'Setup' },
-  ];
+  const mobileSecondaryItems: { id: MainNavId; label: string; badge?: number }[] = (
+    [
+      { id: 'dashboard' as const, label: 'Home' },
+      { id: 'invoices' as const, label: 'Bills' },
+      { id: 'stock' as const, label: 'Stock', badge: lowStockCount },
+      { id: 'ledgers' as const, label: 'Ledger', badge: openReceivablesCount },
+      { id: 'cash' as const, label: 'Cash' },
+      { id: 'approvals' as const, label: 'Approvals', badge: pendingApprovalsCount },
+      { id: 'reporting' as const, label: 'Reports' },
+      { id: 'setup' as const, label: 'Setup' },
+    ] satisfies { id: MainNavId; label: string; badge?: number }[]
+  ).filter((m) => canSeeModule(operatorRole, m.id, profileVisibility));
+
+  if (!authenticatedLocally && !authSession?.email) {
+    return (
+      <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] flex items-center justify-center p-4">
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            const res = await authenticateLocalProfile(gateRole, gatePassword);
+            if (res.ok) {
+              setGatePassword('');
+              toast(res.message);
+            } else {
+              toast(res.error);
+            }
+          }}
+          className="w-full max-w-md cadra-card p-6 space-y-4"
+        >
+          <div className="text-center space-y-1">
+            <img
+              src="/brand/umair-autos-logo.png"
+              alt="Umair Autos"
+              width={200}
+              height={32}
+              className="h-8 w-auto mx-auto object-contain"
+            />
+            <h1 className="text-[18px] font-bold pt-2">Umair Autos ERP Login</h1>
+            <p className="text-[12px] text-[var(--text-muted)] m-0">
+              Select your profile and enter password to open counter session
+            </p>
+          </div>
+          <div className="grid grid-cols-3 gap-1.5">
+            {OPERATOR_ROLES.map((r) => (
+              <button
+                key={r}
+                type="button"
+                onClick={() => setGateRole(r)}
+                className={`py-2 px-2 rounded-xl text-[11px] font-semibold cursor-pointer border ${
+                  gateRole === r
+                    ? 'bg-[var(--brand-navy)] text-white border-[var(--brand-navy)]'
+                    : 'bg-[var(--bg-surface-subtle)] text-[var(--text-secondary)] border-[var(--border-subtle)]'
+                }`}
+              >
+                {ROLE_LABELS[r]}
+              </button>
+            ))}
+          </div>
+          <input
+            type="password"
+            required
+            autoFocus
+            value={gatePassword}
+            onChange={(e) => setGatePassword(e.target.value)}
+            placeholder="Enter Profile Password"
+            className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[13px]"
+          />
+          <button
+            type="submit"
+            className="w-full py-2.5 rounded-full bg-[var(--brand-crimson)] hover:bg-[var(--brand-crimson-hover)] text-white text-[13px] font-semibold cursor-pointer btn-press"
+          >
+            Sign In as {ROLE_LABELS[gateRole]}
+          </button>
+          <Toaster position="bottom-right" theme={theme} richColors closeButton />
+        </form>
+      </div>
+    );
+  }
+
+  if (currentDevice && currentDevice.status !== 'active') {
+    return (
+      <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] flex items-center justify-center p-4">
+        <div className="w-full max-w-md cadra-card p-6 space-y-4">
+          <h1 className="text-[18px] font-bold text-[var(--brand-crimson)]">
+            {currentDevice.status === 'revoked'
+              ? 'Device Access Revoked'
+              : 'New Device Approval Required'}
+          </h1>
+          <p className="text-[12.5px] text-[var(--text-secondary)] m-0">
+            Terminal <strong>{currentDevice.deviceName}</strong> ({currentDevice.browserInfo}) cannot
+            access Umair Autos ERP until <strong>ADMIN 1 (Main)</strong> approves it with the
+            ADMIN 1 password.
+          </p>
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              useErpStore.setState({ operatorRole: 'admin_1' });
+              const res = await decideDeviceAccess(currentDevice.id, 'active', deviceUnlockPw);
+              toast(res.ok ? res.message : res.error);
+              setDeviceUnlockPw('');
+            }}
+            className="space-y-3"
+          >
+            <input
+              type="password"
+              required
+              value={deviceUnlockPw}
+              onChange={(e) => setDeviceUnlockPw(e.target.value)}
+              placeholder="ADMIN 1 Password to Authorize This Device"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[13px]"
+            />
+            <button
+              type="submit"
+              className="w-full py-2.5 rounded-full bg-[var(--brand-navy)] text-white text-[13px] font-semibold cursor-pointer"
+            >
+              Approve &amp; Unlock Device
+            </button>
+          </form>
+          <Toaster position="bottom-right" theme={theme} richColors closeButton />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] pb-24 lg:pb-14">
@@ -464,6 +602,17 @@ export function App() {
                 />
               )}
 
+              {!canSeeModule(operatorRole, activeNav, profileVisibility) ? (
+                <div className="cadra-card p-8 text-center space-y-2">
+                  <h2 className="text-[16px] font-bold text-[var(--text-primary)]">
+                    Section Hidden by ADMIN 1 (Main)
+                  </h2>
+                  <p className="text-[12.5px] text-[var(--text-muted)] m-0">
+                    Ask ADMIN 1 to enable this module in Approvals → Profile Permissions if needed.
+                  </p>
+                </div>
+              ) : (
+                <>
               {routeState === 'dashboard' && (
                 <DashboardView
                   onNavigate={(nav) => navigate(nav, nav === 'stock' ? 'godams' : 'stock')}
@@ -509,6 +658,8 @@ export function App() {
                   onShowToast={showToast}
                   cloudRoleLocked={Boolean(authSession?.email)}
                 />
+              )}
+                </>
               )}
             </>
           )}

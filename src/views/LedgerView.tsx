@@ -2,9 +2,9 @@ import React, { useMemo, useState } from 'react';
 import {
   Bank,
   BookOpen,
-  ChartBar,
+  CalendarBlank,
   Coins,
-  Lock,
+  FilePdf,
   Plus,
   UserPlus,
   WhatsappLogo,
@@ -13,12 +13,13 @@ import { ExpenseRecord, LedgerEntry } from '../schemas/erpSchemas';
 import { useErpStore } from '../store/useErpStore';
 import {
   computeCashDrawerSummary,
-  computeCashFlowTimeline,
+  computeCashFlowTransactions,
   computeCustomerBalance,
+  computePartyRunningStatement,
 } from '../engine/ledger';
+import { exportPartyLedgerPdf } from '../utils/exportPdf';
 import { buildWhatsAppUrl, generateLedgerWhatsAppText } from '../utils/whatsapp';
 import { PartyPaymentDots } from '../components/ActivityDotMatrix';
-import { LiveCashFlowChart } from '../components/Charts';
 import { DataTable, ErpColumnDef } from '../components/DataTable';
 import { QuickCreateType } from '../components/QuickCreateModals';
 import { SlidingTabs } from '../components/SlidingTabs';
@@ -36,18 +37,28 @@ export const LedgerView: React.FC<{
     expenses,
     openingCash,
     openingBank,
-    operatorRole,
     recordPayment,
     recordSupplierPayment,
     recordExpense,
+    recordLedgerAdjustment,
     addCustomer,
   } = useErpStore();
-  const isCashier = operatorRole === 'cashier';
 
   const [ledgerTab, setLedgerTab] = useState<'flow' | 'receivables' | 'payables'>(
     initialPartyId !== 'ALL' ? 'receivables' : 'flow'
   );
   const [selectedPartyId, setSelectedPartyId] = useState<string>(initialPartyId);
+  const [flowPreset, setFlowPreset] = useState<'all' | 'today' | '7d' | 'month' | 'custom'>('all');
+  const [flowFromDate, setFlowFromDate] = useState<string>('');
+  const [flowToDate, setFlowToDate] = useState<string>('');
+  const [khataFromDate, setKhataFromDate] = useState<string>('');
+  const [khataToDate, setKhataToDate] = useState<string>('');
+  const [expMethod, setExpMethod] = useState<'Cash' | 'Bank'>('Bank');
+  const [adjType, setAdjType] = useState<'Loan' | 'Cash Reversal'>('Loan');
+  const [adjMethod, setAdjMethod] = useState<'Cash' | 'Bank'>('Cash');
+  const [adjAmount, setAdjAmount] = useState<string>('');
+  const [adjNotes, setAdjNotes] = useState<string>('');
+  const [khataActionMode, setKhataActionMode] = useState<'payment' | 'adjustment'>('payment');
   const [payCustomerId, setPayCustomerId] = useState(
     initialPartyId !== 'ALL' ? initialPartyId : (customers[1]?.id ?? customers[0]?.id ?? '')
   );
@@ -78,10 +89,52 @@ export const LedgerView: React.FC<{
     [openingCash, openingBank, ledgerEntries, expenses]
   );
 
-  const cashFlowTimeline = useMemo(
-    () => computeCashFlowTimeline(openingCash, openingBank, ledgerEntries, expenses),
+  const allCashFlowTx = useMemo(
+    () => computeCashFlowTransactions(openingCash, openingBank, ledgerEntries, expenses),
     [openingCash, openingBank, ledgerEntries, expenses]
   );
+
+  const effectiveFlowRange = useMemo(() => {
+    const today = getKarachiTodayIso();
+    if (flowPreset === 'today') return { from: today, to: today };
+    if (flowPreset === '7d') {
+      const d = new Date(`${today}T00:00:00`);
+      d.setDate(d.getDate() - 6);
+      return { from: d.toISOString().slice(0, 10), to: today };
+    }
+    if (flowPreset === 'month') {
+      return { from: `${today.slice(0, 7)}-01`, to: today };
+    }
+    if (flowPreset === 'custom') {
+      return { from: flowFromDate, to: flowToDate };
+    }
+    return { from: '', to: '' };
+  }, [flowPreset, flowFromDate, flowToDate]);
+
+  const filteredCashFlowTx = useMemo(() => {
+    const { from, to } = effectiveFlowRange;
+    return allCashFlowTx.filter((tx) => {
+      if (from && tx.date < from) return false;
+      if (to && tx.date > to) return false;
+      return true;
+    });
+  }, [allCashFlowTx, effectiveFlowRange]);
+
+  const selectedCustomer = useMemo(
+    () =>
+      ledgerTab === 'receivables' && selectedPartyId !== 'ALL'
+        ? customers.find((c) => c.id === selectedPartyId) ?? null
+        : null,
+    [ledgerTab, selectedPartyId, customers]
+  );
+
+  const partyStatement = useMemo(() => {
+    if (!selectedCustomer) return null;
+    return computePartyRunningStatement(selectedCustomer, ledgerEntries, {
+      startDate: khataFromDate || undefined,
+      endDate: khataToDate || undefined,
+    });
+  }, [selectedCustomer, ledgerEntries, khataFromDate, khataToDate]);
 
   const balances = useMemo(
     () => customers.map((c) => ({ customer: c, ...computeCustomerBalance(c, ledgerEntries) })),
@@ -207,7 +260,7 @@ export const LedgerView: React.FC<{
       title: bankExpTitle,
       category: bankExpCategory,
       amount: Number(bankExpAmount),
-      method: 'Bank',
+      method: expMethod,
       date: bankExpDate,
     });
     if (res.ok) {
@@ -219,15 +272,27 @@ export const LedgerView: React.FC<{
     }
   };
 
+  const handleLedgerAdjustment = (e: React.FormEvent) => {
+    e.preventDefault();
+    const res = recordLedgerAdjustment({
+      customerId: payCustomerId,
+      entryType: adjType,
+      method: adjMethod,
+      amount: Number(adjAmount),
+      date: payDate,
+      note: adjNotes.trim() || `${adjType} issued to party`,
+    });
+    if (res.ok) {
+      onShowToast(res.message);
+      setAdjAmount('');
+      setAdjNotes('');
+    } else {
+      onShowToast(res.error);
+    }
+  };
+
   return (
     <div className="space-y-4">
-      {isCashier && (
-        <div className="cadra-card px-4 py-2.5 flex items-center gap-2 bg-[var(--accent-amber)]/10 border border-[var(--accent-amber)]/30 text-[12px] font-medium text-[var(--text-primary)]">
-          <Lock size={14} weight="bold" className="text-[var(--accent-amber)]" />
-          <span>Cashier View-Only Mode — Ledger balances &amp; Cash Flow sheet are visible, but posting receipts or payouts requires Manager/Owner access.</span>
-        </div>
-      )}
-
       <div className="flex flex-wrap items-center justify-between gap-3">
         <SlidingTabs
           variant="sub-tabs"
@@ -240,7 +305,7 @@ export const LedgerView: React.FC<{
           ]}
         />
 
-        {!isCashier && onOpenQuickModal && (
+        {onOpenQuickModal && (
           <button
             type="button"
             onClick={() => onOpenQuickModal('customer')}
@@ -301,14 +366,14 @@ export const LedgerView: React.FC<{
       {ledgerTab === 'flow' && (
         <div className="space-y-4">
           <section className="cadra-card p-5 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="inline-flex items-center gap-2 text-[14.5px] font-bold maxim-bar text-[var(--text-primary)] m-0">
-                  <ChartBar size={16} />
-                  <span>Graphical Cash Flow, Expenses &amp; Bank Balance Sheet</span>
+                  <CalendarBlank size={16} />
+                  <span>Bank-Statement Cash Flow Filter</span>
                 </h2>
                 <p className="text-[11.5px] text-[var(--text-muted)] m-0 mt-0.5">
-                  Daily Cash Inflow, Cash Outflow, Expenses &amp; Running Bank Balance across real ledger vouchers
+                  Every Cash &amp; Bank transaction shown individually (never summed by day)
                 </p>
               </div>
               <span className="text-[11px] text-[var(--text-secondary)] tabular-nums">
@@ -316,50 +381,126 @@ export const LedgerView: React.FC<{
               </span>
             </div>
 
-            <LiveCashFlowChart timeline={cashFlowTimeline} />
+            <div className="flex flex-wrap items-center gap-2 text-[11.5px]">
+              {(
+                [
+                  { id: 'all', label: 'All Dates' },
+                  { id: 'today', label: 'Today' },
+                  { id: '7d', label: 'Last 7 Days' },
+                  { id: 'month', label: 'This Month' },
+                  { id: 'custom', label: 'Custom Range' },
+                ] as const
+              ).map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => setFlowPreset(preset.id)}
+                  className={`px-3 py-1.5 rounded-full font-semibold cursor-pointer transition-colors ${
+                    flowPreset === preset.id
+                      ? 'bg-[var(--brand-navy)] text-white'
+                      : 'bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              ))}
+
+              {flowPreset === 'custom' && (
+                <div className="flex flex-wrap items-center gap-1.5 ml-auto">
+                  <input
+                    type="date"
+                    value={flowFromDate}
+                    onChange={(e) => setFlowFromDate(e.target.value)}
+                    aria-label="Cash flow from date"
+                    className="px-2.5 py-1 rounded-lg bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+                  />
+                  <span className="text-[var(--text-muted)]">to</span>
+                  <input
+                    type="date"
+                    value={flowToDate}
+                    onChange={(e) => setFlowToDate(e.target.value)}
+                    aria-label="Cash flow to date"
+                    className="px-2.5 py-1 rounded-lg bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+                  />
+                  {(flowFromDate || flowToDate) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFlowFromDate('');
+                        setFlowToDate('');
+                      }}
+                      className="px-2.5 py-1 rounded-lg text-[11px] font-semibold text-[var(--brand-crimson)] hover:underline cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
           </section>
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-            <section className={`${isCashier ? 'lg:col-span-12' : 'lg:col-span-8'} cadra-card p-5 overflow-x-auto`}>
-              <h3 className="text-[13.5px] font-bold text-[var(--text-primary)] mb-3">
-                Daily Cash Flow &amp; Bank Sheet ({cashFlowTimeline.length} active days)
-              </h3>
-              <table className="w-full text-left border-collapse text-[12px]">
+            <section className="lg:col-span-8 cadra-card p-5 overflow-x-auto">
+              <div className="flex items-center justify-between gap-2 mb-3">
+                <h3 className="text-[13.5px] font-bold text-[var(--text-primary)] m-0">
+                  Cash &amp; Bank Transaction Statement ({filteredCashFlowTx.length} entries)
+                </h3>
+              </div>
+              <table className="w-full text-left border-collapse text-[11.5px]">
                 <thead>
-                  <tr className="border-b border-[var(--border-subtle)] text-[10.5px] font-semibold uppercase tracking-[0.05em] text-[var(--text-muted)]">
-                    <th className="py-2 pr-3">Date</th>
-                    <th className="py-2 pr-3 text-right">Cash In</th>
-                    <th className="py-2 pr-3 text-right">Cash Out</th>
-                    <th className="py-2 pr-3 text-right">Expenses</th>
-                    <th className="py-2 pr-3 text-right">Cash Bal</th>
+                  <tr className="border-b border-[var(--border-subtle)] text-[10px] font-semibold uppercase tracking-[0.05em] text-[var(--text-muted)]">
+                    <th className="py-2 pr-2.5">Date</th>
+                    <th className="py-2 pr-2.5">Voucher</th>
+                    <th className="py-2 pr-2.5">Party / Details</th>
+                    <th className="py-2 pr-2.5">Mode</th>
+                    <th className="py-2 pr-2.5 text-right">Cash In</th>
+                    <th className="py-2 pr-2.5 text-right">Cash Out</th>
+                    <th className="py-2 pr-2.5 text-right">Bank In</th>
+                    <th className="py-2 pr-2.5 text-right">Bank Out</th>
+                    <th className="py-2 pr-2.5 text-right">Cash Bal</th>
                     <th className="py-2 text-right">Bank Bal</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--border-subtle)] tabular-nums">
-                  {[...cashFlowTimeline].reverse().map((row) => (
-                    <tr key={row.date}>
-                      <td className="py-2.5 pr-3 font-medium text-[var(--text-primary)]">{row.date}</td>
-                      <td className="py-2.5 pr-3 text-right text-[var(--accent-emerald)] font-semibold">
-                        +Rs {row.cashIn.toLocaleString()}
+                  {[...filteredCashFlowTx].reverse().map((tx) => (
+                    <tr key={tx.id}>
+                      <td className="py-2 pr-2.5 text-[var(--text-muted)] whitespace-nowrap">{tx.date}</td>
+                      <td className="py-2 pr-2.5 font-mono text-[10.5px] text-[var(--text-secondary)] whitespace-nowrap">
+                        {tx.refLabel}
                       </td>
-                      <td className="py-2.5 pr-3 text-right text-[var(--brand-crimson)]">
-                        −Rs {row.cashOut.toLocaleString()}
+                      <td className="py-2 pr-2.5">
+                        <div className="font-semibold text-[var(--text-primary)]">{tx.partyOrTitle}</div>
+                        <div className="text-[10.5px] text-[var(--text-muted)]">{tx.typeLabel}</div>
                       </td>
-                      <td className="py-2.5 pr-3 text-right text-[var(--accent-amber)]">
-                        −Rs {row.cashExpense.toLocaleString()}
+                      <td className="py-2 pr-2.5">
+                        <span className="px-2 py-0.5 rounded-full bg-[var(--bg-surface-muted)] text-[10px] font-semibold">
+                          {tx.method}
+                        </span>
                       </td>
-                      <td className="py-2.5 pr-3 text-right font-semibold text-[var(--text-primary)]">
-                        Rs {row.runningCash.toLocaleString()}
+                      <td className="py-2 pr-2.5 text-right text-[var(--accent-emerald)] font-semibold">
+                        {tx.cashIn > 0 ? `+Rs ${tx.cashIn.toLocaleString()}` : '—'}
                       </td>
-                      <td className="py-2.5 text-right font-semibold text-[var(--accent-blue)]">
-                        Rs {row.runningBank.toLocaleString()}
+                      <td className="py-2 pr-2.5 text-right text-[var(--brand-crimson)]">
+                        {tx.cashOut > 0 ? `−Rs ${tx.cashOut.toLocaleString()}` : '—'}
+                      </td>
+                      <td className="py-2 pr-2.5 text-right text-[var(--accent-emerald)] font-semibold">
+                        {tx.bankIn > 0 ? `+Rs ${tx.bankIn.toLocaleString()}` : '—'}
+                      </td>
+                      <td className="py-2 pr-2.5 text-right text-[var(--brand-crimson)]">
+                        {tx.bankOut > 0 ? `−Rs ${tx.bankOut.toLocaleString()}` : '—'}
+                      </td>
+                      <td className="py-2 pr-2.5 text-right font-semibold text-[var(--text-primary)]">
+                        Rs {tx.runningCash.toLocaleString()}
+                      </td>
+                      <td className="py-2 text-right font-semibold text-[var(--accent-blue)]">
+                        Rs {tx.runningBank.toLocaleString()}
                       </td>
                     </tr>
                   ))}
-                  {cashFlowTimeline.length === 0 && (
+                  {filteredCashFlowTx.length === 0 && (
                     <tr>
-                      <td colSpan={6} className="py-6 text-center text-[var(--text-muted)]">
-                        No cash flow transactions recorded yet.
+                      <td colSpan={10} className="py-6 text-center text-[var(--text-muted)]">
+                        No cash or bank transactions match this date filter.
                       </td>
                     </tr>
                   )}
@@ -367,76 +508,90 @@ export const LedgerView: React.FC<{
               </table>
             </section>
 
-            {!isCashier && (
-              <form onSubmit={handleBankExpense} className="lg:col-span-4 cadra-card p-5 space-y-3 text-[12px]">
-                <div className="inline-flex items-center gap-2 text-[13.5px] font-bold maxim-bar text-[var(--text-primary)]">
-                  <Bank size={15} />
-                  <span>Record Bank Expense / Transfer</span>
-                </div>
+            <form onSubmit={handleBankExpense} className="lg:col-span-4 cadra-card p-5 space-y-3 text-[12px]">
+              <div className="inline-flex items-center gap-2 text-[13.5px] font-bold maxim-bar text-[var(--text-primary)]">
+                <Bank size={15} />
+                <span>Record Expense (Cash or Bank)</span>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]">
+                {(['Cash', 'Bank'] as const).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => setExpMethod(m)}
+                    className={`py-1.5 rounded-lg text-[11.5px] font-semibold cursor-pointer transition-colors ${
+                      expMethod === m
+                        ? 'bg-[var(--brand-navy)] text-white shadow-xs'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    {m === 'Cash' ? 'Cash Drawer' : 'Bank Account'}
+                  </button>
+                ))}
+              </div>
+              <label className="block">
+                <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                  Description
+                </span>
+                <input
+                  type="text"
+                  required
+                  value={bankExpTitle}
+                  onChange={(e) => setBankExpTitle(e.target.value)}
+                  placeholder={expMethod === 'Cash' ? 'e.g. Tea, rickshaw freight, daily labor' : 'e.g. Shop rent IBFT, KE industrial bill'}
+                  className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+                />
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="block col-span-2">
+                  <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                    Category
+                  </span>
+                  <select
+                    value={bankExpCategory}
+                    onChange={(e) => setBankExpCategory(e.target.value as ExpenseRecord['category'])}
+                    className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+                  >
+                    <option value="Rent & Overhead">Rent &amp; Overhead</option>
+                    <option value="Electricity & Fuel">Electricity &amp; Fuel</option>
+                    <option value="Factory Labor">Factory Labor</option>
+                    <option value="Freight & Cartage">Freight &amp; Cartage</option>
+                    <option value="Materials & Consumables">Materials &amp; Consumables</option>
+                  </select>
+                </label>
                 <label className="block">
                   <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
-                    Description
+                    Amount (Rs)
                   </span>
                   <input
-                    type="text"
+                    type="number"
+                    min={1}
                     required
-                    value={bankExpTitle}
-                    onChange={(e) => setBankExpTitle(e.target.value)}
-                    placeholder="e.g. Shop rent IBFT, KE industrial bill"
+                    value={bankExpAmount}
+                    onChange={(e) => setBankExpAmount(e.target.value)}
+                    placeholder="25000"
+                    className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] tabular-nums"
+                  />
+                </label>
+                <label className="block">
+                  <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                    Date
+                  </span>
+                  <input
+                    type="date"
+                    value={bankExpDate}
+                    onChange={(e) => setBankExpDate(e.target.value)}
                     className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
                   />
                 </label>
-                <div className="grid grid-cols-2 gap-2">
-                  <label className="block col-span-2">
-                    <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
-                      Category
-                    </span>
-                    <select
-                      value={bankExpCategory}
-                      onChange={(e) => setBankExpCategory(e.target.value as ExpenseRecord['category'])}
-                      className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
-                    >
-                      <option value="Rent & Overhead">Rent &amp; Overhead</option>
-                      <option value="Electricity & Fuel">Electricity &amp; Fuel</option>
-                      <option value="Factory Labor">Factory Labor</option>
-                      <option value="Freight & Cartage">Freight &amp; Cartage</option>
-                      <option value="Materials & Consumables">Materials &amp; Consumables</option>
-                    </select>
-                  </label>
-                  <label className="block">
-                    <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
-                      Amount (Rs)
-                    </span>
-                    <input
-                      type="number"
-                      min={1}
-                      required
-                      value={bankExpAmount}
-                      onChange={(e) => setBankExpAmount(e.target.value)}
-                      placeholder="25000"
-                      className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] tabular-nums"
-                    />
-                  </label>
-                  <label className="block">
-                    <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
-                      Date
-                    </span>
-                    <input
-                      type="date"
-                      value={bankExpDate}
-                      onChange={(e) => setBankExpDate(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
-                    />
-                  </label>
-                </div>
-                <button
-                  type="submit"
-                  className="w-full py-2 rounded-full bg-[var(--brand-navy)] text-white text-[12px] font-semibold cursor-pointer btn-press"
-                >
-                  Deduct from Bank Account
-                </button>
-              </form>
-            )}
+              </div>
+              <button
+                type="submit"
+                className="w-full py-2 rounded-full bg-[var(--brand-navy)] text-white text-[12px] font-semibold cursor-pointer btn-press"
+              >
+                {expMethod === 'Cash' ? 'Deduct from Cash Drawer' : 'Deduct from Bank Account'}
+              </button>
+            </form>
           </div>
         </div>
       )}
@@ -531,13 +686,44 @@ export const LedgerView: React.FC<{
                 </div>
               </section>
 
-              {!isCashier && (
-              <>
-              <form onSubmit={handlePayment} className="cadra-card p-5 space-y-3 text-[12px]">
-                <div className="inline-flex items-center gap-2 text-[13.5px] font-bold maxim-bar text-[var(--text-primary)]">
-                  <Plus size={15} />
-                  <span>Record Payment / Advance</span>
+              <div className="cadra-card p-5 space-y-3 text-[12px]">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="inline-flex items-center gap-2 text-[13.5px] font-bold maxim-bar text-[var(--text-primary)]">
+                    <Plus size={15} />
+                    <span>
+                      {khataActionMode === 'payment'
+                        ? 'Record Payment / Advance'
+                        : 'Misc Loan / Cash Reversal'}
+                    </span>
+                  </div>
+                  <div className="flex gap-1 p-0.5 rounded-full bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[10.5px]">
+                    <button
+                      type="button"
+                      onClick={() => setKhataActionMode('payment')}
+                      className={`px-2.5 py-1 rounded-full font-semibold cursor-pointer ${
+                        khataActionMode === 'payment'
+                          ? 'bg-[var(--brand-crimson)] text-white'
+                          : 'text-[var(--text-secondary)]'
+                      }`}
+                    >
+                      Receipt
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setKhataActionMode('adjustment')}
+                      className={`px-2.5 py-1 rounded-full font-semibold cursor-pointer ${
+                        khataActionMode === 'adjustment'
+                          ? 'bg-[var(--brand-navy)] text-white'
+                          : 'text-[var(--text-secondary)]'
+                      }`}
+                    >
+                      Loan / Reversal
+                    </button>
+                  </div>
                 </div>
+
+                {khataActionMode === 'payment' ? (
+                  <form onSubmit={handlePayment} className="space-y-3">
                 {(() => {
                   const activeBal = balances.find((x) => x.partyId === payCustomerId)?.netReceivable ?? 0;
                   if (activeBal <= 0) return null;
@@ -624,13 +810,81 @@ export const LedgerView: React.FC<{
                     className="col-span-2 px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
                   />
                 </div>
-                <button
-                  type="submit"
-                  className="w-full py-2 rounded-full bg-[var(--brand-crimson)] hover:bg-[var(--brand-crimson-hover)] text-white text-[12px] font-semibold cursor-pointer btn-press shadow-xs"
-                >
-                  Update Ledger &amp; Cash Drawer
-                </button>
-              </form>
+                  <button
+                    type="submit"
+                    className="w-full py-2 rounded-full bg-[var(--brand-crimson)] hover:bg-[var(--brand-crimson-hover)] text-white text-[12px] font-semibold cursor-pointer btn-press shadow-xs"
+                  >
+                    Update Ledger &amp; Cash Drawer
+                  </button>
+                </form>
+                ) : (
+                  <form onSubmit={handleLedgerAdjustment} className="space-y-3">
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <select
+                        value={payCustomerId}
+                        onChange={(e) => setPayCustomerId(e.target.value)}
+                        aria-label="Adjustment customer"
+                        className="col-span-2 px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
+                      >
+                        {customers.filter((c) => !c.isWalking).map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name} ({c.city})
+                          </option>
+                        ))}
+                      </select>
+                      <select
+                        value={adjType}
+                        onChange={(e) => setAdjType(e.target.value as 'Loan' | 'Cash Reversal')}
+                        aria-label="Adjustment type"
+                        className="px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+                      >
+                        <option value="Loan">Misc Loan (Add to Khata)</option>
+                        <option value="Cash Reversal">Cash Reversal (Refund)</option>
+                      </select>
+                      <select
+                        value={adjMethod}
+                        onChange={(e) => setAdjMethod(e.target.value as 'Cash' | 'Bank')}
+                        aria-label="Adjustment method"
+                        className="px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+                      >
+                        <option value="Cash">Cash Drawer</option>
+                        <option value="Bank">Bank Transfer</option>
+                      </select>
+                      <input
+                        type="number"
+                        min={1}
+                        required
+                        value={adjAmount}
+                        onChange={(e) => setAdjAmount(e.target.value)}
+                        placeholder="Amount (Rs)"
+                        aria-label="Adjustment amount"
+                        className="px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] tabular-nums"
+                      />
+                      <input
+                        type="date"
+                        value={payDate}
+                        onChange={(e) => setPayDate(e.target.value)}
+                        aria-label="Adjustment date"
+                        className="px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+                      />
+                      <input
+                        type="text"
+                        value={adjNotes}
+                        onChange={(e) => setAdjNotes(e.target.value)}
+                        placeholder="Reason (e.g. Misc loan / cash return without goods)"
+                        aria-label="Adjustment note"
+                        className="col-span-2 px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      className="w-full py-2 rounded-full bg-[var(--brand-navy)] text-white text-[12px] font-semibold cursor-pointer btn-press shadow-xs"
+                    >
+                      Post {adjType} to Khata &amp; {adjMethod}
+                    </button>
+                  </form>
+                )}
+              </div>
 
               <form onSubmit={handleAddCustomer} className="cadra-card p-5 space-y-3 text-[12px]">
                 <div className="inline-flex items-center gap-2 text-[13.5px] font-semibold text-[var(--text-primary)]">
@@ -679,8 +933,6 @@ export const LedgerView: React.FC<{
                   Create Party Ledger
                 </button>
               </form>
-              </>
-              )}
             </>
           ) : (
             <>
@@ -713,7 +965,6 @@ export const LedgerView: React.FC<{
                 </div>
               </section>
 
-              {!isCashier && (
               <form onSubmit={handleSupplierSettlement} className="cadra-card p-5 space-y-3 text-[12px]">
                 <div className="inline-flex items-center gap-2 text-[13.5px] font-bold maxim-bar text-[var(--text-primary)]">
                   <Plus size={15} />
@@ -766,51 +1017,196 @@ export const LedgerView: React.FC<{
                   Settle Supplier Payable
                 </button>
               </form>
-              )}
             </>
           )}
         </div>
 
-        {/* Right: Ledger Journal (Responsive Cards on Phone + Table on PC) */}
-        <section className="lg:col-span-7 cadra-card p-5">
-          <div className="inline-flex items-center gap-2 text-[14px] font-bold maxim-bar text-[var(--text-primary)] mb-3">
-            <BookOpen size={16} />
-            <span>
-              {ledgerTab === 'payables' ? 'Supplier Settlement Ledger' : 'Auto-Ledger Statement'} (
-              {visibleEntries.length} entries)
-            </span>
-          </div>
+        {/* Right: Ledger Journal / Party Running Statement */}
+        <section className="lg:col-span-7 cadra-card p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="inline-flex items-center gap-2 text-[14px] font-bold maxim-bar text-[var(--text-primary)]">
+              <BookOpen size={16} />
+              <span>
+                {ledgerTab === 'payables'
+                  ? 'Supplier Settlement Ledger'
+                  : selectedCustomer
+                  ? `${selectedCustomer.name} — Party Khata Statement`
+                  : 'Auto-Ledger Statement'}{' '}
+                ({partyStatement ? partyStatement.rows.length : visibleEntries.length} entries)
+              </span>
+            </div>
 
-          <div className="md:hidden space-y-2.5 max-h-[540px] overflow-y-auto">
-            {visibleEntries.map((entry) => (
-              <div
-                key={entry.id}
-                className="p-3 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[12px] space-y-1 tabular-nums"
+            {selectedCustomer && partyStatement && (
+              <button
+                type="button"
+                onClick={() => {
+                  exportPartyLedgerPdf({
+                    customer: selectedCustomer,
+                    statement: partyStatement,
+                    startDate: khataFromDate || undefined,
+                    endDate: khataToDate || undefined,
+                  });
+                  onShowToast(`Downloaded Khata PDF for ${selectedCustomer.name}`);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--brand-crimson)] text-white text-[11px] font-semibold cursor-pointer btn-press"
               >
-                <div className="flex justify-between font-semibold text-[var(--text-primary)]">
-                  <span>{entry.partyName}</span>
-                  <span>
-                    {entry.credit > 0
-                      ? `+Rs ${entry.credit.toLocaleString()}`
-                      : `Rs ${entry.debit.toLocaleString()}`}
-                  </span>
-                </div>
-                <div className="flex justify-between text-[11px] text-[var(--text-muted)]">
-                  <span>{entry.date} · {entry.entryType} ({entry.method})</span>
-                  <span>{entry.note}</span>
-                </div>
-              </div>
-            ))}
+                <FilePdf size={14} weight="bold" />
+                <span>Share / Download Khata PDF</span>
+              </button>
+            )}
           </div>
 
-          <div className="hidden md:block">
-            <DataTable
-              data={visibleEntries}
-              columns={ledgerColumns}
-              pageSize={25}
-              emptyMessage="No ledger entries match the current party filter."
-            />
-          </div>
+          {selectedCustomer && partyStatement ? (
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center gap-2 text-[11.5px]">
+                <span className="text-[var(--text-muted)] font-medium">Filter Range:</span>
+                <input
+                  type="date"
+                  value={khataFromDate}
+                  onChange={(e) => setKhataFromDate(e.target.value)}
+                  aria-label="Khata from date"
+                  className="px-2.5 py-1 rounded-lg bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+                />
+                <span className="text-[var(--text-muted)]">to</span>
+                <input
+                  type="date"
+                  value={khataToDate}
+                  onChange={(e) => setKhataToDate(e.target.value)}
+                  aria-label="Khata to date"
+                  className="px-2.5 py-1 rounded-lg bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+                />
+                {(khataFromDate || khataToDate) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setKhataFromDate('');
+                      setKhataToDate('');
+                    }}
+                    className="text-[11px] font-semibold text-[var(--brand-crimson)] hover:underline cursor-pointer"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-[11.5px]">
+                  <thead>
+                    <tr className="border-b border-[var(--border-subtle)] text-[10px] font-semibold uppercase tracking-[0.05em] text-[var(--text-muted)]">
+                      <th className="py-2 pr-2.5">Date</th>
+                      <th className="py-2 pr-2.5">Details</th>
+                      <th className="py-2 pr-2.5">Ref No.</th>
+                      <th className="py-2 pr-2.5">V. No.</th>
+                      <th className="py-2 pr-2.5 text-right">Debit</th>
+                      <th className="py-2 pr-2.5 text-right">Credit</th>
+                      <th className="py-2 text-right">Balance</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--border-subtle)] tabular-nums">
+                    <tr className="bg-[var(--bg-surface-subtle)]/60">
+                      <td className="py-2 pr-2.5 text-[var(--text-muted)]">{khataFromDate || 'Opening'}</td>
+                      <td className="py-2 pr-2.5 font-semibold text-[var(--text-secondary)]" colSpan={3}>
+                        Opening Balance Brought Forward
+                      </td>
+                      <td className="py-2 pr-2.5 text-right">—</td>
+                      <td className="py-2 pr-2.5 text-right">—</td>
+                      <td className="py-2 text-right font-bold text-[var(--text-primary)]">
+                        Rs {partyStatement.openingBeforeRange.toLocaleString()}
+                      </td>
+                    </tr>
+                    {partyStatement.rows.map((r) => (
+                      <tr key={r.entry.id}>
+                        <td className="py-2 pr-2.5 text-[var(--text-muted)] whitespace-nowrap">{r.entry.date}</td>
+                        <td className="py-2 pr-2.5">
+                          <div className="font-semibold text-[var(--text-primary)]">
+                            {r.entry.entryType} ({r.entry.method})
+                          </div>
+                          <div className="text-[10.5px] text-[var(--text-muted)]">{r.entry.note}</div>
+                        </td>
+                        <td className="py-2 pr-2.5 font-mono text-[10.5px] text-[var(--text-secondary)]">
+                          {r.refNo}
+                        </td>
+                        <td className="py-2 pr-2.5 font-mono text-[10.5px] text-[var(--text-muted)]">
+                          {r.voucherNo}
+                        </td>
+                        <td className="py-2 pr-2.5 text-right font-medium text-[var(--text-primary)]">
+                          {r.entry.debit > 0 ? `Rs ${r.entry.debit.toLocaleString()}` : '—'}
+                        </td>
+                        <td className="py-2 pr-2.5 text-right font-semibold text-[var(--accent-emerald)]">
+                          {r.entry.credit > 0 ? `Rs ${r.entry.credit.toLocaleString()}` : '—'}
+                        </td>
+                        <td
+                          className={`py-2 text-right font-bold ${
+                            r.runningBalance > 0
+                              ? 'text-[var(--brand-crimson)]'
+                              : r.runningBalance < 0
+                              ? 'text-[var(--accent-emerald)]'
+                              : 'text-[var(--text-primary)]'
+                          }`}
+                        >
+                          Rs {r.runningBalance.toLocaleString()}
+                        </td>
+                      </tr>
+                    ))}
+                    {partyStatement.rows.length === 0 && (
+                      <tr>
+                        <td colSpan={7} className="py-6 text-center text-[var(--text-muted)]">
+                          No entries in the selected date range.
+                        </td>
+                      </tr>
+                    )}
+                    <tr className="border-t-2 border-[var(--border-strong)] bg-[var(--bg-surface-subtle)] font-bold">
+                      <td className="py-2.5 pr-2.5" colSpan={4}>
+                        Closing Totals
+                      </td>
+                      <td className="py-2.5 pr-2.5 text-right">
+                        Rs {partyStatement.totalDebit.toLocaleString()}
+                      </td>
+                      <td className="py-2.5 pr-2.5 text-right text-[var(--accent-emerald)]">
+                        Rs {partyStatement.totalCredit.toLocaleString()}
+                      </td>
+                      <td className="py-2.5 text-right text-[var(--brand-crimson)]">
+                        Rs {partyStatement.closingBalance.toLocaleString()}
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ) : (
+            <>
+              <div className="md:hidden space-y-2.5 max-h-[540px] overflow-y-auto">
+                {visibleEntries.map((entry) => (
+                  <div
+                    key={entry.id}
+                    className="p-3 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[12px] space-y-1 tabular-nums"
+                  >
+                    <div className="flex justify-between font-semibold text-[var(--text-primary)]">
+                      <span>{entry.partyName}</span>
+                      <span>
+                        {entry.credit > 0
+                          ? `+Rs ${entry.credit.toLocaleString()}`
+                          : `Rs ${entry.debit.toLocaleString()}`}
+                      </span>
+                    </div>
+                    <div className="flex justify-between text-[11px] text-[var(--text-muted)]">
+                      <span>{entry.date} · {entry.entryType} ({entry.method})</span>
+                      <span>{entry.note}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="hidden md:block">
+                <DataTable
+                  data={visibleEntries}
+                  columns={ledgerColumns}
+                  pageSize={25}
+                  emptyMessage="No ledger entries match the current party filter."
+                />
+              </div>
+            </>
+          )}
         </section>
       </div>
       )}

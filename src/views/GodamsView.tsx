@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Info, Plus, Warehouse, WhatsappLogo, X } from '@phosphor-icons/react';
-import { ProductCategory } from '../schemas/erpSchemas';
+import { canSeeProfit, ProductCategory } from '../schemas/erpSchemas';
 import { useErpStore } from '../store/useErpStore';
 import { SlidingTabs } from '../components/SlidingTabs';
 import { buildWhatsAppUrl, generateWarehouseStockWhatsAppText } from '../utils/whatsapp';
@@ -12,8 +12,9 @@ const COLOR_OPTIONS = ['#0f2a4d', '#0d7a4e', '#9a6d16', '#b45309', '#6d28d9', '#
 export const GodamsView: React.FC<{ onShowToast?: (msg: string) => void }> = ({
   onShowToast,
 }) => {
-  const { warehouses, products, addWarehouse, operatorRole } = useErpStore();
-  const isCashier = operatorRole === 'cashier';
+  const { warehouses, products, addWarehouse, operatorRole, profileVisibility } = useErpStore();
+  const showProfit = canSeeProfit(operatorRole, profileVisibility);
+  const [selectedBrandByGodown, setSelectedBrandByGodown] = useState<Record<string, string | null>>({});
   const [filter, setFilter] = useState<GodamCategoryFilter>('All');
   const [hoveredBin, setHoveredBin] = useState<{ godam: string; idx: number; status: string } | null>(
     null
@@ -74,18 +75,16 @@ export const GodamsView: React.FC<{ onShowToast?: (msg: string) => void }> = ({
         <div className="flex flex-wrap items-center gap-2.5">
           <span className="inline-flex items-center gap-1.5 text-[11.5px] text-[var(--text-muted)]">
             <Info size={13} />
-            <span>Live {warehouses.length} Warehouses synced with invoicing &amp; transfers</span>
+            <span>Live {warehouses.length} Godowns synced with invoicing &amp; transfers</span>
           </span>
-          {!isCashier && (
-            <button
-              type="button"
-              onClick={() => setShowAddForm((prev) => !prev)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--brand-navy)] text-white text-[11.5px] font-semibold cursor-pointer btn-press shadow-xs"
-            >
-              <Plus size={13} weight="bold" />
-              <span>New Warehouse</span>
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => setShowAddForm((prev) => !prev)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--brand-navy)] text-white text-[11.5px] font-semibold cursor-pointer btn-press shadow-xs"
+          >
+            <Plus size={13} weight="bold" />
+            <span>New Godown</span>
+          </button>
         </div>
       </div>
 
@@ -97,7 +96,7 @@ export const GodamsView: React.FC<{ onShowToast?: (msg: string) => void }> = ({
           <div className="flex items-center justify-between gap-2">
             <div>
               <h3 className="text-[14.5px] font-bold text-[var(--text-primary)]">
-                Add New Warehouse / Shop Location
+                Add New Godown / Shop Location
               </h3>
               <p className="text-[11.5px] text-[var(--text-muted)] m-0">
                 Instantly available across Inventory, Stock Transfers, Invoices, Filters &amp; Excel exports.
@@ -131,7 +130,7 @@ export const GodamsView: React.FC<{ onShowToast?: (msg: string) => void }> = ({
 
             <label className="block">
               <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
-                Warehouse Name
+                Godown Name
               </span>
               <input
                 type="text"
@@ -215,6 +214,8 @@ export const GodamsView: React.FC<{ onShowToast?: (msg: string) => void }> = ({
               const mult = p.unitMode === 'kg' ? p.kgPerPc : 1;
               return {
                 id: p.id,
+                brand: p.brand,
+                name: p.name,
                 label: `${p.brand} · ${p.name}`,
                 units: qty,
                 value: Math.round(qty * mult * p.avgCost),
@@ -222,6 +223,17 @@ export const GodamsView: React.FC<{ onShowToast?: (msg: string) => void }> = ({
             })
             .filter((x) => x.units > 0)
             .sort((a, b) => b.value - a.value);
+
+          const brandSummary = Object.entries(
+            itemsInGodam.reduce<Record<string, number>>((acc, it) => {
+              acc[it.brand] = (acc[it.brand] ?? 0) + it.units;
+              return acc;
+            }, {})
+          ).sort((a, b) => b[1] - a[1]);
+          const activeBrand = selectedBrandByGodown[gMeta.id] ?? null;
+          const brandItems = activeBrand
+            ? itemsInGodam.filter((x) => x.brand === activeBrand)
+            : itemsInGodam.slice(0, 4);
 
           const totalUnits = itemsInGodam.reduce((s, x) => s + x.units, 0);
           const totalValue = itemsInGodam.reduce((s, x) => s + x.value, 0);
@@ -309,7 +321,7 @@ export const GodamsView: React.FC<{ onShowToast?: (msg: string) => void }> = ({
                     <div className="rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] px-2.5 py-2">
                       <div className="text-[10px] text-[var(--text-muted)]">Valuation</div>
                       <div className="text-[12.5px] font-semibold text-[var(--text-primary)] tabular-nums mt-0.5">
-                        {isCashier ? 'Restricted' : `Rs ${(totalValue / 1000).toFixed(0)}k`}
+                        {!showProfit ? 'Restricted' : `Rs ${(totalValue / 1000).toFixed(0)}k`}
                       </div>
                     </div>
                     <div className="rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] px-2.5 py-2">
@@ -326,10 +338,10 @@ export const GodamsView: React.FC<{ onShowToast?: (msg: string) => void }> = ({
                     </div>
                   </div>
 
-                  <div className="mt-4 pt-3 border-t border-[var(--border-subtle)]">
-                    <div className="flex items-center justify-between gap-2 mb-2">
+                  <div className="mt-4 pt-3 border-t border-[var(--border-subtle)] space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
                       <div className="text-[10px] font-semibold uppercase tracking-[0.07em] text-[var(--text-muted)]">
-                        {isCashier ? `TOP STOCK IN ${gMeta.code}` : `MOST VALUE IN ${gMeta.code}`}
+                        {activeBrand ? `${activeBrand} in ${gMeta.code}` : `BRANDS IN ${gMeta.code} (${brandSummary.length})`}
                       </div>
                       <a
                         href={buildWhatsAppUrl(generateWarehouseStockWhatsAppText(gMeta, visibleProducts))}
@@ -341,14 +353,52 @@ export const GodamsView: React.FC<{ onShowToast?: (msg: string) => void }> = ({
                         <span>WhatsApp Stock</span>
                       </a>
                     </div>
-                    <div className="space-y-2">
-                      {itemsInGodam.slice(0, 3).map((item) => (
+
+                    {brandSummary.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {activeBrand && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSelectedBrandByGodown((prev) => ({ ...prev, [gMeta.id]: null }))
+                            }
+                            className="px-2 py-0.5 rounded-full bg-[var(--brand-navy)] text-white text-[10px] font-semibold cursor-pointer"
+                          >
+                            All Brands
+                          </button>
+                        )}
+                        {brandSummary.map(([bName, bUnits]) => (
+                          <button
+                            key={bName}
+                            type="button"
+                            onClick={() =>
+                              setSelectedBrandByGodown((prev) => ({
+                                ...prev,
+                                [gMeta.id]: prev[gMeta.id] === bName ? null : bName,
+                              }))
+                            }
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border cursor-pointer transition-colors ${
+                              activeBrand === bName
+                                ? 'bg-[var(--brand-crimson)] text-white border-[var(--brand-crimson)]'
+                                : 'bg-[var(--bg-surface-subtle)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
+                            }`}
+                          >
+                            {bName} ({bUnits})
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
+                      {brandItems.map((item) => (
                         <div key={item.id} className="flex items-center justify-between gap-2 text-[11.5px]">
                           <div className="flex items-center gap-2 min-w-0">
                             <span className="w-5 h-5 rounded-md bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--text-muted)] shrink-0">
                               <Warehouse size={11} />
                             </span>
-                            <span className="truncate font-medium text-[var(--text-primary)]">{item.label}</span>
+                            <span className="truncate font-medium text-[var(--text-primary)]">
+                              {activeBrand ? item.name : item.label}
+                            </span>
                           </div>
                           <span className="font-semibold text-[var(--text-primary)] tabular-nums shrink-0">
                             {item.units} pcs

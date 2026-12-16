@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DownloadSimple, Plus } from '@phosphor-icons/react';
-import { GodamId, Invoice } from '../schemas/erpSchemas';
+import { canSeeProfit, GodamId, Invoice } from '../schemas/erpSchemas';
 import { useErpStore } from '../store/useErpStore';
 import { computeLineAmounts } from '../engine/costing';
 import {
@@ -36,16 +36,19 @@ export const InvoiceView: React.FC<{
     expenses,
     openingPayable,
     operatorRole,
+    profileVisibility,
     createInvoice,
     recordPayment,
     processInvoiceReturn,
   } = useErpStore();
 
-  const isCashier = operatorRole === 'cashier';
+  const showProfitAllowed = canSeeProfit(operatorRole, profileVisibility);
 
   const [activeTab, setActiveTab] = useState<InvoiceTab>(initialTab);
   const [deskFilter, setDeskFilter] = useState<DeskFilter>('all');
   const [deskSearch, setDeskSearch] = useState('');
+  const [deskDateFrom, setDeskDateFrom] = useState('');
+  const [deskDateTo, setDeskDateTo] = useState('');
   const [selectedInvoiceId, setSelectedInvoiceId] = useState<string>(
     initialInvoiceId || invoices[0]?.id || ''
   );
@@ -61,8 +64,9 @@ export const InvoiceView: React.FC<{
 
   const warehouseIds = useMemo(() => warehouses.map((w) => w.id), [warehouses]);
 
-  const firstProd = products[0];
   const [customerId, setCustomerId] = useState(customers[1]?.id ?? customers[0]?.id ?? '');
+  const [walkInName, setWalkInName] = useState('');
+  const [comment, setComment] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<'Cash' | 'Bank' | 'Credit'>('Cash');
   const [paidAmount, setPaidAmount] = useState('');
   const [date, setDate] = useState(() => getKarachiTodayIso());
@@ -72,12 +76,12 @@ export const InvoiceView: React.FC<{
   const [lines, setLines] = useState<DraftLine[]>([
     {
       key: 'l-1',
-      productId: firstProd?.id ?? '',
-      godam: pickBestGodam(firstProd, warehouses),
-      unitMode: firstProd?.unitMode ?? 'pc',
-      qty: 1,
-      weightKg: firstProd ? firstProd.kgPerPc : 0,
-      sellRate: firstProd?.sellPrice ?? 53000,
+      productId: '',
+      godam: '',
+      unitMode: 'pc',
+      qty: '',
+      weightKg: 0,
+      sellRate: '',
     },
   ]);
 
@@ -93,10 +97,12 @@ export const InvoiceView: React.FC<{
       if (deskFilter === 'overdue' && meta?.status !== 'overdue') return false;
       if (deskFilter === 'partial' && meta?.status !== 'partial') return false;
       if (deskFilter === 'paid' && meta?.status !== 'paid') return false;
+      if (deskDateFrom && inv.date < deskDateFrom) return false;
+      if (deskDateTo && inv.date > deskDateTo) return false;
       if (!q) return true;
-      return `${inv.id} ${inv.customerName} ${inv.date}`.toLowerCase().includes(q);
+      return `${inv.id} ${inv.customerName} ${inv.walkInName ?? ''} ${inv.date}`.toLowerCase().includes(q);
     });
-  }, [invoices, aging.invoiceStatuses, deskFilter, deskSearch]);
+  }, [invoices, aging.invoiceStatuses, deskFilter, deskSearch, deskDateFrom, deskDateTo]);
 
   const selectedInvoice =
     filteredDeskInvoices.find((i) => i.id === selectedInvoiceId) ??
@@ -111,18 +117,26 @@ export const InvoiceView: React.FC<{
     : undefined;
 
   const selectedBuilderCustomer = customers.find((c) => c.id === customerId);
+  const previousLedgerBalance = useMemo(() => {
+    if (!selectedBuilderCustomer || selectedBuilderCustomer.isWalking) return 0;
+    return computeCustomerBalance(selectedBuilderCustomer, ledgerEntries).netReceivable;
+  }, [selectedBuilderCustomer, ledgerEntries]);
+
   const lineCalculations = useMemo(
     () =>
       lines.map((line) => {
         const prod = products.find((p) => p.id === line.productId);
-        const availability = prod
-          ? checkGodamStockAvailability(prod, line.godam, line.qty, warehouseIds)
-          : null;
+        const qtyNum = Math.max(0, Number(line.qty) || 0);
+        const rateNum = Math.max(0, Number(line.sellRate) || 0);
+        const availability =
+          prod && line.godam
+            ? checkGodamStockAvailability(prod, line.godam, qtyNum, warehouseIds)
+            : null;
         const amounts = computeLineAmounts({
           unitMode: line.unitMode,
-          qty: line.qty,
+          qty: qtyNum,
           weightKg: line.weightKg,
-          sellRate: line.sellRate,
+          sellRate: rateNum,
           avgCost: prod?.avgCost ?? 0,
         });
         return { line, prod, availability, amounts };
@@ -131,17 +145,14 @@ export const InvoiceView: React.FC<{
   );
 
   const hasInsufficientGodamLine = lineCalculations.some(
-    (c) => c.availability && !c.availability.canFulfillFromSelected
+    (c) => c.prod && c.availability && !c.availability.canFulfillFromSelected
   );
   const invoiceSubtotal = lineCalculations.reduce((s, r) => s + r.amounts.lineTotal, 0);
   const invoiceProfit = lineCalculations.reduce((s, r) => s + r.amounts.lineProfit, 0);
 
   const hasUnsavedBuilderDraft =
     activeTab === 'builder' &&
-    (lines.length > 1 ||
-      lines[0]?.qty !== 1 ||
-      lines[0]?.productId !== (firstProd?.id ?? '') ||
-      Boolean(paidAmount));
+    (lines.length > 1 || Boolean(lines[0]?.productId) || Boolean(paidAmount) || Boolean(comment));
 
   useEffect(() => {
     if (!hasUnsavedBuilderDraft) return;
@@ -154,21 +165,19 @@ export const InvoiceView: React.FC<{
   }, [hasUnsavedBuilderDraft]);
 
   const addDraftLine = useCallback(() => {
-    const p = products[0];
-    if (!p) return;
     setLines((prev) => [
       ...prev,
       {
         key: `l-${Date.now()}`,
-        productId: p.id,
-        godam: pickBestGodam(p, warehouses),
-        unitMode: p.unitMode,
-        qty: 1,
-        weightKg: p.kgPerPc,
-        sellRate: p.sellPrice,
+        productId: '',
+        godam: '',
+        unitMode: 'pc',
+        qty: '',
+        weightKg: 0,
+        sellRate: '',
       },
     ]);
-  }, [products, warehouses]);
+  }, []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -227,7 +236,7 @@ export const InvoiceView: React.FC<{
             setActiveReceipt(selectedInvoice);
             return;
           }
-          if (lower === 'p' && selectedInvoice && !selectedCustomerObj?.isWalking && !isCashier) {
+          if (lower === 'p' && selectedInvoice && !selectedCustomerObj?.isWalking) {
             e.preventDefault();
             setPayingInvoiceId(selectedInvoice.id);
             setQuickPayAmount(String(selectedStatusMeta?.balanceDue || 25000));
@@ -247,7 +256,6 @@ export const InvoiceView: React.FC<{
     selectedInvoice,
     selectedCustomerObj,
     selectedStatusMeta,
-    isCashier,
   ]);
 
   const updateLine = (key: string, patch: Partial<DraftLine>) => {
@@ -258,19 +266,20 @@ export const InvoiceView: React.FC<{
     setLines((prev) =>
       prev.flatMap((l) => {
         if (l.key !== key) return [l];
-        const remQty = l.qty - keepQty;
-        const ratioKeep = keepQty / l.qty;
+        const origQty = Math.max(1, Number(l.qty) || 1);
+        const remQty = origQty - keepQty;
+        const ratioKeep = keepQty / origQty;
         return [
           {
             ...l,
-            qty: keepQty,
+            qty: String(keepQty),
             weightKg: l.unitMode === 'kg' ? Number((l.weightKg * ratioKeep).toFixed(2)) : l.weightKg,
           },
           {
             ...l,
             key: `l-${Date.now()}-split`,
             godam: altGodam,
-            qty: remQty,
+            qty: String(remQty),
             weightKg:
               l.unitMode === 'kg' ? Number((l.weightKg * (1 - ratioKeep)).toFixed(2)) : l.weightKg,
           },
@@ -294,24 +303,36 @@ export const InvoiceView: React.FC<{
     }
     const existing = lines.find((l) => l.productId === match.id);
     if (existing) {
-      const nextQty = existing.qty + 1;
+      const nextQty = (Number(existing.qty) || 0) + 1;
       updateLine(existing.key, {
-        qty: nextQty,
+        qty: String(nextQty),
         weightKg: match.unitMode === 'kg' ? match.kgPerPc * nextQty : existing.weightKg,
       });
     } else {
-      setLines((prev) => [
-        ...prev,
-        {
-          key: `l-${Date.now()}`,
+      const emptyFirst = lines.length === 1 && !lines[0].productId ? lines[0] : null;
+      if (emptyFirst) {
+        updateLine(emptyFirst.key, {
           productId: match.id,
           godam: pickBestGodam(match, warehouses),
           unitMode: match.unitMode,
-          qty: 1,
+          qty: '1',
           weightKg: match.kgPerPc,
-          sellRate: match.sellPrice,
-        },
-      ]);
+          sellRate: String(match.sellPrice),
+        });
+      } else {
+        setLines((prev) => [
+          ...prev,
+          {
+            key: `l-${Date.now()}`,
+            productId: match.id,
+            godam: pickBestGodam(match, warehouses),
+            unitMode: match.unitMode,
+            qty: '1',
+            weightKg: match.kgPerPc,
+            sellRate: String(match.sellPrice),
+          },
+        ]);
+      }
     }
     setSkuScanInput('');
     onShowToast(`Added ${match.brand} ${match.name} (${match.sku})`);
@@ -321,6 +342,11 @@ export const InvoiceView: React.FC<{
     e.preventDefault();
     if (isSubmitting) return;
     if (document.activeElement?.getAttribute('data-sku-scanner') === 'true') return;
+    const nonBlankLines = lines.filter((l) => l.productId.trim() !== '');
+    if (nonBlankLines.length === 0) {
+      onShowToast('Select at least one product before posting an invoice.');
+      return;
+    }
     setIsSubmitting(true);
     try {
       const numericPaid =
@@ -330,24 +356,39 @@ export const InvoiceView: React.FC<{
 
       const res = createInvoice({
         customerId,
+        walkInName: selectedBuilderCustomer?.isWalking ? walkInName : undefined,
+        comment: comment.trim() || undefined,
         paymentMethod:
           selectedBuilderCustomer?.isWalking && paymentMethod === 'Credit' ? 'Cash' : paymentMethod,
         paidAmount: numericPaid,
         date,
         dueDate: paymentMethod === 'Credit' ? dueDate : undefined,
-        lines: lines.map((l) => ({
+        lines: nonBlankLines.map((l) => ({
           productId: l.productId,
           godam: l.godam,
           unitMode: l.unitMode,
-          qty: l.qty,
+          qty: Math.max(0, Number(l.qty) || 0),
           weightKg: l.weightKg,
-          sellRate: l.sellRate,
+          sellRate: Math.max(0, Number(l.sellRate) || 0),
         })),
       });
 
       if (res.ok) {
         onShowToast(res.message);
         setPaidAmount('');
+        setWalkInName('');
+        setComment('');
+        setLines([
+          {
+            key: `l-${Date.now()}`,
+            productId: '',
+            godam: '',
+            unitMode: 'pc',
+            qty: '',
+            weightKg: 0,
+            sellRate: '',
+          },
+        ]);
         if (res.invoice) {
           setSelectedInvoiceId(res.invoice.id);
           setActiveTab('desk');
@@ -405,21 +446,19 @@ export const InvoiceView: React.FC<{
             Bills &amp; Invoices
           </h1>
           <p className="text-[13px] text-[var(--text-muted)] mt-0.5">
-            Live receipt preview, open sell rates &amp; {warehouses.length}-warehouse Karachi stock checks
+            Live receipt preview, open sell rates &amp; {warehouses.length}-godown Karachi stock checks
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          {!isCashier && (
-            <button
-              type="button"
-              onClick={handleExportExcel}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12px] font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-surface-subtle)] cursor-pointer btn-press shadow-xs"
-            >
-              <DownloadSimple size={14} weight="bold" />
-              <span>Export</span>
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={handleExportExcel}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12px] font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-surface-subtle)] cursor-pointer btn-press shadow-xs"
+          >
+            <DownloadSimple size={14} weight="bold" />
+            <span>Export</span>
+          </button>
           <button
             type="button"
             onClick={() => setActiveTab('builder')}
@@ -526,12 +565,16 @@ export const InvoiceView: React.FC<{
       {activeTab === 'desk' && (
         <InvoiceDeskTab
           warehouses={warehouses}
-          isCashier={isCashier}
+          showProfitAllowed={showProfitAllowed}
           filteredDeskInvoices={filteredDeskInvoices}
           deskFilter={deskFilter}
           onChangeDeskFilter={setDeskFilter}
           deskSearch={deskSearch}
           onChangeDeskSearch={setDeskSearch}
+          deskDateFrom={deskDateFrom}
+          deskDateTo={deskDateTo}
+          onChangeDeskDateFrom={setDeskDateFrom}
+          onChangeDeskDateTo={setDeskDateTo}
           deskSearchRef={deskSearchRef}
           selectedInvoice={selectedInvoice}
           onSelectInvoiceId={setSelectedInvoiceId}
@@ -557,7 +600,7 @@ export const InvoiceView: React.FC<{
 
       {activeTab === 'builder' && (
         <InvoiceBuilderTab
-          isCashier={isCashier}
+          showProfitAllowed={showProfitAllowed}
           builderFormRef={builderFormRef}
           builderCustomerRef={builderCustomerRef}
           warehouses={warehouses}
@@ -566,6 +609,11 @@ export const InvoiceView: React.FC<{
           invoices={invoices}
           customerId={customerId}
           onChangeCustomerId={setCustomerId}
+          walkInName={walkInName}
+          onChangeWalkInName={setWalkInName}
+          comment={comment}
+          onChangeComment={setComment}
+          previousLedgerBalance={previousLedgerBalance}
           onOpenQuickAddCustomer={() => setShowAddCustomerModal(true)}
           selectedBuilderCustomer={selectedBuilderCustomer}
           paymentMethod={paymentMethod}

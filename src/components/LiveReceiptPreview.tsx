@@ -15,6 +15,9 @@ interface LiveReceiptLine {
 
 interface LiveReceiptPreviewProps {
   customer?: Customer;
+  walkInName?: string;
+  comment?: string;
+  previousLedgerBalance?: number;
   paymentMethod: 'Cash' | 'Bank' | 'Credit';
   date: string;
   dueDate?: string;
@@ -25,6 +28,9 @@ interface LiveReceiptPreviewProps {
 
 export const LiveReceiptPreview: React.FC<LiveReceiptPreviewProps> = ({
   customer,
+  walkInName,
+  comment,
+  previousLedgerBalance = 0,
   paymentMethod,
   date,
   dueDate,
@@ -32,9 +38,14 @@ export const LiveReceiptPreview: React.FC<LiveReceiptPreviewProps> = ({
   subtotal,
   paidAmount,
 }) => {
-  const totalPieces = lines.reduce((s, l) => s + l.qty, 0);
-  const balanceRemaining =
-    paymentMethod === 'Credit' ? Math.max(0, subtotal - paidAmount) : 0;
+  const validLines = lines.filter((l) => Boolean(l.prod));
+  const totalPieces = validLines.reduce((s, l) => s + l.qty, 0);
+  const currentBillDue = paymentMethod === 'Credit' ? Math.max(0, subtotal - paidAmount) : 0;
+  const totalBalanceDue = Math.max(0, previousLedgerBalance + currentBillDue);
+  const displayCustomerName =
+    customer?.isWalking && walkInName?.trim()
+      ? `${walkInName.trim()} (Walk-In)`
+      : (customer?.name ?? 'Select Customer');
 
   return (
     <aside
@@ -62,9 +73,7 @@ export const LiveReceiptPreview: React.FC<LiveReceiptPreviewProps> = ({
       <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[10.5px] border-b border-[#e5e7eb] pb-2">
         <div>
           <span className="font-bold text-[#3b4250]">CUSTOMER: </span>
-          <span className="font-semibold text-[#111827]">
-            {customer?.name ?? 'Select Customer'}
-          </span>
+          <span className="font-semibold text-[#111827]">{displayCustomerName}</span>
         </div>
         <div className="text-right tabular-nums">
           <span className="font-bold text-[#3b4250]">DATE: </span>
@@ -95,28 +104,36 @@ export const LiveReceiptPreview: React.FC<LiveReceiptPreviewProps> = ({
             </tr>
           </thead>
           <tbody className="divide-y divide-[#e5e7eb] tabular-nums">
-            {lines.map((l, idx) => (
-              <tr key={l.key}>
-                <td className="py-1.5 px-1 text-center text-[#6b7280] font-semibold">{idx + 1}</td>
-                <td className="py-1.5 px-1">
-                  <div className="font-semibold text-[#111827] leading-tight">
-                    {l.prod ? `${l.prod.brand} ${l.prod.name}` : 'Select SKU'}
-                  </div>
-                  {l.prod && (
-                    <div className="text-[9.5px] text-[#6b7280] font-mono">{l.prod.sku}</div>
-                  )}
-                </td>
-                <td className="py-1.5 px-1 text-center font-medium">
-                  {l.unitMode === 'kg' ? `${l.qty}pc (${l.weightKg}kg)` : `${l.qty} pc`}
-                </td>
-                <td className="py-1.5 px-1 text-right text-[#374151]">
-                  {l.sellRate.toLocaleString()}
-                </td>
-                <td className="py-1.5 px-1 text-right font-bold text-[#111827]">
-                  Rs {l.amounts.lineTotal.toLocaleString()}
+            {validLines.length === 0 ? (
+              <tr>
+                <td colSpan={5} className="py-4 text-center text-[#6b7280] italic">
+                  Search and select an item on the left to build bill
                 </td>
               </tr>
-            ))}
+            ) : (
+              validLines.map((l, idx) => (
+                <tr key={l.key}>
+                  <td className="py-1.5 px-1 text-center text-[#6b7280] font-semibold">{idx + 1}</td>
+                  <td className="py-1.5 px-1">
+                    <div className="font-semibold text-[#111827] leading-tight">
+                      {l.prod ? `${l.prod.brand} ${l.prod.name}` : 'Select SKU'}
+                    </div>
+                    {l.prod && (
+                      <div className="text-[9.5px] text-[#6b7280] font-mono">{l.prod.sku}</div>
+                    )}
+                  </td>
+                  <td className="py-1.5 px-1 text-center font-medium">
+                    {l.unitMode === 'kg' ? `${l.qty}pc (${l.weightKg}kg)` : `${l.qty} pc`}
+                  </td>
+                  <td className="py-1.5 px-1 text-right text-[#374151]">
+                    {l.sellRate.toLocaleString()}
+                  </td>
+                  <td className="py-1.5 px-1 text-right font-bold text-[#111827]">
+                    Rs {l.amounts.lineTotal.toLocaleString()}
+                  </td>
+                </tr>
+              ))
+            )}
           </tbody>
         </table>
       </div>
@@ -130,17 +147,19 @@ export const LiveReceiptPreview: React.FC<LiveReceiptPreviewProps> = ({
           <span>GRAND TOTAL</span>
           <span>Rs {subtotal.toLocaleString()}</span>
         </div>
-        {paymentMethod === 'Credit' && (
-          <div className="flex items-center justify-between text-[10.5px] text-[#6b7280]">
-            <span>Advance Paid: Rs {paidAmount.toLocaleString()}</span>
-            <span className="font-semibold text-[#c62828]">
-              Credit Due: Rs {balanceRemaining.toLocaleString()}
-            </span>
-          </div>
-        )}
+        <div className="flex items-center justify-between text-[11px] font-bold text-[#c62828]">
+          <span>Balance Due:</span>
+          <span>Rs {totalBalanceDue.toLocaleString()}</span>
+        </div>
         <div className="text-[9.5px] italic text-[#6b7280] pt-0.5">
           {amountToWordsPkr(subtotal)}
         </div>
+        {comment?.trim() && (
+          <div className="mt-1.5 p-1.5 rounded bg-[#f9fafb] border border-[#e5e7eb] text-[10px] text-[#374151]">
+            <span className="font-bold">Note: </span>
+            {comment.trim()}
+          </div>
+        )}
       </div>
 
       <div className="pt-1.5 border-t border-[#e5e7eb] text-[9.5px] text-center text-[#6b7280]">

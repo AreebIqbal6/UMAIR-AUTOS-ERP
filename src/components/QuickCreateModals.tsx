@@ -1,7 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { Tag, UserPlus, Warehouse as WarehouseIcon, X } from '@phosphor-icons/react';
 import { useErpStore } from '../store/useErpStore';
-import type { Customer } from '../schemas/erpSchemas';
+import { type Customer, FIN_TYPES, type FinType } from '../schemas/erpSchemas';
 import { useFocusTrap } from '../hooks/useFocusTrap';
 
 export type QuickCreateType = null | 'customer' | 'warehouse' | 'brand';
@@ -38,8 +38,12 @@ export const QuickCreateModals: React.FC<QuickCreateModalsProps> = ({
   const [whBins, setWhBins] = useState('120');
   const [whColor, setWhColor] = useState(COLOR_OPTIONS[0]);
 
-  // Brand field
+  // Brand fields (Name + ZigZag/Flat Fin 2R-8R + Sizes)
   const [brandName, setBrandName] = useState('');
+  const [finTypes, setFinTypes] = useState<FinType[]>(['ZigZag', 'Flat Fin']);
+  const [minRows, setMinRows] = useState(2);
+  const [maxRows, setMaxRows] = useState(8);
+  const [brandSizes, setBrandSizes] = useState('');
   const dialogRef = useRef<HTMLDivElement>(null);
 
   useFocusTrap(Boolean(type), dialogRef, onClose);
@@ -84,11 +88,22 @@ export const QuickCreateModals: React.FC<QuickCreateModalsProps> = ({
   const submitBrand = (e: React.FormEvent) => {
     e.preventDefault();
     const clean = brandName.trim();
-    const res = addBrand(clean);
+    const sizes = brandSizes
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const res = addBrand({
+      name: clean,
+      finTypes: finTypes.length > 0 ? finTypes : ['ZigZag'],
+      minRows,
+      maxRows,
+      sizes,
+    });
     if (res.ok) {
       onShowToast(res.message);
       onBrandCreated?.(clean);
       setBrandName('');
+      setBrandSizes('');
       onClose();
     } else {
       onShowToast(res.error);
@@ -197,7 +212,7 @@ export const QuickCreateModals: React.FC<QuickCreateModalsProps> = ({
             <div className="flex items-center justify-between gap-2 pb-2 border-b border-[var(--border-subtle)]">
               <div className="inline-flex items-center gap-2 text-[15px] font-bold text-[var(--text-primary)]">
                 <WarehouseIcon size={17} className="text-[var(--brand-navy)]" />
-                <span>Add New Godam / Warehouse</span>
+                <span>Add New Godown / Warehouse</span>
               </div>
               <button
                 type="button"
@@ -316,20 +331,99 @@ export const QuickCreateModals: React.FC<QuickCreateModalsProps> = ({
                 <X size={16} />
               </button>
             </div>
-            <label className="block text-[12px]">
-              <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
-                Brand Name *
-              </span>
-              <input
-                type="text"
-                autoFocus
-                required
-                value={brandName}
-                onChange={(e) => setBrandName(e.target.value)}
-                placeholder="e.g. Denso Japan, Mehran Cool"
-                className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
-              />
-            </label>
+            <div className="space-y-3 text-[12px]">
+              <label className="block">
+                <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                  Brand Name *
+                </span>
+                <input
+                  type="text"
+                  autoFocus
+                  required
+                  value={brandName}
+                  onChange={(e) => setBrandName(e.target.value)}
+                  placeholder="e.g. Denso Japan, Mehran Cool"
+                  className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+                />
+              </label>
+
+              <div>
+                <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1.5">
+                  Fin Options (2R to 8R)
+                </span>
+                <div className="flex flex-wrap gap-2">
+                  {FIN_TYPES.map((ft) => {
+                    const active = finTypes.includes(ft);
+                    return (
+                      <button
+                        key={ft}
+                        type="button"
+                        onClick={() =>
+                          setFinTypes((prev) =>
+                            prev.includes(ft) ? prev.filter((x) => x !== ft) : [...prev, ft]
+                          )
+                        }
+                        className={`px-3 py-1.5 rounded-full text-[11.5px] font-semibold border cursor-pointer ${
+                          active
+                            ? 'bg-[var(--brand-navy)] text-white border-[var(--brand-navy)]'
+                            : 'bg-[var(--bg-surface-subtle)] text-[var(--text-secondary)] border-[var(--border-subtle)]'
+                        }`}
+                      >
+                        {ft} (2R–8R)
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <label className="block">
+                  <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                    Min Rows
+                  </span>
+                  <select
+                    value={minRows}
+                    onChange={(e) => setMinRows(Number(e.target.value))}
+                    className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+                  >
+                    {[2, 3, 4, 5, 6, 7, 8].map((r) => (
+                      <option key={r} value={r}>
+                        {r}R
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="block">
+                  <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                    Max Rows
+                  </span>
+                  <select
+                    value={maxRows}
+                    onChange={(e) => setMaxRows(Number(e.target.value))}
+                    className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+                  >
+                    {[2, 3, 4, 5, 6, 7, 8].map((r) => (
+                      <option key={r} value={r}>
+                        {r}R
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              <label className="block">
+                <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                  Initial Sizes (comma-separated, optional — more sizes added when orders arrive)
+                </span>
+                <input
+                  type="text"
+                  value={brandSizes}
+                  onChange={(e) => setBrandSizes(e.target.value)}
+                  placeholder="e.g. 26x25, 28x28, 30x30"
+                  className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+                />
+              </label>
+            </div>
             <div className="flex justify-end gap-2 pt-1">
               <button
                 type="button"

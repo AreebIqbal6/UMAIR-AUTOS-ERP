@@ -19,7 +19,8 @@ export function formatPhoneNumberForWhatsApp(rawPhone: string): string {
 }
 
 export function generateInvoiceWhatsAppText(
-  invoice: Invoice
+  invoice: Invoice,
+  netLedgerDue?: number
 ): string {
   const lines = invoice.lines
     .map((line, idx) => {
@@ -45,6 +46,10 @@ export function generateInvoiceWhatsAppText(
     lines,
     `--------------------------------`,
     `*Grand Total:* Rs ${invoice.subtotal.toLocaleString()}`,
+    ...(netLedgerDue !== undefined
+      ? [`*Balance Due:* Rs ${netLedgerDue.toLocaleString()}`]
+      : []),
+    ...(invoice.comment ? [`*Note:* ${invoice.comment}`] : []),
     `\n_Madina Plaza, Shop # G-11, M.A. Jinnah Road, Near Saeed Manzil, Karachi_`,
     `_S.M. Waleed: 0333-3018956 · M. Umair: 0334-3978359_`,
   ];
@@ -53,7 +58,7 @@ export function generateInvoiceWhatsAppText(
 }
 
 /**
- * Genius Feature #3: Loader Picking Slip (Godam Parchi) — warehouse + item + qty only, zero prices.
+ * Loader Picking Slip (Godown Parchi) — godown + item + qty only, zero prices.
  */
 export function generatePickingSlipText(
   invoice: Invoice,
@@ -71,7 +76,7 @@ export function generatePickingSlipText(
 
   const totalPieces = invoice.lines.reduce((s, l) => s + l.qty, 0);
   return [
-    `*GODAM PARCHI · PICKING SLIP*`,
+    `*GODOWN PARCHI · PICKING SLIP*`,
     `Bill: *${invoice.id}* · Party: ${invoice.customerName}`,
     `Total Items to Pull: *${totalPieces} pcs*`,
     `--------------------------------`,
@@ -112,7 +117,7 @@ export function generateWarehouseStockWhatsAppText(
 }
 
 /**
- * Genius Feature #6: Raat ka Hisaab daily Owner closing WhatsApp summary.
+ * Daily Closing Summary WhatsApp digest for Owner / ADMIN 1.
  */
 export function generateDailyOwnerDigestText(input: {
   date: string;
@@ -125,7 +130,7 @@ export function generateDailyOwnerDigestText(input: {
   pendingApprovalsCount: number;
 }): string {
   return [
-    `*UMAIR AUTOS — RAAT KA HISAAB (${input.date})*`,
+    `*UMAIR AUTOS — DAILY CLOSING SUMMARY (${input.date})*`,
     `--------------------------------`,
     `*Today Sales:* Rs ${input.salesToday.toLocaleString()}`,
     `*Cash Collected:* Rs ${input.cashCollectedToday.toLocaleString()}`,
@@ -133,7 +138,7 @@ export function generateDailyOwnerDigestText(input: {
     `*New Udhaar (Credit):* Rs ${(input.newUdhaarToday ?? 0).toLocaleString()}`,
     `*Cash Expenses:* Rs ${input.cashExpensesToday.toLocaleString()}`,
     `*Cash in Drawer Now:* Rs ${input.cashInDrawer.toLocaleString()}`,
-    `*Pending Price Approvals:* ${input.pendingApprovalsCount}`,
+    `*Pending Device Approvals:* ${input.pendingApprovalsCount}`,
     `--------------------------------`,
     `_Umair Autos ERP · Madina Plaza, Karachi_`,
   ].join('\n');

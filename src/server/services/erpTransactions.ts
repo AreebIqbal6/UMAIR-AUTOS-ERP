@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { desc, eq, sql } from 'drizzle-orm';
-import type { ErpDatabase } from '../../db';
+import type { ErpDatabase } from '../../db/index';
 import {
   approvals,
   brands,
@@ -14,6 +14,7 @@ import {
   openingSettings,
   ownerAlerts,
   products,
+  profilePermissions,
   receivingBatchLines,
   receivingBatches,
   shifts,
@@ -23,11 +24,19 @@ import {
 } from '../../db/schema';
 import { INITIAL_WAREHOUSES } from '../../data/inventoryCatalog';
 import { computeLineAmounts, computeWeightedAverageCost } from '../../engine/costing';
+import { getProductAvgSellingPrice } from '../../engine/inventory';
 import { computeInvoiceAgingSummary } from '../../engine/analytics';
 import {
+  BrandMeta,
+  canSeeProfit,
+  DEFAULT_PROFILE_VISIBILITY,
   GodamId,
   InvoiceLine,
+  normalizeOperatorRole,
   OperatorRole,
+  type Product,
+  ProfileModuleKey,
+  ProfileVisibilityConfig,
 } from '../../schemas/erpSchemas';
 import { emitOwnerAlert } from '../middleware/deviceContext';
 
@@ -49,9 +58,9 @@ export type ServerActionError = {
 
 export async function fetchBootstrapSnapshot(
   db: ErpDatabase,
-  actorRole: OperatorRole = 'owner'
+  actorRoleRaw: OperatorRole | string = 'admin_1'
 ) {
-  const canViewCostAndOwnerData = actorRole === 'owner' || actorRole === 'manager';
+  const actorRole = normalizeOperatorRole(actorRoleRaw);
   const [
     warehouseRows,
     brandRows,
@@ -71,6 +80,7 @@ export async function fetchBootstrapSnapshot(
     openingRows,
     alertRows,
     deviceRows,
+    permissionRows,
   ] = await Promise.all([
     db.select().from(warehouses),
     db.select().from(brands),
@@ -90,7 +100,35 @@ export async function fetchBootstrapSnapshot(
     db.select().from(openingSettings).where(eq(openingSettings.id, 'default')),
     db.select().from(ownerAlerts).orderBy(desc(ownerAlerts.createdAt)).limit(60),
     db.select().from(deviceTerminals),
+    db.select().from(profilePermissions),
   ]);
+
+  const profileVisibility: Record<'admin_2' | 'accountant', ProfileVisibilityConfig> = {
+    admin_2: {
+      modules: { ...DEFAULT_PROFILE_VISIBILITY.admin_2.modules },
+      viewProfitAndCost: DEFAULT_PROFILE_VISIBILITY.admin_2.viewProfitAndCost,
+    },
+    accountant: {
+      modules: { ...DEFAULT_PROFILE_VISIBILITY.accountant.modules },
+      viewProfitAndCost: DEFAULT_PROFILE_VISIBILITY.accountant.viewProfitAndCost,
+    },
+  };
+  for (const row of permissionRows) {
+    if (row.role === 'admin_2' || row.role === 'accountant') {
+      try {
+        const parsed = JSON.parse(row.modulesJson) as Record<ProfileModuleKey, boolean>;
+        if (parsed && typeof parsed === 'object') {
+          profileVisibility[row.role] = {
+            modules: { ...DEFAULT_PROFILE_VISIBILITY[row.role].modules, ...parsed },
+            viewProfitAndCost: row.canViewProfit,
+          };
+        }
+      } catch {
+        // keep default visibility
+      }
+    }
+  }
+  const canViewCostAndOwnerData = canSeeProfit(actorRole, profileVisibility);
 
   const resolvedWarehouses =
     warehouseRows.length > 0
@@ -135,6 +173,8 @@ export async function fetchBootstrapSnapshot(
 
   const hydratedInvoices = invRows.map((inv) => ({
     ...inv,
+    walkInName: inv.walkInName ?? undefined,
+    comment: inv.comment ?? undefined,
     totalProfit: canViewCostAndOwnerData ? inv.totalProfit : 0,
     dueDate: inv.dueDate ?? undefined,
     lines: invLineRows
@@ -186,9 +226,32 @@ export async function fetchBootstrapSnapshot(
       })),
   }));
 
+  const brandConfigs: Record<string, BrandMeta> = {};
+  for (const b of brandRows) {
+    try {
+      brandConfigs[b.name] = {
+        name: b.name,
+        finTypes: JSON.parse(b.finTypes) as BrandMeta['finTypes'],
+        minRows: b.minRows,
+        maxRows: b.maxRows,
+        sizes: JSON.parse(b.sizes) as string[],
+      };
+    } catch {
+      brandConfigs[b.name] = {
+        name: b.name,
+        finTypes: ['ZigZag'],
+        minRows: 2,
+        maxRows: 8,
+        sizes: [],
+      };
+    }
+  }
+
   return {
     warehouses: resolvedWarehouses,
     brands: brandRows.length > 0 ? brandRows.map((b) => b.name) : [...new Set(prodRows.map((p) => p.brand))].sort(),
+    brandConfigs,
+    profileVisibility,
     products: hydratedProducts,
     customers: custRows,
     suppliers: supRows,
@@ -215,6 +278,23 @@ export async function fetchBootstrapSnapshot(
       : [],
     deviceTerminals: deviceRows.map((d) => ({
       ...d,
+      assignedRole: normalizeOperatorRole(d.assignedRole),
+      lastSeenAt: d.lastSeenAt.toISOString(),
+    })),
+    registeredDevices: deviceRows.map((d) => ({
+      id: d.id,
+      deviceName: d.deviceName,
+      fingerprint: d.fingerprint ?? d.id,
+      browserInfo: d.browserInfo ?? 'Counter Browser',
+      assignedRole: normalizeOperatorRole(d.assignedRole),
+      status: (d.status === 'pending' || d.status === 'revoked' ? d.status : 'active') as
+        | 'active'
+        | 'pending'
+        | 'revoked',
+      requestedBy: d.requestedBy ?? d.lastActorName,
+      requestedAt: d.lastSeenAt.toISOString(),
+      approvedBy: d.approvedBy ?? undefined,
+      approvedAt: d.approvedAt?.toISOString(),
       lastSeenAt: d.lastSeenAt.toISOString(),
     })),
   };
@@ -229,6 +309,8 @@ export async function txCreateInvoice(
   db: ErpDatabase,
   input: {
     customerId: string;
+    walkInName?: string;
+    comment?: string;
     paymentMethod: 'Cash' | 'Bank' | 'Credit';
     paidAmount: number;
     date: string;
@@ -382,6 +464,8 @@ export async function txCreateInvoice(
       dueDate: input.paymentMethod === 'Credit' ? (input.dueDate ?? null) : null,
       customerId: customer.id,
       customerName: customer.name,
+      walkInName: input.walkInName?.trim() || null,
+      comment: input.comment?.trim() || null,
       isWalking: customer.isWalking,
       paymentMethod: input.paymentMethod,
       paidAmount: effectivePaid,
@@ -610,6 +694,8 @@ export async function txScanOverdueInvoices(db: ErpDatabase, referenceDate: stri
       ...i,
       paymentMethod: i.paymentMethod as 'Cash' | 'Bank' | 'Credit',
       dueDate: i.dueDate ?? undefined,
+      walkInName: i.walkInName ?? undefined,
+      comment: i.comment ?? undefined,
       lines: [],
     })),
     customers: custRows.map((c) => ({
@@ -635,7 +721,7 @@ export async function txScanOverdueInvoices(db: ErpDatabase, referenceDate: stri
       category: 'overdue_payment',
       severity: 'critical',
       deviceName: 'Automated Due Monitor',
-      actorRole: 'owner',
+      actorRole: 'admin_1',
       actorName: 'Scheduler',
       title: `Overdue Payment · ${inv.customerName}`,
       detail: `${inv.id} due on ${inv.dueDate} · Balance Rs ${dueLeft.toLocaleString()}`,
@@ -806,5 +892,192 @@ export async function txReceiveBatchInvoice(
     });
 
     return { ok: true as const, batchId, totalQty, totalCost };
+  });
+}
+
+export async function txLedgerAdjustment(
+  db: ErpDatabase,
+  input: {
+    customerId: string;
+    entryType: 'Loan' | 'Cash Reversal';
+    method: 'Cash' | 'Bank';
+    amount: number;
+    date: string;
+    note: string;
+    deviceName: string;
+    actorRole: OperatorRole;
+    actorName: string;
+  }
+) {
+  return db.transaction(async (tx) => {
+    const [cust] = await tx.select().from(customers).where(eq(customers.id, input.customerId));
+    if (!cust) {
+      return { ok: false as const, status: 404 as const, error: 'Customer not found' };
+    }
+    const id = makeServerId('LED');
+    await tx.insert(ledgerEntries).values({
+      id,
+      date: input.date,
+      partyId: cust.id,
+      partyName: cust.name,
+      partyType: cust.isWalking ? 'Walking' : 'Customer',
+      entryType: input.entryType,
+      method: input.method,
+      debit: input.amount,
+      credit: 0,
+      note: input.note,
+      deviceName: input.deviceName,
+    });
+    await emitOwnerAlert(tx, {
+      category: 'device_activity',
+      severity: 'info',
+      deviceName: input.deviceName,
+      actorRole: input.actorRole,
+      actorName: input.actorName,
+      title: `${input.entryType} · ${cust.name}`,
+      detail: `${input.method} Rs ${input.amount.toLocaleString()} · ${input.note}`,
+      refId: id,
+    });
+    return { ok: true as const, id };
+  });
+}
+
+export async function txProcessReturn(
+  db: ErpDatabase,
+  input: {
+    invoiceId: string;
+    productId: string;
+    godam: GodamId;
+    qty: number;
+    returnUnitAmount?: number;
+    condition: 'Fresh' | 'Leak / Claim';
+    note: string;
+    date: string;
+    deviceName: string;
+    actorRole: OperatorRole;
+    actorName: string;
+  }
+) {
+  return db.transaction(async (tx) => {
+    const [inv] = await tx.select().from(invoices).where(eq(invoices.id, input.invoiceId));
+    if (!inv) {
+      return { ok: false as const, status: 404 as const, error: `Invoice ${input.invoiceId} not found.` };
+    }
+    const invLines = await tx
+      .select()
+      .from(invoiceLines)
+      .where(eq(invoiceLines.invoiceId, input.invoiceId));
+    const origLine = invLines.find((l) => l.productId === input.productId);
+    if (!origLine) {
+      return {
+        ok: false as const,
+        status: 400 as const,
+        error: `Product ${input.productId} is not on ${input.invoiceId}.`,
+      };
+    }
+    if (input.qty > origLine.qty) {
+      return {
+        ok: false as const,
+        status: 400 as const,
+        error: `Cannot return ${input.qty} pcs — only ${origLine.qty} pcs billed on ${input.invoiceId}.`,
+      };
+    }
+    const [prod] = await tx.select().from(products).where(eq(products.id, input.productId));
+    if (!prod) {
+      return { ok: false as const, status: 404 as const, error: 'Product not found.' };
+    }
+
+    const allInv = await tx.select().from(invoices);
+    const allLines = await tx.select().from(invoiceLines);
+    const hydratedForAvg = allInv.map((i) => ({
+      ...i,
+      dueDate: i.dueDate ?? undefined,
+      walkInName: i.walkInName ?? undefined,
+      comment: i.comment ?? undefined,
+      paymentMethod: i.paymentMethod as 'Cash' | 'Bank' | 'Credit',
+      lines: allLines
+        .filter((l) => l.invoiceId === i.id)
+        .map((l) => ({
+          productId: l.productId,
+          productName: l.productName,
+          brand: l.brand,
+          size: l.size,
+          godam: l.godamId,
+          unitMode: l.unitMode as 'pc' | 'kg',
+          qty: l.qty,
+          weightKg: Number(l.weightKg),
+          sellRate: l.sellRate,
+          avgCostSnapshot: l.avgCostSnapshot,
+          lineTotal: l.lineTotal,
+          lineProfit: l.lineProfit,
+        })),
+    }));
+    const avgSell = getProductAvgSellingPrice(hydratedForAvg, {
+      ...prod,
+      category: prod.category as Product['category'],
+      rows: prod.rows ?? undefined,
+      unitMode: prod.unitMode as 'pc' | 'kg',
+      kgPerPc: Number(prod.kgPerPc),
+      stockByGodam: {},
+      batches: [],
+    });
+    const expectedRate = origLine.sellRate || avgSell;
+    const enteredRate = input.returnUnitAmount ?? expectedRate;
+    if (Math.abs(enteredRate - expectedRate) > Math.max(1, Math.round(expectedRate * 0.02))) {
+      return {
+        ok: false as const,
+        status: 400 as const,
+        error: `Recheck amount: entered Rs ${enteredRate.toLocaleString()} does not match billed rate Rs ${origLine.sellRate.toLocaleString()} (avg selling Rs ${avgSell.toLocaleString()}).`,
+      };
+    }
+
+    const refundCredit = Math.round(enteredRate * input.qty);
+    if (input.condition === 'Fresh') {
+      const stockRes = await tx.execute(
+        sql`SELECT id, qty FROM godam_stock WHERE product_id = ${prod.id} AND godam_id = ${input.godam} FOR UPDATE`
+      );
+      const existingRow = stockRes.rows[0] as { id: string; qty: number } | undefined;
+      if (existingRow) {
+        await tx
+          .update(godamStock)
+          .set({ qty: Number(existingRow.qty) + input.qty, updatedAt: new Date() })
+          .where(eq(godamStock.id, existingRow.id));
+      } else {
+        await tx.insert(godamStock).values({
+          id: `${prod.id}-${input.godam}`,
+          productId: prod.id,
+          godamId: input.godam,
+          qty: input.qty,
+        });
+      }
+    }
+
+    const ledId = makeServerId('RET');
+    await tx.insert(ledgerEntries).values({
+      id: ledId,
+      date: input.date,
+      partyId: inv.customerId,
+      partyName: inv.customerName,
+      partyType: inv.isWalking ? 'Walking' : 'Customer',
+      entryType: 'Return',
+      method: 'Ledger',
+      debit: 0,
+      credit: refundCredit,
+      note: `Return ${input.qty}x ${prod.name} (${input.condition}) · ${input.invoiceId}${input.note ? ` · ${input.note}` : ''}`,
+      deviceName: input.deviceName,
+    });
+
+    await emitOwnerAlert(tx, {
+      category: 'device_activity',
+      severity: 'info',
+      deviceName: input.deviceName,
+      actorRole: input.actorRole,
+      actorName: input.actorName,
+      title: `Return ${input.invoiceId} · ${prod.name}`,
+      detail: `${input.qty} pcs (${input.condition}) · Credit Rs ${refundCredit.toLocaleString()}`,
+      refId: ledId,
+    });
+
+    return { ok: true as const, refundCredit, id: ledId };
   });
 }

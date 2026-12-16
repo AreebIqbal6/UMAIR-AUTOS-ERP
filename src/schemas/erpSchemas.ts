@@ -26,14 +26,137 @@ export type ProductCategory = (typeof PRODUCT_CATEGORIES)[number];
 export const UNIT_MODES = ['pc', 'kg'] as const;
 export type UnitMode = (typeof UNIT_MODES)[number];
 
-export const OPERATOR_ROLES = [
-  'owner',
-  'cashier',
-  'manager',
-  'billing_clerk',
-  'godam_keeper',
-] as const;
+export const OPERATOR_ROLES = ['admin_1', 'admin_2', 'accountant'] as const;
 export type OperatorRole = (typeof OPERATOR_ROLES)[number];
+
+export const ROLE_LABELS: Record<OperatorRole, string> = {
+  admin_1: 'ADMIN 1 (Main)',
+  admin_2: 'ADMIN 2',
+  accountant: 'Accountant',
+};
+
+export function normalizeOperatorRole(raw: unknown): OperatorRole {
+  if (raw === 'admin_1' || raw === 'owner') return 'admin_1';
+  if (raw === 'admin_2' || raw === 'manager' || raw === 'godam_keeper') return 'admin_2';
+  if (raw === 'accountant' || raw === 'cashier' || raw === 'billing_clerk') return 'accountant';
+  return 'accountant';
+}
+
+export const PROFILE_MODULES = [
+  'dashboard',
+  'invoices',
+  'stock',
+  'ledgers',
+  'cash',
+  'reporting',
+  'setup',
+] as const;
+export type ProfileModuleKey = (typeof PROFILE_MODULES)[number];
+
+export interface ProfileVisibilityConfig {
+  modules: Record<ProfileModuleKey, boolean>;
+  viewProfitAndCost: boolean;
+}
+
+export const DEFAULT_PROFILE_VISIBILITY: Record<
+  'admin_2' | 'accountant',
+  ProfileVisibilityConfig
+> = {
+  admin_2: {
+    modules: {
+      dashboard: true,
+      invoices: true,
+      stock: true,
+      ledgers: true,
+      cash: true,
+      reporting: true,
+      setup: false,
+    },
+    viewProfitAndCost: true,
+  },
+  accountant: {
+    modules: {
+      dashboard: true,
+      invoices: true,
+      stock: true,
+      ledgers: true,
+      cash: true,
+      reporting: true,
+      setup: false,
+    },
+    viewProfitAndCost: true,
+  },
+};
+
+export function isMainAdmin(role: OperatorRole): boolean {
+  return role === 'admin_1';
+}
+
+export function canEditRecords(role: OperatorRole): boolean {
+  return role === 'admin_1';
+}
+
+export function canApproveDevices(role: OperatorRole): boolean {
+  return role === 'admin_1';
+}
+
+export function canSeeModule(
+  role: OperatorRole,
+  mod: ProfileModuleKey | 'approvals',
+  visibility: Record<'admin_2' | 'accountant', ProfileVisibilityConfig>
+): boolean {
+  if (role === 'admin_1') return true;
+  if (mod === 'approvals') return false;
+  return visibility[role]?.modules[mod] ?? true;
+}
+
+export function canSeeProfit(
+  role: OperatorRole,
+  visibility: Record<'admin_2' | 'accountant', ProfileVisibilityConfig>
+): boolean {
+  if (role === 'admin_1') return true;
+  return visibility[role]?.viewProfitAndCost ?? false;
+}
+
+export type DeviceStatus = 'active' | 'pending' | 'revoked';
+
+export interface RegisteredDevice {
+  id: string;
+  deviceName: string;
+  fingerprint: string;
+  browserInfo: string;
+  requestedRole: OperatorRole;
+  requestedBy: string;
+  requestedAt: string;
+  lastSeenAt: string;
+  status: DeviceStatus;
+  approvedBy?: string;
+  approvedAt?: string;
+}
+
+export const RequestDeviceAccessSchema = z.object({
+  deviceName: z.string().trim().min(2, 'Enter device/system name').max(48),
+  fingerprint: z.string().trim().min(4).max(80),
+  browserInfo: z.string().trim().max(120).default('Web Browser'),
+  requestedRole: z.enum(OPERATOR_ROLES).default('admin_2'),
+  requestedBy: z.string().trim().min(2, 'Enter operator name').max(60),
+});
+
+export const DecideDeviceSchema = z.object({
+  status: z.enum(['active', 'revoked']),
+  adminPassword: z.string().min(4, 'ADMIN 1 password is required'),
+});
+
+export const FIN_TYPES = ['ZigZag', 'Flat Fin'] as const;
+export type FinType = (typeof FIN_TYPES)[number];
+
+export interface BrandMeta {
+  name: string;
+  finTypes: FinType[];
+  minRows: number;
+  maxRows: number;
+  sizes: string[];
+}
 
 export const GodamIdSchema = z
   .string()
@@ -94,6 +217,10 @@ export const CreateProductSchema = z.object({
 
 export const CreateBrandSchema = z.object({
   name: z.string().trim().min(2, 'Enter brand name').max(40),
+  finTypes: z.array(z.enum(FIN_TYPES)).min(1).default(['ZigZag', 'Flat Fin']),
+  minRows: z.number().int().min(2).max(8).default(2),
+  maxRows: z.number().int().min(2).max(8).default(8),
+  sizes: z.array(z.string().trim().min(1).max(32)).default([]),
 });
 
 export const CreateCustomerSchema = z.object({
@@ -134,6 +261,7 @@ export const ProcessReturnSchema = z.object({
   productId: z.string().min(1),
   godam: GodamIdSchema,
   qty: z.number().int().positive('Return qty must be >= 1').max(1000),
+  returnUnitAmount: z.number().positive('Enter return unit amount').max(10000000),
   reason: z.string().trim().min(3, 'Enter return reason').max(160),
   isLeak: z.boolean().default(true),
 });
@@ -154,7 +282,7 @@ export const TransferStockSchema = z
     qty: z.number().int().positive('Quantity must be at least 1').max(100000),
   })
   .refine((v) => v.fromGodam !== v.toGodam, {
-    message: 'Source and destination godams must be different',
+    message: 'Source and destination godowns must be different',
     path: ['toGodam'],
   });
 
@@ -170,6 +298,8 @@ export const InvoiceLineInputSchema = z.object({
 export const CreateInvoiceSchema = z
   .object({
     customerId: z.string().min(1, 'Select a customer'),
+    walkInName: z.string().trim().max(80).optional(),
+    comment: z.string().trim().max(240).optional(),
     paymentMethod: z.enum(['Cash', 'Bank', 'Credit']),
     paidAmount: z.number().nonnegative().max(1000000000),
     date: IsoDateSchema,
@@ -183,6 +313,15 @@ export const CreateInvoiceSchema = z
     message: 'Due date cannot be earlier than invoice date',
     path: ['dueDate'],
   });
+
+export const LedgerAdjustmentSchema = z.object({
+  customerId: z.string().min(1, 'Select a customer'),
+  entryType: z.enum(['Loan', 'Cash Reversal']),
+  amount: z.number().positive('Amount must be greater than 0').max(1000000000),
+  method: z.enum(['Cash', 'Bank']),
+  date: IsoDateSchema,
+  note: z.string().trim().min(2, 'Enter adjustment note').max(160),
+});
 
 export const PaymentEntrySchema = z.object({
   customerId: z.string().min(1, 'Select a customer'),
@@ -329,6 +468,8 @@ export interface Invoice {
   dueDate?: string;
   customerId: string;
   customerName: string;
+  walkInName?: string;
+  comment?: string;
   isWalking: boolean;
   paymentMethod: 'Cash' | 'Bank' | 'Credit';
   paidAmount: number;
@@ -367,7 +508,15 @@ export interface LedgerEntry {
   partyId: string;
   partyName: string;
   partyType: 'Customer' | 'Walking' | 'Supplier';
-  entryType: 'Opening' | 'Bill' | 'Payment' | 'Advance' | 'Payable';
+  entryType:
+    | 'Opening'
+    | 'Bill'
+    | 'Payment'
+    | 'Advance'
+    | 'Payable'
+    | 'Loan'
+    | 'Cash Reversal'
+    | 'Return';
   method: 'Cash' | 'Bank' | 'Ledger';
   debit: number;
   credit: number;
@@ -403,7 +552,7 @@ export const CreateApprovalSchema = z.object({
   title: z.string().trim().min(3, 'Enter request summary').max(120),
   numericAmount: z.number().nonnegative().max(100000000),
   amountLabel: z.string().trim().min(1).max(40),
-  targetPartyOrGodam: z.string().trim().min(2, 'Enter party or godam').max(80),
+  targetPartyOrGodam: z.string().trim().min(2, 'Enter party or godown').max(80),
   reason: z.string().trim().min(3, 'Enter justification note').max(200),
   requestedBy: z.string().trim().min(2).max(60),
   requesterRole: z.string().trim().min(2).max(40),
@@ -519,6 +668,8 @@ const BackupInvoiceSchema = z.object({
   dueDate: IsoDateSchema.optional(),
   customerId: z.string().min(1),
   customerName: z.string().min(1),
+  walkInName: z.string().optional(),
+  comment: z.string().optional(),
   isWalking: z.boolean(),
   paymentMethod: z.enum(['Cash', 'Bank', 'Credit']),
   paidAmount: z.number().nonnegative(),
@@ -534,7 +685,16 @@ const BackupLedgerEntrySchema = z.object({
   partyId: z.string().min(1),
   partyName: z.string().min(1),
   partyType: z.enum(['Customer', 'Walking', 'Supplier']),
-  entryType: z.enum(['Opening', 'Bill', 'Payment', 'Advance', 'Payable']),
+  entryType: z.enum([
+    'Opening',
+    'Bill',
+    'Payment',
+    'Advance',
+    'Payable',
+    'Loan',
+    'Cash Reversal',
+    'Return',
+  ]),
   method: z.enum(['Cash', 'Bank', 'Ledger']),
   debit: z.number().nonnegative(),
   credit: z.number().nonnegative(),

@@ -97,7 +97,7 @@ export const ReceivingBatchModal: React.FC<ReceivingBatchModalProps> = ({
             </div>
             <div>
               <span className="font-bold block text-[10px] text-[#6b7280] uppercase">
-                Receiving Godam
+                Receiving Godown
               </span>
               <span className="font-semibold text-[#111827]">
                 {batch.godam}

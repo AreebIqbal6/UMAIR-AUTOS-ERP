@@ -13,7 +13,7 @@
   <img src="https://img.shields.io/badge/Operating_City-Karachi_Only-181b20?style=for-the-badge" alt="Karachi Only" />
   <img src="https://img.shields.io/badge/Stack-React_19_+_TypeScript-9a6d16?style=for-the-badge" alt="React 19 TypeScript" />
   <img src="https://img.shields.io/badge/Backend-Hono_+_Drizzle_+_Better_Auth-181b20?style=for-the-badge" alt="Hono Drizzle Better Auth" />
-  <img src="https://img.shields.io/badge/Tests-31%2F31_Passing-0f764a?style=for-the-badge" alt="31 of 31 Tests Passing" />
+  <img src="https://img.shields.io/badge/Tests-32%2F32_Passing-0f764a?style=for-the-badge" alt="32 of 32 Tests Passing" />
 </p>
 
 ---
@@ -41,14 +41,14 @@
 
 | Screen | What It Handles for Umair Autos |
 | :--- | :--- |
-| **Home (`/`)** | 1-click daily redirects (`+ Add Batch`, `+ Add Customer`, `+ Add Godam`, `+ Add Brand`, `+ Cash Expense`, `Raat ka Hisaab`), live invoice revenue/cost spline, and clarity cards |
-| **Bills (`/invoices`)** | Side-by-side **Live Receipt Preview** (`Total Pieces`, open Sell Rate, Customer Last-Sold Rate hint, Eye cost/profit privacy toggle), universal SKU search (`26*25`, `KI-2625`, `5r`), inline `+ New Customer`, AR Aging, Leak/Return `Wapsi`, and A4 / 80mm / zero-price `Godam Parchi` printouts |
-| **Stock (`/stock`)** | Seven Karachi warehouses (**1st Floor A**, **1st Floor B**, **Basement**, **Gnd Shop A/B/C**, **Korangi**) + dynamic `+ New Warehouse`, smart `XX-XXXX` SKUs, CSV/Excel Bulk Rate Editor, multi-line Receiving Batch Invoices (`RCV-*`), and WhatsApp `*BRAND*` stock exports |
-| **Ledger (`/ledgers`)** | Unified financial hub: live Cash/Bank/Receivable/Payable clarity cards, **Graphical Cash Flow & Bank Sheet**, Customer Khata, Supplier Khata, and Bank expenses |
+| **Home (`/`)** | 1-click daily redirects (`+ Add Batch`, `+ Add Customer`, `+ Add Godown`, `+ Add Brand`, `+ Cash Expense`, `Daily Closing Summary`), live invoice revenue/cost spline, and clarity cards |
+| **Bills (`/invoices`)** | Side-by-side **Live Receipt Preview** (`Total Pieces`, `Balance Due`, invoice `Comment / Remarks`, named `Walking Customer`, open Sell Rate, Customer Last-Sold Rate hint, Eye cost/profit privacy toggle), blank-first line entry with auto-select `Qty`, universal case-insensitive SKU search (`26*25`, `26,5`, `KI-2625`, `Core Max`), `From`–`To` date filter, return unit-amount cross-check, AR Aging, and A4 / 80mm / zero-price 80mm thermal `Godown Parchi` printouts |
+| **Stock (`/stock`)** | Brand-wise drill-down across seven Karachi godowns (**1st Floor A**, **1st Floor B**, **Basement**, **Gnd Shop A/B/C**, **Korangi**) + dynamic `+ New Warehouse`, structured Brand setup (`ZigZag` / `Flat Fin`, `2R–8R`), smart `XX-XXXX` SKUs, ADMIN 1 Bulk Rate Editor, multi-line Receiving Batch Invoices (`RCV-*`), and WhatsApp `*BRAND*` stock exports |
+| **Ledger (`/ledgers`)** | Unified financial hub: live Cash/Bank/Receivable/Payable clarity cards, Bank-Statement `From`–`To` transaction-by-transaction Cash Flow table (every entry listed individually), Party Khata with running **`Balance`** column & shareable **Khata PDF**, **Misc Loan** & **Cash Reversal** entries, Supplier Khata, and **Cash Drawer OR Bank Account** expenses |
 | **Cash (`/cash`)** | Strictly **Cash-only** register (Opening Cash, Cash Inflows, Cash Expenses & printable **80mm Daily Shift Z-Reports**) |
-| **Approvals (`/approvals`)** | Admin sign-off queue for Cashier **`Price Change` (`PRC-*`)** requests, discounts, expenses, write-offs, and godam transfers with 1-click Undo |
-| **Reports (`/reporting`)** | Net profit after expenses, live sales vs. cost spline, Profit & Loss **PDF** (`COGS`, customer & brand profit tables), and formatted 4-sheet **Excel (`.xlsx`)** / **CSV** exports |
-| **Setup (`/setup`)** | Day-1 opening balances, per-SKU handover, Registered Terminal Name device audit, Primary + USB mirror linking (`PDF`, `XLSX`, `SQL`, `JSON`), and Cashier view-only lock |
+| **Approvals (`/approvals`)** | **Device / System Access** security queue (new devices blocked until **ADMIN 1 password** approval), Live Active Devices list, and **ADMIN 1** visibility/module permissions control for **ADMIN 2** & **Accountant** |
+| **Reports (`/reporting`)** | Formal **Profit & Loss Statement (P&L)** with **Per Day**, **Per Month**, **Per Year**, and **Custom** views, Profit & Loss **PDF**, Customer Profit (including named walk-in/retail cash buyers), and 4-sheet **Excel (`.xlsx`)** / **CSV** exports |
+| **Setup (`/setup`)** | Day-1 opening balances, per-SKU handover, Registered Terminal Name device audit, Primary + USB mirror linking (`PDF`, `XLSX`, `SQL`, `JSON`), and **ADMIN 1 (Main)** edit protection |
 
 ---
 
@@ -67,7 +67,7 @@ flowchart LR
 ### Production Hardening Built In
 - **Strict Double-Entry Drawer Math:** Customer receipts add inflows; Supplier payouts (`debit`) and shop expenses strictly **subtract** from Cash Drawer / Bank without inflating daily receivables.
 - **ACID Multi-Line Stock & Sequence Integrity:** Sorted `SELECT ... FOR UPDATE` row locks per SKU prevent concurrent deadlocks and intra-invoice oversells; advisory transaction locks generate gap-free `INV-*` sequences.
-- **Server-Side RBAC Cost Privacy & Hardened HTTP:** Better Auth disables privilege escalation (`role: input=false`), enforces `requireRoles(...)` across financial endpoints, strips cost/profit fields for `cashier`/`billing_clerk`, enforces SHA-256 CSP, HSTS, `X-Frame-Options: DENY`, 1 MB `bodyLimit`, trusted-IP rate limiting, and `Idempotency-Key` deduplication.
+- **Server-Side 3-Profile RBAC & Device Access Control:** Better Auth + 3-profile login (`ADMIN 1 (Main)`, `ADMIN 2`, `Accountant`), ADMIN 1-only edit/device-approval/permission controls, SHA-256 CSP, HSTS, `X-Frame-Options: DENY`, 1 MB `bodyLimit`, trusted-IP rate limiting, and `Idempotency-Key` deduplication.
 - **Zero Formula-Injection Exports & Safe Backups:** Excel/CSV cells neutralize leading `=`, `+`, `-`, `@`, `\t`, `\r` payloads; JSON restores strip prototype-pollution keys and validate against strict Zod schemas.
 - **Asia/Karachi (`UTC+5`) Date Precision:** Dedicated PKT date helpers prevent midnight invoice/report date drift.
 
@@ -113,7 +113,7 @@ npm ci
 # 2. Start local Vite development server
 npm run dev
 
-# 3. Full quality gate (ESLint 0 warnings + 31 Vitest tests + tsc --noEmit + Vite PWA build)
+# 3. Full quality gate (ESLint 0 warnings + 32 Vitest tests + tsc --noEmit + Vite PWA build)
 npm run verify
 
 # 4. Synced version bump before tagging a release

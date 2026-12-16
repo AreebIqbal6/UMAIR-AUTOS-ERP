@@ -2,6 +2,7 @@ import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { PillElement, slidePill } from '../utils/pillMotion';
 import { useErpStore } from '../store/useErpStore';
 import { computeInvoiceAgingSummary } from '../engine/analytics';
+import { canSeeModule, ROLE_LABELS } from '../schemas/erpSchemas';
 import {
   Bell,
   BookOpen,
@@ -64,7 +65,7 @@ export const TopNav: React.FC<TopNavProps> = ({
   const {
     warehouses,
     operatorRole,
-    setOperatorRole,
+    profileVisibility,
     deviceName,
     ownerAlerts,
     invoices,
@@ -73,7 +74,7 @@ export const TopNav: React.FC<TopNavProps> = ({
     markAlertRead,
     markAllAlertsRead,
   } = useErpStore();
-  const isCashier = operatorRole === 'cashier';
+  const canBill = canSeeModule(operatorRole, 'invoices', profileVisibility);
 
   const unreadAlerts = useMemo(
     () => ownerAlerts.filter((a) => !a.read),
@@ -99,7 +100,7 @@ export const TopNav: React.FC<TopNavProps> = ({
     }
   }, [activeNav]);
 
-  const navItems: {
+  const allNavItems: {
     id: MainNavId;
     label: string;
     icon: (active: boolean) => React.ReactNode;
@@ -144,6 +145,9 @@ export const TopNav: React.FC<TopNavProps> = ({
       icon: (active) => <ChartLineUp size={15} weight={active ? 'fill' : 'regular'} />,
     },
   ];
+  const navItems = allNavItems.filter((item) =>
+    canSeeModule(operatorRole, item.id, profileVisibility)
+  );
 
   return (
     <header className="w-full max-w-[1380px] mx-auto px-4 sm:px-6 lg:px-10 pt-3.5 pb-2.5 flex items-center justify-between gap-3">
@@ -212,7 +216,7 @@ export const TopNav: React.FC<TopNavProps> = ({
       </nav>
 
       <div className="flex items-center gap-2 shrink-0 relative">
-        {!isCashier && (
+        {canBill && (
           <button
             type="button"
             onClick={onQuickInvoice}
@@ -225,21 +229,20 @@ export const TopNav: React.FC<TopNavProps> = ({
 
         <button
           type="button"
-          disabled={cloudRoleLocked}
-          onClick={() => setOperatorRole(isCashier ? 'owner' : 'cashier')}
+          onClick={() => onOpenAuth?.()}
           title={
             cloudRoleLocked
-              ? 'Role locked by cloud session'
-              : 'Toggle between Admin & Cashier (view-only + rate approval)'
+              ? 'Role locked by cloud session — click to view account'
+              : 'Switch or sign in to ADMIN 1 / ADMIN 2 / Accountant profile'
           }
-          className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full border text-[11px] font-semibold cursor-pointer disabled:opacity-65 disabled:cursor-not-allowed ${
-            isCashier
-              ? 'bg-[var(--accent-amber)]/20 border-[var(--accent-amber)] text-[var(--accent-amber)]'
-              : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-primary)]'
+          className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full border text-[11px] font-semibold cursor-pointer ${
+            operatorRole === 'admin_1'
+              ? 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-primary)]'
+              : 'bg-[var(--accent-amber)]/20 border-[var(--accent-amber)] text-[var(--accent-amber)]'
           }`}
         >
           <UserCheck size={13} weight="bold" />
-          <span>{isCashier ? 'Cashier' : 'Admin'}</span>
+          <span>{ROLE_LABELS[operatorRole]}</span>
         </button>
 
         <button

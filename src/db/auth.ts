@@ -34,7 +34,7 @@ function createAuthInstance() {
         role: {
           type: 'string',
           required: false,
-          defaultValue: 'billing_clerk',
+          defaultValue: 'accountant',
           input: false,
         },
       },

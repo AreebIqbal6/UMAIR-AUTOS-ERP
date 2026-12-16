@@ -31,9 +31,9 @@ export interface DraftLine {
   productId: string;
   godam: GodamId;
   unitMode: UnitMode;
-  qty: number;
+  qty: string;
   weightKg: number;
-  sellRate: number;
+  sellRate: string;
 }
 
 export interface LineCalculationRow {
@@ -44,7 +44,7 @@ export interface LineCalculationRow {
 }
 
 interface InvoiceBuilderTabProps {
-  isCashier: boolean;
+  showProfitAllowed: boolean;
   builderFormRef: React.RefObject<HTMLFormElement | null>;
   builderCustomerRef: React.RefObject<HTMLSelectElement | null>;
   warehouses: Warehouse[];
@@ -53,6 +53,11 @@ interface InvoiceBuilderTabProps {
   invoices: Invoice[];
   customerId: string;
   onChangeCustomerId: (id: string) => void;
+  walkInName: string;
+  onChangeWalkInName: (v: string) => void;
+  comment: string;
+  onChangeComment: (v: string) => void;
+  previousLedgerBalance: number;
   onOpenQuickAddCustomer: () => void;
   selectedBuilderCustomer?: Customer;
   paymentMethod: 'Cash' | 'Bank' | 'Credit';
@@ -80,7 +85,7 @@ interface InvoiceBuilderTabProps {
 }
 
 export const InvoiceBuilderTab: React.FC<InvoiceBuilderTabProps> = ({
-  isCashier,
+  showProfitAllowed,
   builderFormRef,
   builderCustomerRef,
   warehouses,
@@ -89,6 +94,11 @@ export const InvoiceBuilderTab: React.FC<InvoiceBuilderTabProps> = ({
   invoices,
   customerId,
   onChangeCustomerId,
+  walkInName,
+  onChangeWalkInName,
+  comment,
+  onChangeComment,
+  previousLedgerBalance,
   onOpenQuickAddCustomer,
   selectedBuilderCustomer,
   paymentMethod,
@@ -116,9 +126,9 @@ export const InvoiceBuilderTab: React.FC<InvoiceBuilderTabProps> = ({
 }) => {
   // Cost & profit masked by default for customer-facing privacy
   const [revealProfit, setRevealProfit] = useState(false);
-  const canShowProfit = !isCashier && revealProfit;
+  const canShowProfit = showProfitAllowed && revealProfit;
 
-  const totalPieces = lines.reduce((s, l) => s + l.qty, 0);
+  const totalPieces = lines.reduce((s, l) => s + Math.max(0, Number(l.qty) || 0), 0);
   const numericPaid =
     paymentMethod === 'Credit'
       ? Number(paidAmount || 0)
@@ -137,7 +147,7 @@ export const InvoiceBuilderTab: React.FC<InvoiceBuilderTabProps> = ({
             <span>Create New Bill</span>
           </div>
           <div className="flex items-center gap-2">
-            {!isCashier && (
+            {showProfitAllowed && (
               <button
                 type="button"
                 onClick={() => setRevealProfit((v) => !v)}
@@ -159,12 +169,6 @@ export const InvoiceBuilderTab: React.FC<InvoiceBuilderTabProps> = ({
             </button>
           </div>
         </div>
-
-        {isCashier && (
-          <div className="p-2.5 rounded-xl bg-[var(--accent-amber)]/15 border border-[var(--accent-amber)]/35 text-[11.5px] font-medium text-[var(--accent-amber)]">
-            Cashier View-Only Mode: you can preview bills and check live open rates, while posting bills is restricted to Admin.
-          </div>
-        )}
 
         {/* 1-Click Presets + Hardware SKU Scanner */}
         <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
@@ -233,19 +237,26 @@ export const InvoiceBuilderTab: React.FC<InvoiceBuilderTabProps> = ({
                   </option>
                 ))}
               </select>
-              {!isCashier && (
-                <button
-                  type="button"
-                  onClick={onOpenQuickAddCustomer}
-                  title="Add new customer immediately"
-                  aria-label="Add new customer"
-                  className="px-2.5 py-2 rounded-xl bg-[var(--brand-navy)] text-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0 btn-press"
-                >
-                  <UserPlus size={13} weight="bold" />
-                  <span>New</span>
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={onOpenQuickAddCustomer}
+                title="Add new customer immediately"
+                aria-label="Add new customer"
+                className="px-2.5 py-2 rounded-xl bg-[var(--brand-navy)] text-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0 btn-press"
+              >
+                <UserPlus size={13} weight="bold" />
+                <span>New</span>
+              </button>
             </div>
+            {selectedBuilderCustomer?.isWalking && (
+              <input
+                type="text"
+                value={walkInName}
+                onChange={(e) => onChangeWalkInName(e.target.value)}
+                placeholder="Walk-In Shop / Buyer Name (for end-of-day tracking)"
+                className="mt-1.5 w-full px-2.5 py-1.5 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-strong)] text-[11.5px]"
+              />
+            )}
           </div>
 
           <label className="sm:col-span-3 block">
@@ -309,34 +320,36 @@ export const InvoiceBuilderTab: React.FC<InvoiceBuilderTabProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
                   <div className="sm:col-span-6">
                     <span className="block text-[10.5px] font-medium text-[var(--text-muted)] mb-1">
-                      Search Item (Brand · Size · KI-2625 · Godam)
+                      Search Item (Brand · Size · KI-2625 · Godown)
                     </span>
                     <ProductSearchCombobox
                       products={products}
                       warehouses={warehouses}
                       value={line.productId}
                       showCostHint={canShowProfit}
-                      onSelect={(nextProd) =>
+                      onSelect={(nextProd) => {
+                        const qtyNum = Math.max(0, Number(line.qty) || 0);
                         onUpdateLine(line.key, {
                           productId: nextProd.id,
                           godam: pickBestGodam(nextProd, warehouses),
                           unitMode: nextProd.unitMode,
-                          sellRate: nextProd.sellPrice,
-                          weightKg: nextProd.kgPerPc * line.qty,
-                        })
-                      }
+                          sellRate: String(nextProd.sellPrice),
+                          weightKg: nextProd.kgPerPc * qtyNum,
+                        });
+                      }}
                     />
                   </div>
 
                   <label className="sm:col-span-3 block">
                     <span className="block text-[10.5px] font-medium text-[var(--text-muted)] mb-1">
-                      Warehouse
+                      Godown
                     </span>
                     <select
                       value={line.godam}
                       onChange={(e) => onUpdateLine(line.key, { godam: e.target.value as GodamId })}
                       className="w-full px-2 py-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
                     >
+                      <option value="">Select Godown</option>
                       {warehouses.map((w) => (
                         <option key={w.id} value={w.id}>
                           {w.code} ({prod?.stockByGodam[w.id] ?? 0})
@@ -352,11 +365,14 @@ export const InvoiceBuilderTab: React.FC<InvoiceBuilderTabProps> = ({
                     <input
                       type="number"
                       min={1}
+                      placeholder="Qty"
                       value={line.qty}
+                      onFocus={(e) => e.currentTarget.select()}
                       onChange={(e) => {
-                        const q = Math.max(1, Number(e.target.value) || 1);
+                        const rawVal = e.target.value;
+                        const q = Math.max(0, Number(rawVal) || 0);
                         onUpdateLine(line.key, {
-                          qty: q,
+                          qty: rawVal,
                           weightKg: prod ? prod.kgPerPc * q : line.weightKg,
                         });
                       }}
@@ -420,10 +436,10 @@ export const InvoiceBuilderTab: React.FC<InvoiceBuilderTabProps> = ({
                     <input
                       type="number"
                       min={1}
+                      placeholder="Rate"
                       value={line.sellRate}
-                      onChange={(e) =>
-                        onUpdateLine(line.key, { sellRate: Number(e.target.value) || 0 })
-                      }
+                      onFocus={(e) => e.currentTarget.select()}
+                      onChange={(e) => onUpdateLine(line.key, { sellRate: e.target.value })}
                       className="w-full px-2.5 py-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-primary)] font-semibold tabular-nums"
                     />
                   </label>
@@ -453,10 +469,10 @@ export const InvoiceBuilderTab: React.FC<InvoiceBuilderTabProps> = ({
                       Last sold to {selectedBuilderCustomer?.name}:{' '}
                       <strong>Rs {lastSold.rate.toLocaleString()}</strong> ({lastSold.date})
                     </span>
-                    {line.sellRate !== lastSold.rate && (
+                    {Number(line.sellRate) !== lastSold.rate && (
                       <button
                         type="button"
-                        onClick={() => onUpdateLine(line.key, { sellRate: lastSold.rate })}
+                        onClick={() => onUpdateLine(line.key, { sellRate: String(lastSold.rate) })}
                         className="underline font-semibold cursor-pointer"
                       >
                         Apply Last Rate
@@ -471,7 +487,7 @@ export const InvoiceBuilderTab: React.FC<InvoiceBuilderTabProps> = ({
                       <Warning size={14} weight="fill" className="mt-0.5 shrink-0" />
                       <span>
                         Insufficient stock in {line.godam}: {availability.availableInSelected} pcs
-                        available ({line.qty} requested). Switch or split below:
+                        available ({Number(line.qty) || 0} requested). Switch or split below:
                       </span>
                     </div>
                     {availability.alternateGodams.length > 0 ? (
@@ -482,7 +498,7 @@ export const InvoiceBuilderTab: React.FC<InvoiceBuilderTabProps> = ({
                             type="button"
                             onClick={() => onUpdateLine(line.key, { godam: alt.godam })}
                             className={`px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer btn-press ${
-                              alt.available >= line.qty
+                              alt.available >= (Number(line.qty) || 0)
                                 ? 'bg-[var(--brand-navy)] text-white'
                                 : 'bg-[var(--bg-surface)] border border-[var(--border-strong)] text-[var(--text-primary)]'
                             }`}
@@ -511,7 +527,7 @@ export const InvoiceBuilderTab: React.FC<InvoiceBuilderTabProps> = ({
                       </div>
                     ) : (
                       <div className="pl-5 text-[11px] text-[var(--brand-crimson)]">
-                        Zero stock remaining across all {warehouses.length} warehouses.
+                        Zero stock remaining across all {warehouses.length} godowns.
                       </div>
                     )}
                   </div>
@@ -520,6 +536,21 @@ export const InvoiceBuilderTab: React.FC<InvoiceBuilderTabProps> = ({
             );
           })}
         </div>
+
+        {/* Overall Invoice Comment / Remarks */}
+        <label className="block text-[12px]">
+          <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+            Invoice Comment / Remarks (printed at bottom of receipt)
+          </span>
+          <input
+            type="text"
+            maxLength={240}
+            value={comment}
+            onChange={(e) => onChangeComment(e.target.value)}
+            placeholder="e.g. Bilty #, delivery note, or special packing instruction"
+            className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+          />
+        </label>
 
         {/* Footer Totals (Total Pieces + Masked Profit + Post) */}
         <div className="pt-3 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-4">
@@ -558,15 +589,11 @@ export const InvoiceBuilderTab: React.FC<InvoiceBuilderTabProps> = ({
             )}
             <button
               type="submit"
-              disabled={isCashier || hasInsufficientGodamLine || isSubmitting}
+              disabled={hasInsufficientGodamLine || isSubmitting}
               title="Shortcut: Ctrl+Enter"
               className="px-4 py-2 rounded-full bg-[var(--brand-crimson)] hover:bg-[var(--brand-crimson-hover)] disabled:opacity-45 disabled:cursor-not-allowed text-white text-[12.5px] font-semibold cursor-pointer btn-press shadow-xs"
             >
-              {isCashier
-                ? 'View Only (Cashier)'
-                : isSubmitting
-                  ? 'Saving...'
-                  : 'Post Invoice [Ctrl+Enter]'}
+              {isSubmitting ? 'Saving...' : 'Post Invoice [Ctrl+Enter]'}
             </button>
           </div>
         </div>
@@ -576,6 +603,9 @@ export const InvoiceBuilderTab: React.FC<InvoiceBuilderTabProps> = ({
       <div className="lg:col-span-5">
         <LiveReceiptPreview
           customer={selectedBuilderCustomer}
+          walkInName={walkInName}
+          comment={comment}
+          previousLedgerBalance={previousLedgerBalance}
           paymentMethod={
             selectedBuilderCustomer?.isWalking && paymentMethod === 'Credit'
               ? 'Cash'
@@ -587,9 +617,9 @@ export const InvoiceBuilderTab: React.FC<InvoiceBuilderTabProps> = ({
             key: c.line.key,
             prod: c.prod,
             unitMode: c.line.unitMode,
-            qty: c.line.qty,
+            qty: Math.max(0, Number(c.line.qty) || 0),
             weightKg: c.line.weightKg,
-            sellRate: c.line.sellRate,
+            sellRate: Math.max(0, Number(c.line.sellRate) || 0),
             amounts: c.amounts,
           }))}
           subtotal={invoiceSubtotal}

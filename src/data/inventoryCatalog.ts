@@ -1,4 +1,4 @@
-import { GodamId, Product, ProductCategory, Warehouse } from '../schemas/erpSchemas';
+import { BrandMeta, GodamId, Product, ProductCategory, Warehouse } from '../schemas/erpSchemas';
 
 export const INITIAL_WAREHOUSES: Warehouse[] = [
   {
@@ -1022,3 +1022,25 @@ const COMPILED_CATALOG = compileCatalog();
 export const INITIAL_PRODUCTS: Product[] = COMPILED_CATALOG.products;
 export const CATALOG_EXPECTED_TOTALS: Record<GodamId, number> = COMPILED_CATALOG.totalsByWarehouse;
 export const INITIAL_BRANDS: string[] = [...new Set(INITIAL_PRODUCTS.map((p) => p.brand))].sort();
+
+export const INITIAL_BRAND_CONFIGS: Record<string, BrandMeta> = Object.fromEntries(
+  INITIAL_BRANDS.map((brandName) => {
+    const brandProducts = INITIAL_PRODUCTS.filter((p) => p.brand === brandName);
+    const sizes = [...new Set(brandProducts.map((p) => p.size).filter(Boolean))].slice(0, 24);
+    const finTypes: BrandMeta['finTypes'] = brandProducts.some((p) =>
+      /\b(ff|flat)\b/i.test(p.name)
+    )
+      ? ['ZigZag', 'Flat Fin']
+      : ['ZigZag'];
+    return [
+      brandName,
+      {
+        name: brandName,
+        finTypes,
+        minRows: 2,
+        maxRows: 8,
+        sizes,
+      },
+    ];
+  })
+);

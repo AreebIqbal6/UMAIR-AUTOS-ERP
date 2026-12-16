@@ -1,6 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { Check, DownloadSimple, MagnifyingGlass, UploadSimple, X } from '@phosphor-icons/react';
-import type { Product } from '../../schemas/erpSchemas';
+import { canEditRecords, type Product } from '../../schemas/erpSchemas';
 import { matchesProductQuery } from '../../engine/inventory';
 import { useErpStore } from '../../store/useErpStore';
 import { buildPriceListCsvTemplate, parsePriceListFile } from '../../utils/priceListImport';
@@ -19,7 +19,7 @@ export const BulkRateEditorModal: React.FC<BulkRateEditorModalProps> = ({
   onShowToast,
 }) => {
   const { warehouses, products, brands, operatorRole, bulkUpdateProductPricing } = useErpStore();
-  const isCashier = operatorRole === 'cashier';
+  const canEdit = canEditRecords(operatorRole);
 
   const [brandFilter, setBrandFilter] = useState('All');
   const [search, setSearch] = useState('');
@@ -41,7 +41,7 @@ export const BulkRateEditorModal: React.FC<BulkRateEditorModalProps> = ({
   if (!open) return null;
 
   const handleDownloadTemplate = () => {
-    const csv = buildPriceListCsvTemplate(products, !isCashier);
+    const csv = buildPriceListCsvTemplate(products, canEdit);
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     triggerBlobDownload(blob, 'umair-autos-rate-list-template.csv');
     onShowToast('Downloaded rate list CSV template — edit rates and upload back here');
@@ -65,7 +65,7 @@ export const BulkRateEditorModal: React.FC<BulkRateEditorModalProps> = ({
         for (const [productId, vals] of Object.entries(res.matched)) {
           const orig = products.find((p) => p.id === productId);
           next[productId] = {
-            avgCost: isCashier ? (orig?.avgCost ?? vals.avgCost) : vals.avgCost,
+            avgCost: canEdit ? vals.avgCost : (orig?.avgCost ?? vals.avgCost),
             sellPrice: vals.sellPrice,
           };
         }
@@ -128,11 +128,11 @@ export const BulkRateEditorModal: React.FC<BulkRateEditorModalProps> = ({
         <div className="flex items-start justify-between gap-2 pb-2 border-b border-[var(--border-subtle)]">
           <div>
             <h2 className="text-[16px] font-bold text-[var(--text-primary)]">
-              Bulk Rate Sheet Editor {isCashier ? '(Cashier Price Request)' : ''}
+              Bulk Rate Sheet Editor {!canEdit ? '(View Only)' : ''}
             </h2>
             <p className="text-[11.5px] text-[var(--text-muted)] m-0">
-              {isCashier
-                ? 'Cashier rate edits are queued into Approvals and go live once Admin approves.'
+              {!canEdit
+                ? 'Only ADMIN 1 (Main) can edit bulk rates.'
                 : 'Filter by brand and Tab through rows to update placeholder rates quickly.'}
             </p>
           </div>
@@ -204,14 +204,10 @@ export const BulkRateEditorModal: React.FC<BulkRateEditorModalProps> = ({
           </select>
         </div>
 
-        {isCashier && (
-          <input
-            type="text"
-            value={reason}
-            onChange={(e) => setReason(e.target.value)}
-            placeholder="Reason for Admin price approval (e.g. supplier rate revised)..."
-            className="px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[12px]"
-          />
+        {!canEdit && (
+          <div className="px-3 py-2 rounded-xl bg-[var(--accent-amber)]/10 border border-[var(--accent-amber)]/30 text-[11.5px] text-[var(--text-primary)]">
+            Only ADMIN 1 (Main) can save bulk rate changes.
+          </div>
         )}
 
         <div className="flex-1 overflow-y-auto border border-[var(--border-subtle)] rounded-xl">
@@ -220,7 +216,7 @@ export const BulkRateEditorModal: React.FC<BulkRateEditorModalProps> = ({
               <tr>
                 <th className="py-2 px-3">SKU</th>
                 <th className="py-2 px-3">Brand &amp; Item</th>
-                {!isCashier && <th className="py-2 px-3 text-right">Avg Cost (Rs)</th>}
+                {canEdit && <th className="py-2 px-3 text-right">Avg Cost (Rs)</th>}
                 <th className="py-2 px-3 text-right">Sell Rate (Rs)</th>
               </tr>
             </thead>
@@ -239,7 +235,7 @@ export const BulkRateEditorModal: React.FC<BulkRateEditorModalProps> = ({
                     <td className="py-2 px-3 font-semibold text-[var(--text-primary)]">
                       {p.brand} · {p.name}
                     </td>
-                    {!isCashier && (
+                    {canEdit && (
                       <td className="py-1.5 px-3 text-right">
                         <input
                           type="number"
@@ -280,12 +276,13 @@ export const BulkRateEditorModal: React.FC<BulkRateEditorModalProps> = ({
             </button>
             <button
               type="submit"
-              className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-[var(--brand-crimson)] hover:bg-[var(--brand-crimson-hover)] text-white text-[12px] font-semibold cursor-pointer btn-press"
+              disabled={!canEdit}
+              className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-[var(--brand-crimson)] hover:bg-[var(--brand-crimson-hover)] text-white text-[12px] font-semibold cursor-pointer btn-press disabled:opacity-45 disabled:cursor-not-allowed"
             >
               <Check size={13} weight="bold" />
               <span>
-                {isCashier
-                  ? `Submit ${dirtyUpdates.length} For Approval`
+                {!canEdit
+                  ? 'ADMIN 1 Required'
                   : `Save ${dirtyUpdates.length} Rate(s)`}
               </span>
             </button>

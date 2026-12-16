@@ -1,7 +1,8 @@
 import { toPng } from 'html-to-image';
 import { jsPDF } from 'jspdf';
-import type { ExpenseRecord, Invoice, ReceivingBatch } from '../schemas/erpSchemas';
+import type { Customer, ExpenseRecord, Invoice, ReceivingBatch } from '../schemas/erpSchemas';
 import type { BrandProfitRow, CustomerProfitRow, MonthlySummaryReport } from '../engine/analytics';
+import type { PartyRunningStatement } from '../engine/ledger';
 import { amountToWordsPkr } from './currency';
 
 /**
@@ -38,7 +39,7 @@ export async function exportReceiptElementToPdf(
  * Generates a headless vectorized A4 PDF byte buffer for silent PC/USB backup
  * without requiring a DOM mount (strictly follows PRD: no internal Godam or Khata balance).
  */
-export function buildInvoicePdfBytes(invoice: Invoice): Uint8Array {
+export function buildInvoicePdfBytes(invoice: Invoice, netLedgerDue?: number): Uint8Array {
   const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
 
   pdf.setFont('helvetica', 'bold');
@@ -114,6 +115,20 @@ export function buildInvoicePdfBytes(invoice: Invoice): Uint8Array {
   pdf.setFontSize(8.5);
   pdf.setTextColor(97, 97, 97);
   pdf.text(`Amount in Words: ${amountToWordsPkr(invoice.subtotal)}`, 14, y);
+  if (netLedgerDue !== undefined) {
+    y += 5.5;
+    pdf.setFont('helvetica', 'bold');
+    pdf.setFontSize(9.5);
+    pdf.setTextColor(198, 40, 40);
+    pdf.text(`Balance Due: Rs ${netLedgerDue.toLocaleString()}`, 14, y);
+  }
+  if (invoice.comment) {
+    y += 5.5;
+    pdf.setFont('helvetica', 'normal');
+    pdf.setFontSize(8.5);
+    pdf.setTextColor(55, 65, 81);
+    pdf.text(`Note: ${invoice.comment}`.slice(0, 95), 14, y);
+  }
 
   pdf.setFont('helvetica', 'bold');
   pdf.setFontSize(8.5);
@@ -391,6 +406,103 @@ export function exportProfitReportPdf(input: {
   const a = document.createElement('a');
   a.href = url;
   a.download = `Umair-Autos-Profit-Report-${new Date().toISOString().slice(0, 10)}.pdf`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+/**
+ * Generates an A4 Party Khata Statement PDF matching Date | Details | Ref No. | V. No. | Debit | Credit | Balance.
+ */
+export function buildPartyLedgerPdfBytes(input: {
+  customer: Customer;
+  statement: PartyRunningStatement;
+  startDate?: string;
+  endDate?: string;
+}): Uint8Array {
+  const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+
+  pdf.setFont('helvetica', 'bold');
+  pdf.setFontSize(14);
+  pdf.setTextColor(24, 27, 32);
+  pdf.text('UMAIR AUTOS — PARTY LEDGER STATEMENT', 105, 15, { align: 'center' });
+
+  pdf.setFont('helvetica', 'normal');
+  pdf.setFontSize(9);
+  pdf.setTextColor(80, 88, 102);
+  pdf.text(
+    `Party: ${input.customer.name} (${input.customer.city}) · Range: ${input.startDate || 'Start'} to ${input.endDate || 'Today'}`,
+    105,
+    21,
+    { align: 'center' }
+  );
+
+  pdf.setDrawColor(184, 137, 45);
+  pdf.line(12, 24, 198, 24);
+
+  let y = 31;
+  pdf.setFont('helvetica', 'bold');
+  pdf.setFontSize(9);
+  pdf.text(`Opening Balance: Rs ${input.statement.openingBeforeRange.toLocaleString()}`, 12, y);
+  pdf.text(`Closing Balance Due: Rs ${input.statement.closingBalance.toLocaleString()}`, 198, y, {
+    align: 'right',
+  });
+
+  y += 7;
+  pdf.setFillColor(249, 245, 235);
+  pdf.rect(12, y - 4.5, 186, 6.5, 'F');
+  pdf.setFontSize(8.2);
+  pdf.text('Date', 13, y);
+  pdf.text('Details', 33, y);
+  pdf.text('Ref No.', 96, y);
+  pdf.text('V. No.', 120, y);
+  pdf.text('Debit', 148, y, { align: 'right' });
+  pdf.text('Credit', 172, y, { align: 'right' });
+  pdf.text('Balance', 197, y, { align: 'right' });
+
+  y += 6;
+  pdf.setFont('helvetica', 'normal');
+  for (const row of input.statement.rows) {
+    if (y > 274) {
+      pdf.addPage();
+      y = 18;
+    }
+    pdf.text(row.entry.date, 13, y);
+    pdf.text((row.entry.note || row.entry.entryType).slice(0, 34), 33, y);
+    pdf.text(row.refNo.slice(0, 12), 96, y);
+    pdf.text(row.voucherNo.slice(0, 10), 120, y);
+    pdf.text(row.entry.debit > 0 ? row.entry.debit.toLocaleString() : '-', 148, y, { align: 'right' });
+    pdf.text(row.entry.credit > 0 ? row.entry.credit.toLocaleString() : '-', 172, y, { align: 'right' });
+    pdf.text(row.runningBalance.toLocaleString(), 197, y, { align: 'right' });
+    y += 5.2;
+  }
+
+  y += 3;
+  pdf.line(12, y, 198, y);
+  y += 6;
+  pdf.setFont('helvetica', 'bold');
+  pdf.text(
+    `Totals — Debit: Rs ${input.statement.totalDebit.toLocaleString()} · Credit: Rs ${input.statement.totalCredit.toLocaleString()} · Balance Due: Rs ${input.statement.closingBalance.toLocaleString()}`,
+    12,
+    y
+  );
+
+  return new Uint8Array(pdf.output('arraybuffer'));
+}
+
+export function exportPartyLedgerPdf(input: {
+  customer: Customer;
+  statement: PartyRunningStatement;
+  startDate?: string;
+  endDate?: string;
+}): void {
+  const bytes = buildPartyLedgerPdfBytes(input);
+  const blob = new Blob([bytes.buffer as ArrayBuffer], { type: 'application/pdf' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `Umair-Autos-Khata-${input.customer.name.replace(/[^a-zA-Z0-9]+/g, '-')}.pdf`;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);

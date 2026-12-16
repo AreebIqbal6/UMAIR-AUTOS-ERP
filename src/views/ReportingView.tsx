@@ -10,11 +10,13 @@ import {
   Users,
 } from '@phosphor-icons/react';
 import { useErpStore } from '../store/useErpStore';
+import { canSeeProfit, ROLE_LABELS } from '../schemas/erpSchemas';
 import {
   computeBrandProfitAnalysis,
   computeCustomerProfitAnalysis,
   computeMonthlySummary,
   computeProductForecasting,
+  computeProfitAndLossStatement,
 } from '../engine/analytics';
 import { MarginGauge, RevenueCostSpline, SplinePoint } from '../components/Charts';
 import { DispatchActivityHeatmap } from '../components/ActivityDotMatrix';
@@ -36,14 +38,33 @@ export const ReportingView: React.FC<{ onShowToast: (msg: string) => void }> = (
     expenses,
     openingPayable,
     operatorRole,
+    profileVisibility,
   } = useErpStore();
   const todayIso = useMemo(() => getKarachiTodayIso(), []);
-  const isCashier = operatorRole === 'cashier';
+  const showProfit = canSeeProfit(operatorRole, profileVisibility);
   const [subTab, setSubTab] = useState<'overview' | 'forecast' | 'customers'>('overview');
+  const [plMode, setPlMode] = useState<'day' | 'month' | 'year' | 'custom' | 'all'>('month');
+  const [plDate, setPlDate] = useState(() => todayIso);
+  const [plMonth, setPlMonth] = useState(() => todayIso.slice(0, 7));
+  const [plYear, setPlYear] = useState(() => todayIso.slice(0, 4));
   const [rangeMode, setRangeMode] = useState<'monthly' | 'daily' | 'custom'>('monthly');
   const [startDate, setStartDate] = useState(() => addDaysToIso(todayIso, -30));
   const [endDate, setEndDate] = useState(() => todayIso);
   const [exportingExcel, setExportingExcel] = useState(false);
+
+  const plReport = useMemo(
+    () =>
+      computeProfitAndLossStatement({
+        invoices,
+        expenses,
+        ledgerEntries,
+        periodMode: plMode,
+        periodValue: plMode === 'day' ? plDate : plMode === 'month' ? plMonth : plYear,
+        startDate,
+        endDate,
+      }),
+    [invoices, expenses, ledgerEntries, plMode, plDate, plMonth, plYear, startDate, endDate]
+  );
 
   const vendorPayable = useMemo(
     () => suppliers.reduce((s, v) => s + Math.max(0, v.totalBilled - v.totalPaid), 0),
@@ -112,16 +133,17 @@ export const ReportingView: React.FC<{ onShowToast: (msg: string) => void }> = (
   }, [liveSplineSeries]);
 
   const exportCsv = () => {
-    if (isCashier || operatorRole === 'billing_clerk') {
-      onShowToast('Profit export restricted to Manager or Owner role');
+    if (!showProfit) {
+      onShowToast('Profit export is hidden for this profile by ADMIN 1 (Main)');
       return;
     }
     const rows: [string, unknown][] = [
-      ['Metric', 'Value'],
-      ['Monthly Sales', summary.revenue],
-      ['Gross Profit', summary.grossProfit],
-      ['Expenses', summary.expenses],
-      ['Net Profit', summary.netProfit],
+      ['Period', plReport.periodLabel],
+      ['Sales Revenue', plReport.revenue],
+      ['Cost of Goods Sold', plReport.cogs],
+      ['Gross Profit', plReport.grossProfit],
+      ['Expenses', plReport.totalExpenses],
+      ['Net Profit', plReport.netProfit],
       ['Stock Evaluation', summary.stockEvaluation],
       ['Total Receivables', summary.totalReceivables],
       ['Total Payables', summary.totalPayables],
@@ -133,19 +155,19 @@ export const ReportingView: React.FC<{ onShowToast: (msg: string) => void }> = (
   };
 
   const handleExportProfitPdf = () => {
-    if (isCashier || operatorRole === 'billing_clerk') {
-      onShowToast('Profit PDF report restricted to Manager or Owner role');
+    if (!showProfit) {
+      onShowToast('Profit PDF report is hidden for this profile by ADMIN 1 (Main)');
       return;
     }
-    const periodLabel =
-      rangeMode === 'daily'
-        ? `Daily (${todayIso})`
-        : rangeMode === 'custom'
-          ? `${startDate} to ${endDate}`
-          : `All Active Bills (${todayIso})`;
     exportProfitReportPdf({
-      periodLabel,
-      summary,
+      periodLabel: plReport.periodLabel,
+      summary: {
+        ...summary,
+        revenue: plReport.revenue,
+        grossProfit: plReport.grossProfit,
+        expenses: plReport.totalExpenses,
+        netProfit: plReport.netProfit,
+      },
       expenses,
       customerProfits,
       brandProfits,
@@ -191,15 +213,15 @@ export const ReportingView: React.FC<{ onShowToast: (msg: string) => void }> = (
 
         <div className="flex flex-wrap items-center gap-2">
           <span className="px-2.5 py-1 rounded-full bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[11px] font-semibold uppercase tracking-wide text-[var(--text-secondary)]">
-            Role: {operatorRole.replace('_', ' ')}
+            {ROLE_LABELS[operatorRole]}
           </span>
           <button
             type="button"
             onClick={handleExportProfitPdf}
-            disabled={isCashier || operatorRole === 'billing_clerk'}
+            disabled={!showProfit}
             title={
-              isCashier || operatorRole === 'billing_clerk'
-                ? 'Restricted to Manager or Owner role'
+              !showProfit
+                ? 'Profit view disabled for this profile by ADMIN 1'
                 : 'Download Profit & Loss PDF Report'
             }
             className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--brand-navy)] text-white text-[12px] font-semibold cursor-pointer btn-press shadow-[var(--shadow-pill)] disabled:opacity-50"
@@ -210,10 +232,10 @@ export const ReportingView: React.FC<{ onShowToast: (msg: string) => void }> = (
           <button
             type="button"
             onClick={handleExportExcel}
-            disabled={exportingExcel || isCashier || operatorRole === 'billing_clerk'}
+            disabled={exportingExcel || !showProfit}
             title={
-              isCashier || operatorRole === 'billing_clerk'
-                ? 'Restricted to Manager or Owner role'
+              !showProfit
+                ? 'Profit view disabled for this profile by ADMIN 1'
                 : 'Export formatted 4-sheet .xlsx workbook'
             }
             className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--brand-crimson)] hover:bg-[var(--brand-crimson-hover)] text-white text-[12px] font-semibold cursor-pointer btn-press shadow-[var(--shadow-pill)] disabled:opacity-50"
@@ -224,7 +246,7 @@ export const ReportingView: React.FC<{ onShowToast: (msg: string) => void }> = (
           <button
             type="button"
             onClick={exportCsv}
-            disabled={isCashier || operatorRole === 'billing_clerk'}
+            disabled={!showProfit}
             className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--bg-active-pill)] text-[var(--text-active-pill)] text-[12px] font-medium cursor-pointer btn-press shadow-[var(--shadow-pill)] disabled:opacity-50"
           >
             <DownloadSimple size={14} />
@@ -233,10 +255,10 @@ export const ReportingView: React.FC<{ onShowToast: (msg: string) => void }> = (
         </div>
       </div>
 
-      {isCashier && (
+      {!showProfit && (
         <div className="cadra-card px-4 py-2.5 flex items-center gap-2 bg-[var(--accent-amber)]/10 border border-[var(--accent-amber)]/30 text-[12px] font-medium text-[var(--text-primary)]">
           <Lock size={14} weight="bold" className="text-[var(--accent-amber)]" />
-          <span>Cashier View-Only Mode — Cost &amp; Net Profit analytics and Profit exports are restricted to Admin/Owner.</span>
+          <span>Cost &amp; Net Profit analytics are hidden for {ROLE_LABELS[operatorRole]} — ask ADMIN 1 (Main) in Approvals → Profile Permissions to enable if needed.</span>
         </div>
       )}
 
@@ -245,13 +267,13 @@ export const ReportingView: React.FC<{ onShowToast: (msg: string) => void }> = (
         <article className="cadra-kpi-hero p-5 flex flex-col justify-between min-h-[120px]">
           <div className="flex items-center gap-2 text-[12px] text-[var(--text-kpi-hero-muted)]">
             <CurrencyDollar size={14} weight="bold" />
-            <span>Net Profit (After Expenses)</span>
+            <span>Net Profit ({plReport.periodLabel})</span>
           </div>
           <div className="text-[26px] font-semibold tracking-[-0.03em] tabular-nums my-2">
-            {isCashier ? 'Restricted' : `Rs ${summary.netProfit.toLocaleString()}`}
+            {!showProfit ? 'Hidden' : `Rs ${plReport.netProfit.toLocaleString()}`}
           </div>
           <span className="inline-flex w-fit px-2.5 py-0.5 rounded-full bg-[var(--bg-kpi-hero-chip)] text-[10.5px] font-medium tabular-nums">
-            {isCashier ? 'Owner Only' : `Gross Rs ${summary.grossProfit.toLocaleString()}`}
+            {!showProfit ? 'Restricted' : `Gross Rs ${plReport.grossProfit.toLocaleString()}`}
           </span>
         </article>
 
@@ -261,10 +283,10 @@ export const ReportingView: React.FC<{ onShowToast: (msg: string) => void }> = (
             <span>Overall Stock Evaluation</span>
           </div>
           <div className="text-[26px] font-semibold tracking-[-0.03em] tabular-nums my-2">
-            {isCashier ? 'Restricted' : `Rs ${summary.stockEvaluation.toLocaleString()}`}
+            {!showProfit ? 'Hidden' : `Rs ${summary.stockEvaluation.toLocaleString()}`}
           </div>
           <span className="inline-flex w-fit px-2.5 py-0.5 rounded-full bg-[var(--bg-kpi-accent-chip)] text-[10.5px] font-medium">
-            {warehouses.length} Warehouses
+            {warehouses.length} Godowns
           </span>
         </article>
 
@@ -274,10 +296,10 @@ export const ReportingView: React.FC<{ onShowToast: (msg: string) => void }> = (
             <span>Gross Profit Margin</span>
           </div>
           <div className="text-[26px] font-semibold tracking-[-0.03em] text-[var(--text-primary)] tabular-nums my-2">
-            {isCashier ? 'Restricted' : `${grossMarginPct.toFixed(1)}%`}
+            {!showProfit ? 'Hidden' : `${plReport.grossMarginPct.toFixed(1)}%`}
           </div>
           <div className="text-[11px] text-[var(--text-muted)] tabular-nums">
-            Sales Rs {summary.revenue.toLocaleString()}
+            Sales Rs {plReport.revenue.toLocaleString()}
           </div>
         </article>
 
@@ -304,9 +326,9 @@ export const ReportingView: React.FC<{ onShowToast: (msg: string) => void }> = (
                 <span>Live Sales &amp; Cost Basis Trend (Rs thousands)</span>
               </div>
             </div>
-            {isCashier ? (
+            {!showProfit ? (
               <div className="py-16 text-center text-[12px] text-[var(--text-muted)]">
-                Sales vs Cost breakdown chart is hidden in Cashier view.
+                Sales vs Cost breakdown chart is hidden for this profile.
               </div>
             ) : liveSplineSeries.length >= 2 ? (
               <RevenueCostSpline
@@ -330,10 +352,173 @@ export const ReportingView: React.FC<{ onShowToast: (msg: string) => void }> = (
               Factory Margin Health
             </div>
             <MarginGauge
-              valuePct={isCashier ? 0 : grossMarginPct}
-              label={isCashier ? 'Margin Restricted' : 'Current Gross Margin'}
+              valuePct={!showProfit ? 0 : grossMarginPct}
+              label={!showProfit ? 'Margin Hidden' : 'Current Gross Margin'}
               sub={`Expenses Rs ${summary.expenses.toLocaleString()} · ${summary.hotProducts.length} active SKUs`}
             />
+          </section>
+
+          {/* Formal Profit & Loss Statement (P&L) — Per Day / Month / Year / Custom */}
+          <section className="lg:col-span-12 cadra-card p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-[14.5px] font-bold maxim-bar text-[var(--text-primary)] m-0">
+                  Profit &amp; Loss Statement (P&amp;L) — {plReport.periodLabel}
+                </h3>
+                <p className="text-[11.5px] text-[var(--text-muted)] m-0 mt-0.5">
+                  Switch between Per Day, Per Month, Per Year, Custom Date Range, or All Time
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5 text-[11.5px]">
+                {(
+                  [
+                    { id: 'day', label: 'Per Day' },
+                    { id: 'month', label: 'Per Month' },
+                    { id: 'year', label: 'Per Year' },
+                    { id: 'custom', label: 'Custom' },
+                    { id: 'all', label: 'All Time' },
+                  ] as const
+                ).map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setPlMode(m.id)}
+                    className={`px-3 py-1.5 rounded-full font-semibold cursor-pointer transition-colors ${
+                      plMode === m.id
+                        ? 'bg-[var(--brand-navy)] text-white'
+                        : 'bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+                {plMode === 'day' && (
+                  <input
+                    type="date"
+                    value={plDate}
+                    onChange={(e) => setPlDate(e.target.value)}
+                    aria-label="P&L day"
+                    className="px-2.5 py-1 rounded-lg bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+                  />
+                )}
+                {plMode === 'month' && (
+                  <input
+                    type="month"
+                    value={plMonth}
+                    onChange={(e) => setPlMonth(e.target.value)}
+                    aria-label="P&L month"
+                    className="px-2.5 py-1 rounded-lg bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+                  />
+                )}
+                {plMode === 'year' && (
+                  <input
+                    type="number"
+                    min={2020}
+                    max={2035}
+                    value={plYear}
+                    onChange={(e) => setPlYear(e.target.value)}
+                    aria-label="P&L year"
+                    className="w-24 px-2.5 py-1 rounded-lg bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] tabular-nums"
+                  />
+                )}
+                {plMode === 'custom' && (
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="date"
+                      value={startDate}
+                      onChange={(e) => setStartDate(e.target.value)}
+                      aria-label="P&L start date"
+                      className="px-2.5 py-1 rounded-lg bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+                    />
+                    <span>to</span>
+                    <input
+                      type="date"
+                      value={endDate}
+                      onChange={(e) => setEndDate(e.target.value)}
+                      aria-label="P&L end date"
+                      className="px-2.5 py-1 rounded-lg bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+                    />
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {showProfit ? (
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+                <div className="lg:col-span-5 rounded-xl border border-[var(--border-subtle)] overflow-hidden text-[12px] tabular-nums">
+                  <div className="divide-y divide-[var(--border-subtle)]">
+                    <div className="px-4 py-2.5 flex justify-between">
+                      <span className="text-[var(--text-secondary)]">Gross Sales Revenue ({plReport.invoiceCount} bills · {plReport.unitsSold} pcs)</span>
+                      <strong className="text-[var(--text-primary)]">Rs {plReport.revenue.toLocaleString()}</strong>
+                    </div>
+                    <div className="px-4 py-2.5 flex justify-between">
+                      <span className="text-[var(--text-secondary)]">Less: Cost of Goods Sold (COGS)</span>
+                      <span className="text-[var(--brand-crimson)] font-medium">−Rs {plReport.cogs.toLocaleString()}</span>
+                    </div>
+                    <div className="px-4 py-2.5 flex justify-between bg-[var(--bg-surface-subtle)] font-semibold">
+                      <span>Gross Profit ({plReport.grossMarginPct.toFixed(1)}% margin)</span>
+                      <span className="text-[var(--accent-emerald)]">Rs {plReport.grossProfit.toLocaleString()}</span>
+                    </div>
+                    <div className="px-4 py-2.5 flex justify-between">
+                      <span className="text-[var(--text-secondary)]">Less: Operating Expenses (Cash &amp; Bank)</span>
+                      <span className="text-[var(--brand-crimson)] font-medium">−Rs {plReport.totalExpenses.toLocaleString()}</span>
+                    </div>
+                    <div className="px-4 py-3 flex justify-between bg-[var(--brand-navy)] text-white font-bold text-[13px]">
+                      <span>Net Profit ({plReport.netMarginPct.toFixed(1)}% net margin)</span>
+                      <span>Rs {plReport.netProfit.toLocaleString()}</span>
+                    </div>
+                    <div className="px-4 py-2 flex justify-between text-[11px] text-[var(--text-muted)]">
+                      <span>Period Net Margin</span>
+                      <span>{plReport.netMarginPct.toFixed(1)}%</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="lg:col-span-7 overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-[11.5px]">
+                    <thead>
+                      <tr className="border-b border-[var(--border-subtle)] text-[10px] font-semibold uppercase tracking-[0.05em] text-[var(--text-muted)]">
+                        <th className="py-2 pr-3">Period / Invoice</th>
+                        <th className="py-2 pr-3 text-right">Bills</th>
+                        <th className="py-2 pr-3 text-right">Revenue</th>
+                        <th className="py-2 pr-3 text-right">Gross Profit</th>
+                        <th className="py-2 pr-3 text-right">Expenses</th>
+                        <th className="py-2 text-right">Net Profit</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[var(--border-subtle)] tabular-nums">
+                      {plReport.breakdown.map((b) => (
+                        <tr key={b.periodKey}>
+                          <td className="py-2 pr-3 font-semibold text-[var(--text-primary)]">{b.periodKey}</td>
+                          <td className="py-2 pr-3 text-right text-[var(--text-muted)]">{b.invoiceCount}</td>
+                          <td className="py-2 pr-3 text-right">Rs {b.revenue.toLocaleString()}</td>
+                          <td className="py-2 pr-3 text-right text-[var(--accent-emerald)]">
+                            Rs {b.grossProfit.toLocaleString()}
+                          </td>
+                          <td className="py-2 pr-3 text-right text-[var(--brand-crimson)]">
+                            Rs {b.expenses.toLocaleString()}
+                          </td>
+                          <td className="py-2 text-right font-bold text-[var(--text-primary)]">
+                            Rs {b.netProfit.toLocaleString()}
+                          </td>
+                        </tr>
+                      ))}
+                      {plReport.breakdown.length === 0 && (
+                        <tr>
+                          <td colSpan={6} className="py-6 text-center text-[var(--text-muted)]">
+                            No sales or expense records in {plReport.periodLabel}.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            ) : (
+              <div className="py-8 text-center text-[12px] text-[var(--text-muted)]">
+                Profit &amp; Loss figures are hidden for {ROLE_LABELS[operatorRole]}.
+              </div>
+            )}
           </section>
         </div>
       )}
@@ -396,7 +581,7 @@ export const ReportingView: React.FC<{ onShowToast: (msg: string) => void }> = (
                     <span className="tabular-nums text-[var(--text-secondary)]">
                       <strong className="text-[var(--text-primary)]">{row.unitsSold} pcs</strong> · Rs{' '}
                       {row.revenue.toLocaleString()}
-                      {!isCashier && (
+                      {showProfit && (
                         <>
                           {' '}
                           · Profit{' '}
@@ -452,10 +637,10 @@ export const ReportingView: React.FC<{ onShowToast: (msg: string) => void }> = (
                       Rs {row.revenue.toLocaleString()}
                     </td>
                     <td className="py-3 pr-3 text-right font-semibold text-[var(--accent-emerald)]">
-                      {isCashier ? 'Restricted' : `Rs ${row.profit.toLocaleString()}`}
+                      {!showProfit ? 'Hidden' : `Rs ${row.profit.toLocaleString()}`}
                     </td>
                     <td className="py-3 text-right font-semibold text-[var(--text-primary)]">
-                      {isCashier ? '—' : `${row.marginPct}%`}
+                      {!showProfit ? '—' : `${row.marginPct}%`}
                     </td>
                   </tr>
                 ))}

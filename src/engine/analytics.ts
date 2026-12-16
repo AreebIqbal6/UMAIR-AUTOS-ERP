@@ -29,9 +29,13 @@ export function computeCustomerProfitAnalysis(
 
   for (const inv of invoices) {
     if (monthPrefix && !inv.date.startsWith(monthPrefix)) continue;
-    const existing = map.get(inv.customerId) ?? {
+    const displayName = inv.walkInName?.trim() || inv.customerName;
+    const key = inv.isWalking
+      ? `walk:${displayName.toLowerCase()}`
+      : inv.customerId;
+    const existing = map.get(key) ?? {
       customerId: inv.customerId,
-      customerName: inv.customerName,
+      customerName: inv.isWalking && !inv.walkInName ? 'Walking / Retail (Cash)' : displayName,
       invoiceCount: 0,
       revenue: 0,
       profit: 0,
@@ -42,7 +46,7 @@ export function computeCustomerProfitAnalysis(
     existing.profit += inv.totalProfit;
     existing.marginPct =
       existing.revenue > 0 ? Number(((existing.profit / existing.revenue) * 100).toFixed(1)) : 0;
-    map.set(inv.customerId, existing);
+    map.set(key, existing);
   }
 
   return [...map.values()].sort((a, b) => b.profit - a.profit);
@@ -199,6 +203,159 @@ export function computeMonthlySummary(params: {
     totalReceivables,
     totalPayables: Math.max(0, supplierPayables),
     hotProducts,
+  };
+}
+
+export type ProfitPeriodMode = 'day' | 'month' | 'year' | 'custom' | 'all';
+
+export interface ProfitBreakdownRow {
+  periodKey: string;
+  invoiceCount: number;
+  unitsSold: number;
+  revenue: number;
+  cogs: number;
+  grossProfit: number;
+  expenses: number;
+  netProfit: number;
+}
+
+export interface ProfitAndLossReport {
+  periodLabel: string;
+  invoiceCount: number;
+  unitsSold: number;
+  revenue: number;
+  returnsAmount: number;
+  cogs: number;
+  grossProfit: number;
+  grossMarginPct: number;
+  expensesByCategory: { category: string; amount: number }[];
+  totalExpenses: number;
+  netProfit: number;
+  netMarginPct: number;
+  filteredInvoices: Invoice[];
+  filteredExpenses: ExpenseRecord[];
+  breakdown: ProfitBreakdownRow[];
+}
+
+export function computeProfitAndLossStatement(params: {
+  invoices: readonly Invoice[];
+  expenses: readonly ExpenseRecord[];
+  ledgerEntries: readonly LedgerEntry[];
+  periodMode: ProfitPeriodMode;
+  periodValue: string;
+  startDate?: string;
+  endDate?: string;
+}): ProfitAndLossReport {
+  const { invoices, expenses, ledgerEntries, periodMode, periodValue, startDate, endDate } = params;
+
+  const matchesPeriod = (date: string): boolean => {
+    if (periodMode === 'all') return true;
+    if (periodMode === 'day') return date === periodValue;
+    if (periodMode === 'month') return date.startsWith(periodValue.slice(0, 7));
+    if (periodMode === 'year') return date.startsWith(periodValue.slice(0, 4));
+    if (startDate && date < startDate) return false;
+    if (endDate && date > endDate) return false;
+    return true;
+  };
+
+  const filteredInvoices = invoices.filter((i) => matchesPeriod(i.date));
+  const filteredExpenses = expenses.filter((e) => matchesPeriod(e.date));
+  const filteredReturns = ledgerEntries.filter(
+    (l) => l.entryType === 'Return' && matchesPeriod(l.date)
+  );
+
+  const revenue = filteredInvoices.reduce((s, i) => s + i.subtotal, 0);
+  const returnsAmount = filteredReturns.reduce((s, l) => s + l.credit, 0);
+  const grossFromInvoices = filteredInvoices.reduce((s, i) => s + i.totalProfit, 0);
+  const cogs = Math.max(0, revenue - grossFromInvoices);
+  const grossProfit = grossFromInvoices - returnsAmount;
+  const totalExpenses = filteredExpenses.reduce((s, e) => s + e.amount, 0);
+  const netProfit = grossProfit - totalExpenses;
+  const unitsSold = filteredInvoices.reduce(
+    (s, i) => s + i.lines.reduce((ls, l) => ls + l.qty, 0),
+    0
+  );
+
+  const catMap = new Map<string, number>();
+  for (const ex of filteredExpenses) {
+    catMap.set(ex.category, (catMap.get(ex.category) ?? 0) + ex.amount);
+  }
+  const expensesByCategory = [...catMap.entries()]
+    .map(([category, amount]) => ({ category, amount }))
+    .sort((a, b) => b.amount - a.amount);
+
+  const groupKeyForDate = (date: string) => {
+    if (periodMode === 'year') return date.slice(0, 7);
+    if (periodMode === 'all') return date.slice(0, 7);
+    return date;
+  };
+
+  const breakdownMap = new Map<string, ProfitBreakdownRow>();
+  const ensureRow = (key: string): ProfitBreakdownRow => {
+    let row = breakdownMap.get(key);
+    if (!row) {
+      row = {
+        periodKey: key,
+        invoiceCount: 0,
+        unitsSold: 0,
+        revenue: 0,
+        cogs: 0,
+        grossProfit: 0,
+        expenses: 0,
+        netProfit: 0,
+      };
+      breakdownMap.set(key, row);
+    }
+    return row;
+  };
+
+  for (const inv of filteredInvoices) {
+    const row = ensureRow(groupKeyForDate(inv.date));
+    row.invoiceCount += 1;
+    row.unitsSold += inv.lines.reduce((s, l) => s + l.qty, 0);
+    row.revenue += inv.subtotal;
+    row.cogs += Math.max(0, inv.subtotal - inv.totalProfit);
+    row.grossProfit += inv.totalProfit;
+  }
+  for (const ret of filteredReturns) {
+    const row = ensureRow(groupKeyForDate(ret.date));
+    row.grossProfit -= ret.credit;
+  }
+  for (const ex of filteredExpenses) {
+    const row = ensureRow(groupKeyForDate(ex.date));
+    row.expenses += ex.amount;
+  }
+  const breakdown = [...breakdownMap.values()]
+    .map((r) => ({ ...r, netProfit: r.grossProfit - r.expenses }))
+    .sort((a, b) => b.periodKey.localeCompare(a.periodKey));
+
+  const periodLabel =
+    periodMode === 'day'
+      ? `Daily (${periodValue})`
+      : periodMode === 'month'
+        ? `Monthly (${periodValue.slice(0, 7)})`
+        : periodMode === 'year'
+          ? `Yearly (${periodValue.slice(0, 4)})`
+          : periodMode === 'custom'
+            ? `${startDate || 'Start'} to ${endDate || 'Today'}`
+            : 'All Active Records';
+
+  return {
+    periodLabel,
+    invoiceCount: filteredInvoices.length,
+    unitsSold,
+    revenue,
+    returnsAmount,
+    cogs,
+    grossProfit,
+    grossMarginPct: revenue > 0 ? Number(((grossProfit / revenue) * 100).toFixed(1)) : 0,
+    expensesByCategory,
+    totalExpenses,
+    netProfit,
+    netMarginPct: revenue > 0 ? Number(((netProfit / revenue) * 100).toFixed(1)) : 0,
+    filteredInvoices,
+    filteredExpenses,
+    breakdown,
   };
 }
 

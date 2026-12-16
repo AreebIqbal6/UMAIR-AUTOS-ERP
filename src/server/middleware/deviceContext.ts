@@ -1,9 +1,9 @@
 import type { Context, Next } from 'hono';
 import { getAuth } from '../../db/auth';
-import { isDatabaseConfigured, type ErpDatabase } from '../../db';
+import { isDatabaseConfigured, type ErpDatabase } from '../../db/index';
 import { deviceTerminals, ownerAlerts } from '../../db/schema';
 import type { AlertCategory, AlertSeverity, OperatorRole } from '../../schemas/erpSchemas';
-import { OPERATOR_ROLES } from '../../schemas/erpSchemas';
+import { normalizeOperatorRole } from '../../schemas/erpSchemas';
 
 export interface RequestActorContext {
   userId: string;
@@ -18,10 +18,7 @@ function sanitizeDeviceName(raw: string | undefined): string {
 }
 
 function normalizeRole(raw: unknown): OperatorRole {
-  if (typeof raw === 'string' && (OPERATOR_ROLES as readonly string[]).includes(raw)) {
-    return raw as OperatorRole;
-  }
-  return 'billing_clerk';
+  return normalizeOperatorRole(raw);
 }
 
 /**

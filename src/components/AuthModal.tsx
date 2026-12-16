@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { LockKey, SignOut, UserCheck, X } from '@phosphor-icons/react';
+import { OPERATOR_ROLES, OperatorRole, ROLE_LABELS } from '../schemas/erpSchemas';
 import { useErpStore } from '../store/useErpStore';
 import { broadcastSecurityEvent } from '../utils/authSecurity';
 import { useFocusTrap } from '../hooks/useFocusTrap';
@@ -21,9 +22,15 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   onAuthUpdated,
   onShowToast,
 }) => {
-  const { operatorRole, deviceName } = useErpStore();
-  const [mode, setMode] = useState<'signin' | 'signup'>('signin');
-  const [name, setName] = useState('');
+  const {
+    operatorRole,
+    deviceName,
+    authenticatedLocally,
+    authenticateLocalProfile,
+    signOutLocalProfile,
+  } = useErpStore();
+
+  const [selectedProfile, setSelectedProfile] = useState<OperatorRole>(operatorRole);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
@@ -35,35 +42,38 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!cloudConnected) {
-      onShowToast('Cloud Auth requires Neon Postgres (DATABASE_URL). Currently in local IndexedDB mode.');
-      return;
-    }
     setBusy(true);
     try {
-      const endpoint = mode === 'signin' ? '/api/auth/sign-in/email' : '/api/auth/sign-up/email';
-      const payload =
-        mode === 'signin'
-          ? { email: email.trim(), password }
-          : { name: name.trim() || 'Operator', email: email.trim(), password };
-
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Device-Name': deviceName,
-        },
-        credentials: 'include',
-        body: JSON.stringify(payload),
-      });
-      const json = (await res.json().catch(() => ({}))) as { message?: string; error?: string };
-      if (!res.ok) {
-        onShowToast(json.message || json.error || 'Authentication failed');
+      if (cloudConnected && email.trim()) {
+        const res = await fetch('/api/auth/sign-in/email', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Device-Name': deviceName,
+          },
+          credentials: 'include',
+          body: JSON.stringify({ email: email.trim(), password }),
+        });
+        const json = (await res.json().catch(() => ({}))) as { message?: string; error?: string };
+        if (!res.ok) {
+          onShowToast(json.message || json.error || 'Cloud sign-in failed');
+          return;
+        }
+        onAuthUpdated();
+        onShowToast(`Signed in on ${deviceName}`);
+        setPassword('');
+        onClose();
         return;
       }
-      onAuthUpdated();
-      onShowToast(mode === 'signin' ? `Signed in on ${deviceName}` : `Account created for ${email}`);
-      onClose();
+
+      const localRes = await authenticateLocalProfile(selectedProfile, password);
+      if (localRes.ok) {
+        onShowToast(localRes.message);
+        setPassword('');
+        onClose();
+      } else {
+        onShowToast(localRes.error);
+      }
     } catch {
       onShowToast('Network error contacting authentication service');
     } finally {
@@ -74,16 +84,19 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const handleSignOut = async () => {
     setBusy(true);
     try {
-      await fetch('/api/auth/sign-out', {
-        method: 'POST',
-        credentials: 'include',
-      });
+      if (cloudConnected && sessionEmail) {
+        await fetch('/api/auth/sign-out', {
+          method: 'POST',
+          credentials: 'include',
+        });
+        onAuthUpdated();
+      }
+      signOutLocalProfile();
       broadcastSecurityEvent({
         type: 'SESSION_REVOKED',
         reason: `Signed out from ${deviceName}`,
         ts: Date.now(),
       });
-      onAuthUpdated();
       onShowToast('Signed out across active tabs');
       onClose();
     } catch {
@@ -97,7 +110,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Operator Cloud Session"
+      aria-label="Operator Profile Login"
       className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4"
       onClick={onClose}
     >
@@ -109,7 +122,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-3">
           <div className="inline-flex items-center gap-2 text-[14.5px] font-bold text-[var(--text-primary)]">
             <LockKey size={17} className="text-[var(--brand-crimson)]" />
-            <span>Operator Cloud Session &amp; Terminal</span>
+            <span>Operator Login &amp; Profile Switch</span>
           </div>
           <button
             type="button"
@@ -123,9 +136,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
         <div className="p-3 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[11.5px] space-y-1">
           <div className="flex justify-between">
-            <span className="text-[var(--text-muted)]">Backend Status</span>
+            <span className="text-[var(--text-muted)]">Mode</span>
             <strong className="text-[var(--text-primary)]">
-              {cloudConnected ? 'Neon Postgres + Better Auth' : 'Standalone Local Vault'}
+              {cloudConnected ? 'Neon Postgres + Better Auth' : 'Local Counter Vault'}
             </strong>
           </div>
           <div className="flex justify-between">
@@ -133,8 +146,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             <strong className="text-[var(--brand-navy)] dark:text-white">{deviceName}</strong>
           </div>
           <div className="flex justify-between">
-            <span className="text-[var(--text-muted)]">Role Profile</span>
-            <strong className="uppercase">{operatorRole.replace('_', ' ')}</strong>
+            <span className="text-[var(--text-muted)]">Current Profile</span>
+            <strong>{ROLE_LABELS[operatorRole]}</strong>
           </div>
         </div>
 
@@ -159,69 +172,66 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           </div>
         ) : (
           <form onSubmit={handleSubmit} className="space-y-3 text-[12px]">
-            <div className="flex gap-1 p-1 rounded-full bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]">
-              {(['signin', 'signup'] as const).map((m) => (
-                <button
-                  key={m}
-                  type="button"
-                  onClick={() => setMode(m)}
-                  className={`flex-1 py-1.5 rounded-full text-[11.5px] font-semibold cursor-pointer ${
-                    mode === m
-                      ? 'bg-[var(--brand-navy)] text-white'
-                      : 'text-[var(--text-secondary)]'
-                  }`}
-                >
-                  {m === 'signin' ? 'Sign In' : 'Register Operator'}
-                </button>
-              ))}
+            <div>
+              <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                Select Profile
+              </span>
+              <div className="grid grid-cols-3 gap-1.5">
+                {OPERATOR_ROLES.map((r) => (
+                  <button
+                    key={r}
+                    type="button"
+                    onClick={() => setSelectedProfile(r)}
+                    className={`py-2 px-2 rounded-xl text-[11px] font-semibold cursor-pointer border transition-colors ${
+                      selectedProfile === r
+                        ? 'bg-[var(--brand-navy)] text-white border-[var(--brand-navy)]'
+                        : 'bg-[var(--bg-surface-subtle)] text-[var(--text-secondary)] border-[var(--border-subtle)]'
+                    }`}
+                  >
+                    {ROLE_LABELS[r]}
+                  </button>
+                ))}
+              </div>
             </div>
 
-            {mode === 'signup' && (
-              <>
-                <input
-                  type="text"
-                  required
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="Operator Full Name"
-                  className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
-                />
-                <div className="text-[11px] text-[var(--text-muted)]">
-                  New staff accounts default to Billing Clerk and require Admin provisioning or{' '}
-                  <code className="font-mono">ALLOW_PUBLIC_SIGNUP=true</code>.
-                </div>
-              </>
+            {cloudConnected && (
+              <input
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="Cloud Email (optional for local profile switch)"
+                className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+              />
             )}
-            <input
-              type="email"
-              required
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="sheikh_umair1993@hotmail.com"
-              className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
-            />
+
             <input
               type="password"
               required
-              minLength={8}
+              minLength={4}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="Password (min 8 characters)"
+              placeholder="Enter Profile Password"
               className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
             />
-            <button
-              type="submit"
-              disabled={busy || !cloudConnected}
-              className="w-full py-2.5 rounded-full bg-[var(--brand-crimson)] hover:bg-[var(--brand-crimson-hover)] disabled:opacity-50 text-white text-[12.5px] font-semibold cursor-pointer btn-press"
-            >
-              {busy
-                ? 'Signing in...'
-                : !cloudConnected
-                  ? 'Local Offline Mode (No Password Needed)'
-                  : mode === 'signin'
-                    ? 'Sign In to Umair Autos Cloud'
-                    : 'Create Staff Account'}
-            </button>
+
+            <div className="flex gap-2">
+              <button
+                type="submit"
+                disabled={busy}
+                className="flex-1 py-2.5 rounded-full bg-[var(--brand-crimson)] hover:bg-[var(--brand-crimson-hover)] disabled:opacity-50 text-white text-[12.5px] font-semibold cursor-pointer btn-press"
+              >
+                {busy ? 'Verifying...' : `Sign In as ${ROLE_LABELS[selectedProfile]}`}
+              </button>
+              {authenticatedLocally && (
+                <button
+                  type="button"
+                  onClick={handleSignOut}
+                  className="px-4 py-2.5 rounded-full border border-[var(--border-subtle)] text-[12px] font-semibold text-[var(--text-secondary)] cursor-pointer"
+                >
+                  Lock
+                </button>
+              )}
+            </div>
           </form>
         )}
       </div>

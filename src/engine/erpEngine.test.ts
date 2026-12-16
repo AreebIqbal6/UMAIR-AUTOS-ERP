@@ -14,8 +14,10 @@ import { CATALOG_EXPECTED_TOTALS, generateSmartSku, INITIAL_WAREHOUSES } from '.
 import {
   computeCashDrawerSummary,
   computeCashFlowTimeline,
+  computeCashFlowTransactions,
   computeCustomerBalance,
   computeDailyReceivables,
+  computePartyRunningStatement,
 } from './ledger';
 import {
   computeBrandProfitAnalysis,
@@ -23,9 +25,13 @@ import {
   computeInvoiceAgingSummary,
   computeMonthlySummary,
   computeProductForecasting,
+  computeProfitAndLossStatement,
   computeReceivablesHealth,
 } from './analytics';
 import {
+  canEditRecords,
+  canSeeModule,
+  canSeeProfit,
   CreateInvoiceSchema,
   Customer,
   ExpenseRecord,
@@ -56,7 +62,12 @@ import { amountToWordsPkr } from '../utils/currency';
 import { generateInvoiceSql, getBackupSnapshots, parseFullErpJsonBackup, recordRollingSnapshot } from '../utils/autoBackup';
 import { getKarachiTodayIso } from '../utils/date';
 import { escapeCsvField, sanitizeSpreadsheetCell } from '../utils/exportSafe';
-import { buildInvoicePdfBytes, buildProfitReportPdfBytes, buildReceivingBatchPdfBytes } from '../utils/exportPdf';
+import {
+  buildInvoicePdfBytes,
+  buildPartyLedgerPdfBytes,
+  buildProfitReportPdfBytes,
+  buildReceivingBatchPdfBytes,
+} from '../utils/exportPdf';
 import { buildSingleInvoiceExcelBytes } from '../utils/exportExcel';
 import { compareVersions, isVersionOutdated } from '../utils/versionEnforcer';
 import { useErpStore } from '../store/useErpStore';
@@ -479,9 +490,30 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
   it('executes and cleanly rolls back owner approvals (decideApproval + undoApprovalDecision)', () => {
     const store = useErpStore.getState();
     store.resetDemoData();
+    expect(useErpStore.getState().approvals).toHaveLength(0);
+    useErpStore.setState({
+      approvals: [
+        {
+          id: 'apr-2',
+          refCode: 'EXP-9001',
+          type: 'Expense',
+          title: 'Godown Freight Petty Cash',
+          numericAmount: 3500,
+          amountLabel: 'Rs 3,500',
+          targetPartyOrGodam: 'Cash Drawer',
+          reason: 'Loader cartage',
+          requestedBy: 'Saad',
+          requesterRole: 'admin_2',
+          requestedAtLabel: 'Today',
+          createdDate: '2026-12-16',
+          status: 'pending',
+          expenseCategory: 'Freight & Cartage',
+        },
+      ],
+    });
     const initialExpensesCount = useErpStore.getState().expenses.length;
 
-    const approveRes = store.decideApproval('apr-2', 'approved');
+    const approveRes = useErpStore.getState().decideApproval('apr-2', 'approved');
     expect(approveRes.ok).toBe(true);
     expect(useErpStore.getState().expenses.length).toBe(initialExpensesCount + 1);
     expect(useErpStore.getState().approvals.find((a) => a.id === 'apr-2')?.status).toBe('approved');
@@ -1017,30 +1049,19 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
     expect(lastRate).toBeNull();
   });
 
-  it('enforces Cashier view-only RBAC and routes Price Change requests through Admin Approval', () => {
+  it('enforces 3-profile RBAC (ADMIN 1 edit lock, ADMIN 2 / Accountant visibility) and Device Approval', async () => {
     const store = useErpStore.getState();
     store.resetDemoData();
     const targetSku = useErpStore.getState().products[0];
     const origSell = targetSku.sellPrice;
 
-    // Switch to Cashier role
-    store.setOperatorRole('cashier');
+    // Switch to Accountant (non-edit profile)
+    store.setOperatorRole('accountant');
+    expect(canEditRecords('accountant')).toBe(false);
+    expect(canEditRecords('admin_2')).toBe(false);
+    expect(canEditRecords('admin_1')).toBe(true);
 
-    // Direct mutations blocked for Cashier
-    expect(
-      useErpStore.getState().addBrand('TestDeniedBrand').ok
-    ).toBe(false);
-    expect(
-      useErpStore.getState().recordExpense({
-        title: 'Blocked Expense',
-        category: 'Factory Labor',
-        amount: 500,
-        method: 'Cash',
-        date: '2026-12-08',
-      }).ok
-    ).toBe(false);
-
-    // Cashier cannot directly overwrite live sellPrice via updateProductPricing
+    // Direct price edits blocked for Accountant & ADMIN 2
     expect(
       useErpStore.getState().updateProductPricing({
         productId: targetSku.id,
@@ -1049,36 +1070,71 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
       }).ok
     ).toBe(false);
 
-    // Cashier requests Price Change for Admin Approval
-    const reqRes = useErpStore.getState().requestPriceChangeApproval({
-      productId: targetSku.id,
-      requestedCost: targetSku.avgCost,
-      requestedSellPrice: origSell + 2500,
-      reason: 'Customer counter rate negotiation',
-      requestedBy: 'Counter Cashier',
+    // Accountant can still record operational expenses (Cash/Bank)
+    expect(
+      useErpStore.getState().recordExpense({
+        title: 'Counter Tea & Freight',
+        category: 'Freight & Cartage',
+        amount: 500,
+        method: 'Cash',
+        date: '2026-12-08',
+      }).ok
+    ).toBe(true);
+
+    // ADMIN 1 controls module & profit visibility for ADMIN 2 / Accountant
+    expect(
+      useErpStore.getState().updateProfileVisibility('accountant', {
+        modules: {
+          ...useErpStore.getState().profileVisibility.accountant.modules,
+          reporting: true,
+        },
+        viewProfitAndCost: true,
+      }).ok
+    ).toBe(false); // Blocked for non-admin_1
+
+    useErpStore.getState().setOperatorRole('admin_1');
+    expect(
+      useErpStore.getState().updateProfileVisibility('accountant', {
+        modules: {
+          ...useErpStore.getState().profileVisibility.accountant.modules,
+          reporting: true,
+        },
+        viewProfitAndCost: true,
+      }).ok
+    ).toBe(true);
+    expect(
+      canSeeModule('accountant', 'reporting', useErpStore.getState().profileVisibility)
+    ).toBe(true);
+    expect(
+      canSeeProfit('accountant', useErpStore.getState().profileVisibility)
+    ).toBe(true);
+
+    // Device Access approval requires ADMIN 1 + valid ADMIN 1 password
+    const reqRes = useErpStore.getState().requestNewDeviceAccess({
+      deviceName: 'Korangi Counter PC',
+      requestedRole: 'admin_2',
+      requestedBy: 'Saad',
     });
     expect(reqRes.ok).toBe(true);
-
-    const pendingPriceChange = useErpStore
+    const pendingDev = useErpStore
       .getState()
-      .approvals.find((a) => a.type === 'Price Change' && a.productId === targetSku.id && a.status === 'pending')!;
-    expect(pendingPriceChange).toBeDefined();
+      .registeredDevices.find((d) => d.deviceName === 'Korangi Counter PC')!;
+    expect(pendingDev.status).toBe('pending');
 
-    // Cashier cannot self-approve
-    expect(useErpStore.getState().decideApproval(pendingPriceChange.id, 'approved').ok).toBe(false);
+    // Wrong ADMIN 1 password is rejected
+    const badApprove = await useErpStore
+      .getState()
+      .decideDeviceAccess(pendingDev.id, 'active', 'wrong-pass');
+    expect(badApprove.ok).toBe(false);
 
-    // Admin/Owner approves -> live sellPrice updates immediately
-    useErpStore.getState().setOperatorRole('owner');
-    const appRes = useErpStore.getState().decideApproval(pendingPriceChange.id, 'approved');
-    expect(appRes.ok).toBe(true);
-    expect(useErpStore.getState().products.find((p) => p.id === targetSku.id)?.sellPrice).toBe(
-      origSell + 2500
-    );
-
-    // Undo restores previous sellPrice
-    const undoRes = useErpStore.getState().undoApprovalDecision(pendingPriceChange.id);
-    expect(undoRes.ok).toBe(true);
-    expect(useErpStore.getState().products.find((p) => p.id === targetSku.id)?.sellPrice).toBe(origSell);
+    // Default ADMIN 1 password succeeds
+    const goodApprove = await useErpStore
+      .getState()
+      .decideDeviceAccess(pendingDev.id, 'active', 'umair123');
+    expect(goodApprove.ok).toBe(true);
+    expect(
+      useErpStore.getState().registeredDevices.find((d) => d.id === pendingDev.id)?.status
+    ).toBe('active');
   });
 
   it('creates multi-line Receiving Batch invoices, processes Returns, and exports Slips/PDFs', () => {
@@ -1135,14 +1191,14 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
     // Picking slip excludes Rs prices; warehouse stock uses *BRAND* format
     const inv = latestState.invoices[0];
     const parchi = generatePickingSlipText(inv, latestState.warehouses);
-    expect(parchi).toContain('GODAM PARCHI');
+    expect(parchi).toContain('GODOWN PARCHI');
     expect(parchi).not.toContain(`Rs ${inv.subtotal.toLocaleString()}`);
 
     const whText = generateWarehouseStockWhatsAppText(latestState.warehouses[0], latestState.products);
     expect(whText).toContain('pc');
   });
 
-  it('parses CSV price lists, computes brand-wise profits, and formats Raat ka Hisaab with New Udhaar', () => {
+  it('parses CSV price lists, computes brand-wise profits, and formats Daily Closing Summary with New Udhaar', () => {
     const storeState = useErpStore.getState();
     const target = storeState.products[0];
     const templateCsv = buildPriceListCsvTemplate([target], true);
@@ -1178,12 +1234,14 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
       cashInDrawer: 350000,
       pendingApprovalsCount: 2,
     });
+    expect(digest).toContain('DAILY CLOSING SUMMARY');
+    expect(digest).not.toContain('Raat ka Hisaab');
     expect(digest).toContain('New Udhaar (Credit):* Rs 70,000');
     expect(digest).toContain('Cash Collected:* Rs 100,000');
     expect(digest).toContain('Bank Received:* Rs 80,000');
   });
 
-  it('enforces upload magic bytes & size caps, Cashier setup lock, and server fail-closed checks', async () => {
+  it('enforces upload magic bytes & size caps, ADMIN 1 setup lock, and server fail-closed checks', async () => {
     expect(ERP_VAULT_STORAGE_KEY).toBe('umair_autos_karachi_erp_v5');
 
     // Magic-byte signature check for XLSX ZIP containers
@@ -1207,14 +1265,14 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
       /5 MB/i
     );
 
-    // Cashier cannot reset demo data or overwrite opening balances
+    // Non-admin_1 cannot reset demo data or overwrite opening balances
     const store = useErpStore.getState();
-    store.setOperatorRole('owner');
+    store.setOperatorRole('admin_1');
     store.resetDemoData();
     const initialCash = useErpStore.getState().openingCash;
-    store.addBrand('CashierLockSentinelBrand');
+    store.addBrand({ name: 'LockSentinelBrand', finTypes: ['ZigZag'], minRows: 2, maxRows: 8 });
 
-    useErpStore.getState().setOperatorRole('cashier');
+    useErpStore.getState().setOperatorRole('admin_2');
     expect(
       useErpStore.getState().updateOpeningBalances({
         openingCash: 1,
@@ -1225,8 +1283,8 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
     ).toBe(false);
     useErpStore.getState().resetDemoData();
     expect(useErpStore.getState().openingCash).toBe(initialCash);
-    expect(useErpStore.getState().brands).toContain('CashierLockSentinelBrand');
-    useErpStore.getState().setOperatorRole('owner');
+    expect(useErpStore.getState().brands).toContain('LockSentinelBrand');
+    useErpStore.getState().setOperatorRole('admin_1');
 
     // API routes fail closed when database is unconfigured (503) instead of bypassing auth
     const invRes = await erpApp.request('/api/erp/invoices', {
@@ -1267,5 +1325,141 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
       if (prevPg === undefined) delete process.env.POSTGRES_URL;
       else process.env.POSTGRES_URL = prevPg;
     }
+  });
+
+  it('supports case-insensitive search (Core Max/XLI/26,5), tx-by-tx Cash Flow, running Khata Balance, Loan/Reversal, P&L periods, and Return price cross-check', () => {
+    const store = useErpStore.getState();
+    store.setOperatorRole('admin_1');
+    store.resetDemoData();
+    const state = useErpStore.getState();
+
+    // Case-insensitive search preserves 'x' in words and handles '26,5' shorthand
+    const coreMaxProd = state.products.find((p) => /core max/i.test(p.brand));
+    if (coreMaxProd) {
+      expect(matchesProductQuery(coreMaxProd, 'core max', state.warehouses)).toBe(true);
+    }
+    const prod26_5 = state.products.find(
+      (p) => p.size.includes('26') && (p.rows ?? '').includes('5')
+    );
+    if (prod26_5) {
+      expect(matchesProductQuery(prod26_5, '26,5', state.warehouses)).toBe(true);
+    }
+
+    // Walk-in named customer + comment + Balance Due in WhatsApp
+    const walkIn = state.customers.find((c) => c.isWalking)!;
+    const sellProd = state.products.find((p) =>
+      Object.values(p.stockByGodam).some((q) => q >= 3)
+    )!;
+    const availWh = Object.entries(sellProd.stockByGodam).find(([, q]) => q >= 3)![0];
+    const invRes = useErpStore.getState().createInvoice({
+      customerId: walkIn.id,
+      walkInName: 'Haji Imran Auto Works',
+      comment: 'Deliver via Bilal Loader',
+      paymentMethod: 'Cash',
+      paidAmount: sellProd.sellPrice,
+      date: '2026-12-16',
+      lines: [
+        {
+          productId: sellProd.id,
+          godam: availWh,
+          unitMode: 'pc',
+          qty: 1,
+          weightKg: sellProd.kgPerPc,
+          sellRate: sellProd.sellPrice,
+        },
+      ],
+    });
+    expect(invRes.ok).toBe(true);
+    if (invRes.ok) {
+      const createdInv = useErpStore.getState().invoices[0]!;
+      expect(createdInv.walkInName).toBe('Haji Imran Auto Works');
+      const waInv = generateInvoiceWhatsAppText(createdInv, 0);
+      expect(waInv).toContain('Haji Imran Auto Works');
+      expect(waInv).toContain('Deliver via Bilal Loader');
+      expect(waInv).toContain('*Balance Due:* Rs 0');
+    }
+
+    // Tx-by-tx Cash Flow never sums same-day entries into 1 row
+    const s2 = useErpStore.getState();
+    const txRows = computeCashFlowTransactions(
+      s2.openingCash,
+      s2.openingBank,
+      s2.ledgerEntries,
+      s2.expenses
+    );
+    expect(txRows.length).toBeGreaterThanOrEqual(s2.expenses.length);
+
+    // Misc Loan & Cash Reversal affect both Party Khata and Cash Drawer
+    const party = s2.customers.find((c) => !c.isWalking)!;
+    const beforeBal = computeCustomerBalance(party, s2.ledgerEntries).netReceivable;
+    const beforeCash = computeCashDrawerSummary(
+      s2.openingCash,
+      s2.openingBank,
+      s2.ledgerEntries,
+      s2.expenses
+    ).cashInDrawer;
+
+    const loanRes = useErpStore.getState().recordLedgerAdjustment({
+      customerId: party.id,
+      entryType: 'Loan',
+      method: 'Cash',
+      amount: 10000,
+      date: '2026-12-16',
+      note: 'Misc cash loan',
+    });
+    expect(loanRes.ok).toBe(true);
+    const s3 = useErpStore.getState();
+    expect(computeCustomerBalance(party, s3.ledgerEntries).netReceivable).toBe(beforeBal + 10000);
+    expect(
+      computeCashDrawerSummary(s3.openingCash, s3.openingBank, s3.ledgerEntries, s3.expenses)
+        .cashInDrawer
+    ).toBe(beforeCash - 10000);
+
+    // Party running statement & PDF
+    const stmt = computePartyRunningStatement(party, s3.ledgerEntries, {
+      startDate: '2026-12-01',
+      endDate: '2026-12-31',
+    });
+    expect(stmt.rows.length).toBeGreaterThan(0);
+    const khataPdf = buildPartyLedgerPdfBytes({ customer: party, statement: stmt });
+    expect(String.fromCharCode(...khataPdf.slice(0, 4))).toBe('%PDF');
+
+    // P&L Statement across Day / Month / Year
+    const plMonth = computeProfitAndLossStatement({
+      invoices: s3.invoices,
+      expenses: s3.expenses,
+      ledgerEntries: s3.ledgerEntries,
+      periodMode: 'month',
+      periodValue: '2026-12',
+    });
+    expect(plMonth.revenue).toBeGreaterThan(0);
+
+    // Return-goods unit amount cross-check blocks mismatched rate
+    const invForReturn = s3.invoices[0];
+    const lineForReturn = invForReturn.lines[0];
+    const badReturn = useErpStore.getState().processInvoiceReturn({
+      invoiceId: invForReturn.id,
+      productId: lineForReturn.productId,
+      godam: lineForReturn.godam,
+      qty: 1,
+      returnUnitAmount: lineForReturn.sellRate + 99999,
+      reason: 'Wrong amount test',
+      isLeak: true,
+    });
+    expect(badReturn.ok).toBe(false);
+    if (!badReturn.ok) {
+      expect(badReturn.error).toContain('Recheck amount');
+    }
+
+    const goodReturn = useErpStore.getState().processInvoiceReturn({
+      invoiceId: invForReturn.id,
+      productId: lineForReturn.productId,
+      godam: lineForReturn.godam,
+      qty: 1,
+      returnUnitAmount: lineForReturn.sellRate,
+      reason: 'Valid leak claim',
+      isLeak: true,
+    });
+    expect(goodReturn.ok).toBe(true);
   });
 });

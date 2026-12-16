@@ -16,7 +16,11 @@ export interface OfflineSyncMutation {
     | 'ADD_PRODUCT'
     | 'UPDATE_PRICING'
     | 'RECEIVE_BATCH'
-    | 'CREATE_APPROVAL';
+    | 'CREATE_APPROVAL'
+    | 'LEDGER_ADJUSTMENT'
+    | 'INVOICE_RETURN'
+    | 'DEVICE_REQUEST'
+    | 'PROFILE_PERMISSIONS';
   summary: string;
   payload: Record<string, unknown>;
   createdAt: string;
@@ -93,6 +97,10 @@ const KIND_ENDPOINT_MAP: Record<
   | '/api/erp/pricing'
   | '/api/erp/receiving-batches'
   | '/api/erp/approvals'
+  | '/api/erp/ledger-adjustments'
+  | '/api/erp/returns'
+  | '/api/erp/devices/request'
+  | '/api/erp/permissions'
 > = {
   INVOICE: '/api/erp/invoices',
   STOCK_INTAKE: '/api/erp/intake',
@@ -107,6 +115,10 @@ const KIND_ENDPOINT_MAP: Record<
   UPDATE_PRICING: '/api/erp/pricing',
   RECEIVE_BATCH: '/api/erp/receiving-batches',
   CREATE_APPROVAL: '/api/erp/approvals',
+  LEDGER_ADJUSTMENT: '/api/erp/ledger-adjustments',
+  INVOICE_RETURN: '/api/erp/returns',
+  DEVICE_REQUEST: '/api/erp/devices/request',
+  PROFILE_PERMISSIONS: '/api/erp/permissions',
 };
 
 async function performFlush(): Promise<{

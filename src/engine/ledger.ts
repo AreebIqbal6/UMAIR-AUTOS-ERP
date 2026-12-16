@@ -83,6 +83,8 @@ export interface CashDrawerSummary {
   bankExpenses: number;
   supplierCashOutflows: number;
   supplierBankOutflows: number;
+  customerCashOutflows: number;
+  customerBankOutflows: number;
   totalExpenses: number;
 }
 
@@ -96,6 +98,8 @@ export function computeCashDrawerSummary(
   let bankInflows = 0;
   let supplierCashOutflows = 0;
   let supplierBankOutflows = 0;
+  let customerCashOutflows = 0;
+  let customerBankOutflows = 0;
 
   for (const e of entries) {
     if (e.partyType === 'Supplier') {
@@ -105,6 +109,11 @@ export function computeCashDrawerSummary(
         if (e.method === 'Cash') supplierCashOutflows += outflow;
         if (e.method === 'Bank') supplierBankOutflows += outflow;
       }
+      continue;
+    }
+    if ((e.entryType === 'Loan' || e.entryType === 'Cash Reversal') && e.debit > 0) {
+      if (e.method === 'Cash') customerCashOutflows += e.debit;
+      if (e.method === 'Bank') customerBankOutflows += e.debit;
       continue;
     }
     if (e.credit <= 0) continue;
@@ -119,8 +128,10 @@ export function computeCashDrawerSummary(
     if (ex.method === 'Bank') bankExpenses += ex.amount;
   }
 
-  const cashInDrawer = openingCash + cashInflows - cashExpenses - supplierCashOutflows;
-  const bankBalance = openingBank + bankInflows - bankExpenses - supplierBankOutflows;
+  const cashInDrawer =
+    openingCash + cashInflows - cashExpenses - supplierCashOutflows - customerCashOutflows;
+  const bankBalance =
+    openingBank + bankInflows - bankExpenses - supplierBankOutflows - customerBankOutflows;
 
   return {
     cashInDrawer,
@@ -132,7 +143,186 @@ export function computeCashDrawerSummary(
     bankExpenses,
     supplierCashOutflows,
     supplierBankOutflows,
+    customerCashOutflows,
+    customerBankOutflows,
     totalExpenses: cashExpenses + bankExpenses,
+  };
+}
+
+export interface CashFlowTransaction {
+  id: string;
+  date: string;
+  refLabel: string;
+  partyOrTitle: string;
+  typeLabel: string;
+  method: 'Cash' | 'Bank';
+  cashIn: number;
+  cashOut: number;
+  bankIn: number;
+  bankOut: number;
+  runningCash: number;
+  runningBank: number;
+}
+
+/**
+ * Computes every individual cash/bank transaction separately (bank-statement style, never summed per day).
+ */
+export function computeCashFlowTransactions(
+  openingCash: number,
+  openingBank: number,
+  entries: readonly LedgerEntry[],
+  expenses: readonly ExpenseRecord[]
+): CashFlowTransaction[] {
+  type RawTx = Omit<CashFlowTransaction, 'runningCash' | 'runningBank'> & { sortOrder: number };
+  const raw: RawTx[] = [];
+
+  for (const e of entries) {
+    if (e.method !== 'Cash' && e.method !== 'Bank') continue;
+
+    if (e.partyType === 'Supplier') {
+      const outflow = e.debit > 0 ? e.debit : e.entryType === 'Payable' && e.credit > 0 ? e.credit : 0;
+      if (outflow <= 0) continue;
+      raw.push({
+        id: e.id,
+        date: e.date,
+        refLabel: e.id.toUpperCase(),
+        partyOrTitle: e.partyName,
+        typeLabel: `Supplier Payout · ${e.note || e.entryType}`,
+        method: e.method,
+        cashIn: 0,
+        cashOut: e.method === 'Cash' ? outflow : 0,
+        bankIn: 0,
+        bankOut: e.method === 'Bank' ? outflow : 0,
+        sortOrder: 0,
+      });
+      continue;
+    }
+
+    if ((e.entryType === 'Loan' || e.entryType === 'Cash Reversal') && e.debit > 0) {
+      raw.push({
+        id: e.id,
+        date: e.date,
+        refLabel: e.id.toUpperCase(),
+        partyOrTitle: e.partyName,
+        typeLabel: `${e.entryType} · ${e.note || 'Party Adjustment'}`,
+        method: e.method,
+        cashIn: 0,
+        cashOut: e.method === 'Cash' ? e.debit : 0,
+        bankIn: 0,
+        bankOut: e.method === 'Bank' ? e.debit : 0,
+        sortOrder: 0,
+      });
+      continue;
+    }
+
+    if (e.credit > 0) {
+      raw.push({
+        id: e.id,
+        date: e.date,
+        refLabel: e.id.toUpperCase(),
+        partyOrTitle: e.partyName,
+        typeLabel: `${e.entryType} · ${e.note || 'Receipt'}`,
+        method: e.method,
+        cashIn: e.method === 'Cash' ? e.credit : 0,
+        cashOut: 0,
+        bankIn: e.method === 'Bank' ? e.credit : 0,
+        bankOut: 0,
+        sortOrder: 0,
+      });
+    }
+  }
+
+  for (const ex of expenses) {
+    raw.push({
+      id: ex.id,
+      date: ex.date,
+      refLabel: ex.id.toUpperCase(),
+      partyOrTitle: ex.title,
+      typeLabel: `Expense · ${ex.category}`,
+      method: ex.method,
+      cashIn: 0,
+      cashOut: ex.method === 'Cash' ? ex.amount : 0,
+      bankIn: 0,
+      bankOut: ex.method === 'Bank' ? ex.amount : 0,
+      sortOrder: 1,
+    });
+  }
+
+  raw.sort((a, b) => a.date.localeCompare(b.date) || a.sortOrder - b.sortOrder || a.id.localeCompare(b.id));
+
+  let runningCash = openingCash;
+  let runningBank = openingBank;
+
+  return raw.map(({ sortOrder: _so, ...tx }) => {
+    runningCash += tx.cashIn - tx.cashOut;
+    runningBank += tx.bankIn - tx.bankOut;
+    return {
+      ...tx,
+      runningCash,
+      runningBank,
+    };
+  });
+}
+
+export interface PartyStatementRow {
+  entry: LedgerEntry;
+  refNo: string;
+  voucherNo: string;
+  runningBalance: number;
+}
+
+export interface PartyRunningStatement {
+  openingBeforeRange: number;
+  closingBalance: number;
+  totalDebit: number;
+  totalCredit: number;
+  rows: PartyStatementRow[];
+}
+
+export function computePartyRunningStatement(
+  customer: Customer,
+  entries: readonly LedgerEntry[],
+  options?: { startDate?: string; endDate?: string }
+): PartyRunningStatement {
+  const { startDate, endDate } = options ?? {};
+  const partyEntries = entries
+    .filter((e) => e.partyId === customer.id)
+    .sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
+
+  let balance = Math.max(0, customer.openingReceivable);
+  let openingBeforeRange = balance;
+  let totalDebit = 0;
+  let totalCredit = 0;
+  const rows: PartyStatementRow[] = [];
+
+  for (const e of partyEntries) {
+    const nextBal = balance + e.debit - e.credit;
+    if (startDate && e.date < startDate) {
+      balance = nextBal;
+      openingBeforeRange = balance;
+      continue;
+    }
+    if (endDate && e.date > endDate) {
+      continue;
+    }
+    balance = nextBal;
+    totalDebit += e.debit;
+    totalCredit += e.credit;
+    const invMatch = e.note.match(/(INV-\d+)/i);
+    rows.push({
+      entry: e,
+      refNo: invMatch ? invMatch[1] : e.method,
+      voucherNo: e.id.toUpperCase(),
+      runningBalance: balance,
+    });
+  }
+
+  return {
+    openingBeforeRange,
+    closingBalance: balance,
+    totalDebit,
+    totalCredit,
+    rows,
   };
 }
 

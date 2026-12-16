@@ -1,8 +1,9 @@
-import { closeDb, getDb, isDatabaseConfigured } from '../src/db';
+import { closeDb, getDb, isDatabaseConfigured } from '../src/db/index';
 import {
   approvals,
   brands,
   customers,
+  deviceTerminals,
   expenses,
   godamStock,
   invoiceLines,
@@ -10,6 +11,7 @@ import {
   ledgerEntries,
   openingSettings,
   products,
+  profilePermissions,
   receivingBatchLines,
   receivingBatches,
   shifts,
@@ -17,10 +19,13 @@ import {
   suppliers,
   warehouses,
 } from '../src/db/schema';
+import { INITIAL_BRAND_CONFIGS } from '../src/data/inventoryCatalog';
+import { DEFAULT_PROFILE_VISIBILITY } from '../src/schemas/erpSchemas';
 import {
   INITIAL_APPROVALS,
   INITIAL_BRANDS,
   INITIAL_CUSTOMERS,
+  INITIAL_DEVICES,
   INITIAL_EXPENSES,
   INITIAL_INVOICES,
   INITIAL_LEDGER_ENTRIES,
@@ -76,12 +81,53 @@ async function main() {
     .onConflictDoNothing();
 
   await insertInChunks(
-    INITIAL_BRANDS.map((name) => ({
-      id: `br-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
-      name,
-    })),
+    INITIAL_BRANDS.map((name) => {
+      const cfg = INITIAL_BRAND_CONFIGS[name];
+      return {
+        id: `br-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+        name,
+        finTypes: JSON.stringify(cfg?.finTypes ?? ['ZigZag']),
+        minRows: cfg?.minRows ?? 2,
+        maxRows: cfg?.maxRows ?? 8,
+        sizes: JSON.stringify(cfg?.sizes ?? []),
+      };
+    }),
     (chunk) => db.insert(brands).values(chunk).onConflictDoNothing()
   );
+
+  await db
+    .insert(deviceTerminals)
+    .values(
+      INITIAL_DEVICES.map((d) => ({
+        id: d.id,
+        deviceName: d.deviceName,
+        assignedRole: d.assignedRole,
+        lastActorName: d.requestedBy,
+        isActive: d.status === 'active',
+        fingerprint: d.fingerprint,
+        browserInfo: d.browserInfo,
+        status: d.status,
+        requestedBy: d.requestedBy,
+        approvedBy: d.approvedBy ?? null,
+      }))
+    )
+    .onConflictDoNothing();
+
+  await db
+    .insert(profilePermissions)
+    .values([
+      {
+        role: 'admin_2',
+        modulesJson: JSON.stringify(DEFAULT_PROFILE_VISIBILITY.admin_2.modules),
+        canViewProfit: DEFAULT_PROFILE_VISIBILITY.admin_2.viewProfitAndCost,
+      },
+      {
+        role: 'accountant',
+        modulesJson: JSON.stringify(DEFAULT_PROFILE_VISIBILITY.accountant.modules),
+        canViewProfit: DEFAULT_PROFILE_VISIBILITY.accountant.viewProfitAndCost,
+      },
+    ])
+    .onConflictDoNothing();
 
   await insertInChunks(
     INITIAL_PRODUCTS.map((p) => ({
@@ -277,34 +323,36 @@ async function main() {
       );
     }
 
-    await insertInChunks(
-      INITIAL_APPROVALS.map((a) => ({
-        id: a.id,
-        refCode: a.refCode,
-        type: a.type,
-        title: a.title,
-        numericAmount: a.numericAmount,
-        amountLabel: a.amountLabel,
-        targetPartyOrGodam: a.targetPartyOrGodam,
-        reason: a.reason,
-        requestedBy: a.requestedBy,
-        requesterRole: a.requesterRole,
-        requestedAtLabel: a.requestedAtLabel,
-        createdDate: a.createdDate,
-        status: a.status,
-        decidedAt: a.decidedAt ?? null,
-        productId: a.productId ?? null,
-        godam: a.godam ?? null,
-        toGodam: a.toGodam ?? null,
-        qty: a.qty ?? null,
-        previousCost: a.previousCost ?? null,
-        previousSellPrice: a.previousSellPrice ?? null,
-        requestedCost: a.requestedCost ?? null,
-        requestedSellPrice: a.requestedSellPrice ?? null,
-        expenseCategory: a.expenseCategory ?? null,
-      })),
-      (chunk) => db.insert(approvals).values(chunk).onConflictDoNothing()
-    );
+    if (INITIAL_APPROVALS.length > 0) {
+      await insertInChunks(
+        INITIAL_APPROVALS.map((a) => ({
+          id: a.id,
+          refCode: a.refCode,
+          type: a.type,
+          title: a.title,
+          numericAmount: a.numericAmount,
+          amountLabel: a.amountLabel,
+          targetPartyOrGodam: a.targetPartyOrGodam,
+          reason: a.reason,
+          requestedBy: a.requestedBy,
+          requesterRole: a.requesterRole,
+          requestedAtLabel: a.requestedAtLabel,
+          createdDate: a.createdDate,
+          status: a.status,
+          decidedAt: a.decidedAt ?? null,
+          productId: a.productId ?? null,
+          godam: a.godam ?? null,
+          toGodam: a.toGodam ?? null,
+          qty: a.qty ?? null,
+          previousCost: a.previousCost ?? null,
+          previousSellPrice: a.previousSellPrice ?? null,
+          requestedCost: a.requestedCost ?? null,
+          requestedSellPrice: a.requestedSellPrice ?? null,
+          expenseCategory: a.expenseCategory ?? null,
+        })),
+        (chunk) => db.insert(approvals).values(chunk).onConflictDoNothing()
+      );
+    }
   }
 
   console.log(

@@ -15,6 +15,8 @@ import {
   X,
 } from '@phosphor-icons/react';
 import {
+  canEditRecords,
+  canSeeProfit,
   GodamId,
   PRODUCT_CATEGORIES,
   Product,
@@ -58,26 +60,27 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   const {
     warehouses,
     brands: storeBrands,
+    brandConfigs,
     products,
     suppliers,
     receivingBatches,
     operatorRole,
+    profileVisibility,
     receiveBatchInvoice,
     addProduct,
     updateProductPricing,
-    requestPriceChangeApproval,
   } = useErpStore();
-  const isCashier = operatorRole === 'cashier';
+  const canEdit = canEditRecords(operatorRole);
+  const showProfit = canSeeProfit(operatorRole, profileVisibility);
 
   const [subTab, setSubTab] = useState<'stock' | 'godams' | 'intake' | 'new-sku'>(initialSubTab);
-  const effectiveSubTab =
-    isCashier && (subTab === 'intake' || subTab === 'new-sku') ? 'stock' : subTab;
+  const effectiveSubTab = subTab;
+  const [showAllSkusFlat, setShowAllSkusFlat] = useState(false);
 
   // Quick Price Edit / Bulk Rate & Receiving Batch Modal state
   const [editingPriceProduct, setEditingPriceProduct] = useState<Product | null>(null);
   const [editCostInput, setEditCostInput] = useState('');
   const [editSellInput, setEditSellInput] = useState('');
-  const [editReasonInput, setEditReasonInput] = useState('');
   const [showBulkRates, setShowBulkRates] = useState(false);
   const [previewBatch, setPreviewBatch] = useState<ReceivingBatch | null>(null);
   const [mobilePage, setMobilePage] = useState(0);
@@ -222,7 +225,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
       },
     ];
 
-    if (!isCashier) {
+    if (showProfit) {
       baseCols.push({
         accessorKey: 'avgCost',
         header: 'Avg Cost',
@@ -246,7 +249,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
       },
       {
         id: 'godams',
-        header: 'Warehouse Stock',
+        header: 'Godown Stock',
         enableSorting: false,
         cell: ({ row }) => <GodamFiveDotStrip product={row.original} warehouses={warehouses} />,
       },
@@ -281,46 +284,43 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
           const p = row.original;
           return (
             <div className="text-right whitespace-nowrap space-x-1.5">
-              {!isCashier && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setBatchLines([
-                      {
-                        productId: p.id,
-                        qty: '10',
-                        unitCost: String(p.avgCost),
-                      },
-                    ]);
-                    setSubTab('intake');
-                  }}
-                  className="px-2.5 py-1 rounded-full bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[10.5px] font-semibold text-[var(--text-primary)] hover:border-[var(--border-strong)] cursor-pointer"
-                >
-                  + Batch
-                </button>
-              )}
               <button
                 type="button"
+                onClick={() => {
+                  setBatchLines([
+                    {
+                      productId: p.id,
+                      qty: '10',
+                      unitCost: String(p.avgCost),
+                    },
+                  ]);
+                  setSubTab('intake');
+                }}
+                className="px-2.5 py-1 rounded-full bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[10.5px] font-semibold text-[var(--text-primary)] hover:border-[var(--border-strong)] cursor-pointer"
+              >
+                + Batch
+              </button>
+              <button
+                type="button"
+                disabled={!canEdit}
+                title={canEdit ? 'Edit Cost & Sell Rate' : 'Only ADMIN 1 (Main) can edit rates'}
                 onClick={() => {
                   setEditingPriceProduct(p);
                   setEditCostInput(String(p.avgCost));
                   setEditSellInput(String(p.sellPrice));
-                  setEditReasonInput('');
                 }}
-                className="px-2.5 py-1 rounded-full bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[10.5px] font-semibold text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] cursor-pointer inline-flex items-center gap-1"
+                className="px-2.5 py-1 rounded-full bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[10.5px] font-semibold text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] cursor-pointer inline-flex items-center gap-1 disabled:opacity-45 disabled:cursor-not-allowed"
               >
                 <PencilSimple size={11} />
-                <span>{isCashier ? 'Request Rate' : 'Rate'}</span>
+                <span>Edit Rate</span>
               </button>
-              {!isCashier && (
-                <button
-                  type="button"
-                  onClick={() => onOpenTransfer(p.id)}
-                  className="px-2.5 py-1 rounded-full bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[10.5px] font-semibold text-[var(--accent-blue)] hover:border-[var(--border-strong)] cursor-pointer"
-                >
-                  Transfer
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => onOpenTransfer(p.id)}
+                className="px-2.5 py-1 rounded-full bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[10.5px] font-semibold text-[var(--accent-blue)] hover:border-[var(--border-strong)] cursor-pointer"
+              >
+                Transfer
+              </button>
             </div>
           );
         },
@@ -328,7 +328,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     );
 
     return baseCols;
-  }, [onOpenTransfer, warehouses, isCashier]);
+  }, [onOpenTransfer, warehouses, showProfit, canEdit]);
 
   const batchSummary = useMemo(() => {
     let totalPieces = 0;
@@ -408,20 +408,8 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   const handleSavePrice = (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingPriceProduct) return;
-    if (isCashier) {
-      const res = requestPriceChangeApproval({
-        productId: editingPriceProduct.id,
-        requestedCost: editingPriceProduct.avgCost,
-        requestedSellPrice: Number(editSellInput),
-        reason: editReasonInput.trim() || 'Cashier requested customer sell rate adjustment',
-        requestedBy: 'Counter Cashier',
-      });
-      if (res.ok) {
-        onShowToast(res.message);
-        setEditingPriceProduct(null);
-      } else {
-        onShowToast(res.error);
-      }
+    if (!canEdit) {
+      onShowToast('Only ADMIN 1 (Main) can edit catalog rates.');
       return;
     }
 
@@ -438,14 +426,36 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     }
   };
 
+  const brandCards = useMemo(() => {
+    return catalogBrands.map((bName) => {
+      const items = products.filter((p) => p.brand === bName);
+      const units = items.reduce((s, p) => s + getTotalStock(p), 0);
+      const meta = brandConfigs[bName];
+      return {
+        name: bName,
+        skuCount: items.length,
+        units,
+        finLabel: meta ? meta.finTypes.join(' · ') : 'ZigZag · 2R–8R',
+      };
+    });
+  }, [catalogBrands, products, brandConfigs]);
+
+  const showBrandDirectory =
+    !showAllSkusFlat &&
+    brandFilter === 'All' &&
+    categoryFilter === 'All' &&
+    sizeFilter === 'All' &&
+    godamFilter === 'All' &&
+    search.trim() === '';
+
   return (
     <div className="space-y-4">
-      {isCashier && (
+      {!canEdit && (
         <div className="cadra-card px-4 py-2.5 flex items-center justify-between gap-2 bg-[var(--accent-amber)]/10 border border-[var(--accent-amber)]/30 text-[12px]">
           <span className="inline-flex items-center gap-2 font-medium text-[var(--text-primary)]">
             <Lock size={14} weight="bold" className="text-[var(--accent-amber)]" />
             <span>
-              Cashier View-Only Mode — Cost &amp; stock valuation are hidden. Rate changes go to Admin Approvals.
+              Editing existing prices &amp; rates is restricted to <strong>ADMIN 1 (Main)</strong>.
             </span>
           </span>
         </div>
@@ -456,23 +466,16 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
           variant="sub-tabs"
           activeId={effectiveSubTab}
           onChange={setSubTab}
-          items={
-            isCashier
-              ? [
-                  { id: 'stock', label: 'Stock & Rates' },
-                  { id: 'godams', label: `Warehouses (${warehouses.length})` },
-                ]
-              : [
-                  { id: 'stock', label: 'Stock & Valuation' },
-                  { id: 'godams', label: `Warehouses (${warehouses.length})` },
-                  { id: 'intake', label: 'Receive Batch' },
-                  { id: 'new-sku', label: '+ New SKU' },
-                ]
-          }
+          items={[
+            { id: 'stock', label: 'Stock by Brand' },
+            { id: 'godams', label: `Godowns (${warehouses.length})` },
+            { id: 'intake', label: 'Receive Batch' },
+            { id: 'new-sku', label: '+ New SKU' },
+          ]}
         />
 
         <div className="flex flex-wrap items-center gap-2">
-          {!isCashier && onOpenQuickModal && (
+          {onOpenQuickModal && (
             <>
               <button
                 type="button"
@@ -488,46 +491,44 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                 className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[11.5px] font-medium text-[var(--text-primary)] cursor-pointer btn-press"
               >
                 <Plus size={12} weight="bold" />
-                <span>Add Godam</span>
+                <span>Add Godown</span>
               </button>
             </>
+          )}
+
+          {canEdit && (
+            <button
+              type="button"
+              onClick={() => setShowBulkRates(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[11.5px] font-medium text-[var(--text-primary)] cursor-pointer btn-press shadow-[var(--shadow-pill)]"
+            >
+              <SlidersHorizontal size={13} weight="bold" />
+              <span>Bulk Rates</span>
+            </button>
           )}
 
           <button
             type="button"
-            onClick={() => setShowBulkRates(true)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[11.5px] font-medium text-[var(--text-primary)] cursor-pointer btn-press shadow-[var(--shadow-pill)]"
+            onClick={() => setSubTab('intake')}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12px] font-medium text-[var(--text-primary)] cursor-pointer btn-press shadow-[var(--shadow-pill)]"
           >
-            <SlidersHorizontal size={13} weight="bold" />
-            <span>{isCashier ? 'Request Rates' : 'Bulk Rates'}</span>
+            <Plus size={14} weight="bold" />
+            <span>Add Batch</span>
           </button>
-
-          {!isCashier && (
-            <>
-              <button
-                type="button"
-                onClick={() => setSubTab('intake')}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12px] font-medium text-[var(--text-primary)] cursor-pointer btn-press shadow-[var(--shadow-pill)]"
-              >
-                <Plus size={14} weight="bold" />
-                <span>Add Batch</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onOpenTransfer()}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--bg-active-pill)] text-[var(--text-active-pill)] text-[12px] font-medium cursor-pointer btn-press shadow-[var(--shadow-pill)]"
-              >
-                <ArrowsLeftRight size={14} />
-                <span>Transfer Godam</span>
-              </button>
-            </>
-          )}
+          <button
+            type="button"
+            onClick={() => onOpenTransfer()}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--bg-active-pill)] text-[var(--text-active-pill)] text-[12px] font-medium cursor-pointer btn-press shadow-[var(--shadow-pill)]"
+          >
+            <ArrowsLeftRight size={14} />
+            <span>Transfer Godown</span>
+          </button>
         </div>
       </div>
 
       {effectiveSubTab === 'godams' && <GodamsView onShowToast={onShowToast} />}
 
-      {effectiveSubTab === 'new-sku' && !isCashier && (
+      {effectiveSubTab === 'new-sku' && (
         <form onSubmit={handleNewSkuSubmit} className="cadra-card p-6 max-w-2xl space-y-4">
           <div>
             <h2 className="maxim-bar text-[16px] font-bold text-[var(--text-primary)]">
@@ -697,7 +698,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
         </form>
       )}
 
-      {effectiveSubTab === 'intake' && !isCashier && (
+      {effectiveSubTab === 'intake' && (
         <div className="space-y-4">
           <form onSubmit={handleIntakeSubmit} className="cadra-card p-6 space-y-4">
             <div className="flex flex-wrap items-start justify-between gap-2">
@@ -715,7 +716,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                   onClick={() => onOpenQuickModal('warehouse')}
                   className="text-[11.5px] font-semibold text-[var(--accent-blue)] hover:underline cursor-pointer"
                 >
-                  + Quick Add Godam
+                  + Quick Add Godown
                 </button>
               )}
             </div>
@@ -762,7 +763,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
 
               <label className="block">
                 <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
-                  Receiving Warehouse
+                  Receiving Godown
                 </span>
                 <select
                   value={batchGodam}
@@ -955,7 +956,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                         {b.id} · {b.supplierName}
                       </div>
                       <div className="text-[11px] text-[var(--text-muted)] tabular-nums">
-                        {b.date} · Godam {b.godam} · {b.lines.length} items · {b.totalQty} pcs
+                        {b.date} · Godown {b.godam} · {b.lines.length} items · {b.totalQty} pcs
                         {b.referenceNo ? ` · Ref ${b.referenceNo}` : ''}
                       </div>
                     </div>
@@ -990,7 +991,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                 <span>Stock Evaluation (Total)</span>
               </div>
               <div className="text-[26px] leading-none font-semibold tracking-[-0.03em] tabular-nums my-2">
-                {isCashier ? 'Restricted' : `Rs ${valuation.totalAmount.toLocaleString()}`}
+                {!showProfit ? 'Restricted' : `Rs ${valuation.totalAmount.toLocaleString()}`}
               </div>
               <span className="inline-flex w-fit items-center px-2.5 py-0.5 rounded-full bg-[var(--bg-kpi-hero-chip)] text-[10.5px] font-medium tabular-nums">
                 {valuation.totalSkus} SKUs
@@ -1116,7 +1117,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                 }}
                 className="px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
               >
-                <option value="All">Warehouse: All ({warehouses.length})</option>
+                <option value="All">Godown: All ({warehouses.length})</option>
                 {warehouses.map((w) => (
                   <option key={w.id} value={w.id}>
                     {w.code} · {w.name}
@@ -1125,131 +1126,187 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
               </select>
             </div>
 
-            {/* Mobile Card List (< md) */}
-            <div className="md:hidden space-y-2.5">
-              {paginatedMobileProducts.map((p) => {
-                const total = getTotalStock(p);
-                const isLow = total <= p.reorderPoint;
-                return (
-                  <article
-                    key={p.id}
-                    className="p-3.5 rounded-2xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] space-y-2 text-[12px]"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <div className="font-semibold text-[var(--text-primary)]">
-                          {p.brand} · {p.name}
-                        </div>
-                        <div className="text-[11px] text-[var(--text-muted)]">
-                          {p.sku} · {p.category} · {p.size}
-                        </div>
-                      </div>
-                      <span
-                        className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold shrink-0 tabular-nums ${
-                          isLow
-                            ? 'bg-[var(--accent-coral-soft)] text-[var(--accent-coral)]'
-                            : 'bg-[var(--accent-emerald-soft)] text-[var(--accent-emerald)]'
-                        }`}
-                      >
-                        {total} pcs
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between text-[11px] tabular-nums">
-                      {!isCashier && (
-                        <span className="text-[var(--text-muted)]">
-                          Avg Rs <strong className="text-[var(--text-primary)]">{p.avgCost.toLocaleString()}</strong>
-                        </span>
-                      )}
-                      <span className="font-semibold text-[var(--accent-emerald)]">
-                        Sell Rs {p.sellPrice.toLocaleString()}/{p.unitMode}
-                      </span>
-                    </div>
-                    <GodamFiveDotStrip product={p} warehouses={warehouses} />
-                    <div className="flex items-center gap-2 pt-2 border-t border-[var(--border-subtle)]">
-                      {!isCashier && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setBatchLines([
-                              {
-                                productId: p.id,
-                                qty: '10',
-                                unitCost: String(p.avgCost),
-                              },
-                            ]);
-                            setSubTab('intake');
-                          }}
-                          className="flex-1 py-1.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[11px] font-semibold text-[var(--text-primary)] cursor-pointer"
-                        >
-                          + Batch
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingPriceProduct(p);
-                          setEditCostInput(String(p.avgCost));
-                          setEditSellInput(String(p.sellPrice));
-                          setEditReasonInput('');
-                        }}
-                        className="flex-1 py-1.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[11px] font-semibold text-[var(--text-secondary)] cursor-pointer"
-                      >
-                        {isCashier ? 'Request Rate' : 'Edit Rate'}
-                      </button>
-                      {!isCashier && (
-                        <button
-                          type="button"
-                          onClick={() => onOpenTransfer(p.id)}
-                          className="flex-1 py-1.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[11px] font-semibold text-[var(--accent-blue)] cursor-pointer"
-                        >
-                          Transfer
-                        </button>
-                      )}
-                    </div>
-                  </article>
-                );
-              })}
-              {filteredProducts.length > mobilePageSize && (
-                <div className="flex items-center justify-between pt-2 text-[11.5px] text-[var(--text-muted)]">
-                  <span>
-                    Page {safeMobilePage + 1} / {mobileTotalPages} ({filteredProducts.length} SKUs)
-                  </span>
-                  <div className="flex gap-1.5">
-                    <button
-                      type="button"
-                      disabled={safeMobilePage === 0}
-                      onClick={() => setMobilePage((p) => Math.max(0, p - 1))}
-                      className="px-3 py-1 rounded-full border border-[var(--border-subtle)] disabled:opacity-40 cursor-pointer"
-                    >
-                      Prev
-                    </button>
-                    <button
-                      type="button"
-                      disabled={safeMobilePage >= mobileTotalPages - 1}
-                      onClick={() => setMobilePage((p) => Math.min(mobileTotalPages - 1, p + 1))}
-                      className="px-3 py-1 rounded-full border border-[var(--border-subtle)] disabled:opacity-40 cursor-pointer"
-                    >
-                      Next
-                    </button>
+            {showBrandDirectory ? (
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-[12.5px] font-semibold text-[var(--text-secondary)]">
+                    Select a Brand to view its stock ({brandCards.length} brands · {products.length} SKUs)
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowAllSkusFlat(true)}
+                    className="px-3 py-1 rounded-full bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[11px] font-semibold text-[var(--text-primary)] cursor-pointer"
+                  >
+                    View All SKUs
+                  </button>
                 </div>
-              )}
-              {filteredProducts.length === 0 && (
-                <div className="py-6 text-center text-[12px] text-[var(--text-muted)]">
-                  No products match the selected filter.
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
+                  {brandCards.map((bc) => (
+                    <button
+                      key={bc.name}
+                      type="button"
+                      onClick={() => {
+                        setBrandFilter(bc.name);
+                        setMobilePage(0);
+                      }}
+                      className="text-left p-3.5 rounded-2xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] hover:border-[var(--brand-navy)] hover:bg-[var(--bg-surface)] transition-all cursor-pointer group"
+                    >
+                      <div className="font-bold text-[13.5px] text-[var(--text-primary)] group-hover:text-[var(--brand-crimson)] truncate">
+                        {bc.name}
+                      </div>
+                      <div className="text-[11px] text-[var(--text-muted)] mt-0.5 tabular-nums">
+                        {bc.skuCount} SKUs · <strong className="text-[var(--text-primary)]">{bc.units} pcs</strong>
+                      </div>
+                      <div className="text-[10px] text-[var(--text-muted)] mt-1 truncate">
+                        {bc.finLabel}
+                      </div>
+                    </button>
+                  ))}
                 </div>
-              )}
-            </div>
+              </div>
+            ) : (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBrandFilter('All');
+                      setShowAllSkusFlat(false);
+                      setSearch('');
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[var(--brand-navy)] text-white text-[11.5px] font-semibold cursor-pointer"
+                  >
+                    <span>← All Brands</span>
+                    {brandFilter !== 'All' && <span>({brandFilter})</span>}
+                  </button>
+                  <span className="text-[11.5px] text-[var(--text-muted)] tabular-nums">
+                    Showing {filteredProducts.length} SKU(s)
+                  </span>
+                </div>
 
-            {/* Desktop TanStack Table (md+) */}
-            <div className="hidden md:block">
-              <DataTable
-                data={filteredProducts}
-                columns={inventoryColumns}
-                pageSize={25}
-                emptyMessage="No products match the selected Brand, Size, Category, or Warehouse filter."
-              />
-            </div>
+                {/* Mobile Card List (< md) */}
+                <div className="md:hidden space-y-2.5">
+                  {paginatedMobileProducts.map((p) => {
+                    const total = getTotalStock(p);
+                    const isLow = total <= p.reorderPoint;
+                    return (
+                      <article
+                        key={p.id}
+                        className="p-3.5 rounded-2xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] space-y-2 text-[12px]"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <div className="font-semibold text-[var(--text-primary)]">
+                              {p.brand} · {p.name}
+                            </div>
+                            <div className="text-[11px] text-[var(--text-muted)]">
+                              {p.sku} · {p.category} · {p.size}
+                            </div>
+                          </div>
+                          <span
+                            className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold shrink-0 tabular-nums ${
+                              isLow
+                                ? 'bg-[var(--accent-coral-soft)] text-[var(--accent-coral)]'
+                                : 'bg-[var(--accent-emerald-soft)] text-[var(--accent-emerald)]'
+                            }`}
+                          >
+                            {total} pcs
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between text-[11px] tabular-nums">
+                          {showProfit && (
+                            <span className="text-[var(--text-muted)]">
+                              Avg Rs <strong className="text-[var(--text-primary)]">{p.avgCost.toLocaleString()}</strong>
+                            </span>
+                          )}
+                          <span className="font-semibold text-[var(--accent-emerald)]">
+                            Sell Rs {p.sellPrice.toLocaleString()}/{p.unitMode}
+                          </span>
+                        </div>
+                        <GodamFiveDotStrip product={p} warehouses={warehouses} />
+                        <div className="flex items-center gap-2 pt-2 border-t border-[var(--border-subtle)]">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setBatchLines([
+                                {
+                                  productId: p.id,
+                                  qty: '10',
+                                  unitCost: String(p.avgCost),
+                                },
+                              ]);
+                              setSubTab('intake');
+                            }}
+                            className="flex-1 py-1.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[11px] font-semibold text-[var(--text-primary)] cursor-pointer"
+                          >
+                            + Batch
+                          </button>
+                          <button
+                            type="button"
+                            disabled={!canEdit}
+                            onClick={() => {
+                              setEditingPriceProduct(p);
+                              setEditCostInput(String(p.avgCost));
+                              setEditSellInput(String(p.sellPrice));
+                            }}
+                            className="flex-1 py-1.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[11px] font-semibold text-[var(--text-secondary)] cursor-pointer disabled:opacity-45"
+                          >
+                            Edit Rate
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onOpenTransfer(p.id)}
+                            className="flex-1 py-1.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[11px] font-semibold text-[var(--accent-blue)] cursor-pointer"
+                          >
+                            Transfer
+                          </button>
+                        </div>
+                      </article>
+                    );
+                  })}
+                  {filteredProducts.length > mobilePageSize && (
+                    <div className="flex items-center justify-between pt-2 text-[11.5px] text-[var(--text-muted)]">
+                      <span>
+                        Page {safeMobilePage + 1} / {mobileTotalPages} ({filteredProducts.length} SKUs)
+                      </span>
+                      <div className="flex gap-1.5">
+                        <button
+                          type="button"
+                          disabled={safeMobilePage === 0}
+                          onClick={() => setMobilePage((p) => Math.max(0, p - 1))}
+                          className="px-3 py-1 rounded-full border border-[var(--border-subtle)] disabled:opacity-40 cursor-pointer"
+                        >
+                          Prev
+                        </button>
+                        <button
+                          type="button"
+                          disabled={safeMobilePage >= mobileTotalPages - 1}
+                          onClick={() => setMobilePage((p) => Math.min(mobileTotalPages - 1, p + 1))}
+                          className="px-3 py-1 rounded-full border border-[var(--border-subtle)] disabled:opacity-40 cursor-pointer"
+                        >
+                          Next
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                  {filteredProducts.length === 0 && (
+                    <div className="py-6 text-center text-[12px] text-[var(--text-muted)]">
+                      No products match the selected filter.
+                    </div>
+                  )}
+                </div>
+
+                {/* Desktop TanStack Table (md+) */}
+                <div className="hidden md:block">
+                  <DataTable
+                    data={filteredProducts}
+                    columns={inventoryColumns}
+                    pageSize={25}
+                    emptyMessage="No products match the selected Brand, Size, Category, or Godown filter."
+                  />
+                </div>
+              </>
+            )}
           </section>
         </>
       )}
@@ -1269,13 +1326,10 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
             <div className="flex items-start justify-between gap-2">
               <div>
                 <h3 className="text-[15px] font-bold text-[var(--text-primary)]">
-                  {isCashier ? 'Request Rate Approval' : 'Update Rate'} · {editingPriceProduct.brand} {editingPriceProduct.name}
+                  Update Rate · {editingPriceProduct.brand} {editingPriceProduct.name}
                 </h3>
                 <p className="text-[11.5px] text-[var(--text-muted)] m-0 mt-0.5">
-                  SKU {editingPriceProduct.sku} ·{' '}
-                  {isCashier
-                    ? 'Sent to Admin Approvals Queue before taking effect.'
-                    : 'Updates live Cost & Sell Rate immediately.'}
+                  SKU {editingPriceProduct.sku} · Updates live Cost &amp; Sell Rate immediately.
                 </p>
               </div>
               <button
@@ -1288,52 +1342,33 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
               </button>
             </div>
 
-            <div className={`grid gap-3 text-[12.5px] ${isCashier ? 'grid-cols-1' : 'grid-cols-2'}`}>
-              {!isCashier && (
-                <label className="block">
-                  <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
-                    Avg Cost (Rs/{editingPriceProduct.unitMode})
-                  </span>
-                  <input
-                    type="number"
-                    min={0}
-                    autoFocus
-                    value={editCostInput}
-                    onChange={(e) => setEditCostInput(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] tabular-nums"
-                  />
-                </label>
-              )}
+            <div className="grid grid-cols-2 gap-3 text-[12.5px]">
               <label className="block">
                 <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
-                  {isCashier ? 'Requested Sell Rate' : 'Sell Rate'} (Rs/{editingPriceProduct.unitMode})
+                  Avg Cost (Rs/{editingPriceProduct.unitMode})
+                </span>
+                <input
+                  type="number"
+                  min={0}
+                  autoFocus
+                  value={editCostInput}
+                  onChange={(e) => setEditCostInput(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] tabular-nums"
+                />
+              </label>
+              <label className="block">
+                <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                  Sell Rate (Rs/{editingPriceProduct.unitMode})
                 </span>
                 <input
                   type="number"
                   min={1}
-                  autoFocus={isCashier}
                   value={editSellInput}
                   onChange={(e) => setEditSellInput(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] tabular-nums"
                 />
               </label>
             </div>
-
-            {isCashier && (
-              <label className="block text-[12px]">
-                <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
-                  Reason for Rate Change
-                </span>
-                <input
-                  type="text"
-                  required
-                  value={editReasonInput}
-                  onChange={(e) => setEditReasonInput(e.target.value)}
-                  placeholder="e.g. Bulk 10pc market match requested by counter customer"
-                  className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
-                />
-              </label>
-            )}
 
             <div className="flex justify-end gap-2 pt-1">
               <button
@@ -1347,7 +1382,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                 type="submit"
                 className="px-4 py-1.5 rounded-full bg-[var(--brand-crimson)] hover:bg-[var(--brand-crimson-hover)] text-white text-[12px] font-semibold cursor-pointer btn-press"
               >
-                {isCashier ? 'Submit for Admin Approval' : 'Save Rate'}
+                Save Rate
               </button>
             </div>
           </form>

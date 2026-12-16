@@ -20,7 +20,12 @@ import {
   computeCashFlowTimeline,
   computeCustomerBalance,
 } from '../engine/ledger';
-import { computeMonthlySummary, computeReceivablesHealth } from '../engine/analytics';
+import { canSeeProfit, ROLE_LABELS } from '../schemas/erpSchemas';
+import {
+  computeCustomerProfitAnalysis,
+  computeMonthlySummary,
+  computeReceivablesHealth,
+} from '../engine/analytics';
 import { CashFlowBars, RevenueCostSpline, type SplinePoint } from '../components/Charts';
 import { DispatchActivityHeatmap } from '../components/ActivityDotMatrix';
 import { MainNavId } from '../components/TopNav';
@@ -64,14 +69,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     invoices,
     ledgerEntries,
     expenses,
-    approvals,
+    registeredDevices,
     openingCash,
     openingBank,
     openingPayable,
     operatorRole,
+    profileVisibility,
   } = useErpStore();
 
-  const isCashier = operatorRole === 'cashier';
+  const showProfit = canSeeProfit(operatorRole, profileVisibility);
   const [checkedTasks, setCheckedTasks] = useState<Record<string, boolean>>({});
   const todayIso = useMemo(() => getKarachiTodayIso(), []);
 
@@ -126,13 +132,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     [invoices, customers, ledgerEntries]
   );
 
-  const pendingApprovals = useMemo(
-    () => approvals.filter((a) => a.status === 'pending'),
-    [approvals]
-  );
-  const pendingApprovalSum = useMemo(
-    () => pendingApprovals.reduce((s, a) => s + a.numericAmount, 0),
-    [pendingApprovals]
+  const pendingDevices = useMemo(
+    () => registeredDevices.filter((d) => d.status === 'pending'),
+    [registeredDevices]
   );
 
   const lowStockSkus = useMemo(
@@ -164,23 +166,41 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   );
 
   const topParties = useMemo(() => {
-    return customers
-      .filter((c) => !c.isWalking)
-      .map((c) => {
-        const billed = invoices
-          .filter((i) => i.customerId === c.id)
-          .reduce((s, i) => s + i.subtotal, 0);
-        const bal = computeCustomerBalance(c, ledgerEntries);
-        return {
+    const buyerRows = computeCustomerProfitAnalysis(invoices);
+    const byId = new Map<
+      string,
+      { id: string; name: string; city: string; billed: number; netReceivable: number }
+    >();
+
+    for (const r of buyerRows) {
+      const cust = customers.find((c) => c.id === r.customerId);
+      const bal = cust ? computeCustomerBalance(cust, ledgerEntries).netReceivable : 0;
+      const key = r.customerName.toLowerCase();
+      byId.set(key, {
+        id: r.customerId,
+        name: r.customerName,
+        city: cust?.isWalking ? 'Retail / Walk-In' : (cust?.city ?? 'Karachi'),
+        billed: r.revenue,
+        netReceivable: cust?.isWalking ? 0 : bal,
+      });
+    }
+
+    for (const c of customers) {
+      if (c.isWalking || c.openingReceivable <= 0) continue;
+      const key = c.name.toLowerCase();
+      if (!byId.has(key)) {
+        const bal = computeCustomerBalance(c, ledgerEntries).netReceivable;
+        byId.set(key, {
           id: c.id,
           name: c.name,
           city: c.city,
-          billed: Math.max(billed, c.openingReceivable),
-          netReceivable: bal.netReceivable,
-        };
-      })
-      .sort((a, b) => b.billed - a.billed)
-      .slice(0, 5);
+          billed: c.openingReceivable,
+          netReceivable: bal,
+        });
+      }
+    }
+
+    return [...byId.values()].sort((a, b) => b.billed - a.billed).slice(0, 6);
   }, [customers, invoices, ledgerEntries]);
 
   const maxPartyBilled = topParties[0]?.billed || 1;
@@ -209,10 +229,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         newUdhaarToday,
         cashExpensesToday,
         cashInDrawer: drawer.cashInDrawer,
-        pendingApprovalsCount: pendingApprovals.length,
+        pendingApprovalsCount: pendingDevices.length,
       })
     );
-  }, [invoices, expenses, ledgerEntries, todayIso, drawer.cashInDrawer, pendingApprovals.length]);
+  }, [invoices, expenses, ledgerEntries, todayIso, drawer.cashInDrawer, pendingDevices.length]);
 
   const nextUpItems = useMemo(
     () => [
@@ -228,21 +248,21 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       },
       {
         id: 'task-approvals',
-        title: `Review ${pendingApprovals.length} pending Admin approval${pendingApprovals.length === 1 ? '' : 's'}`,
+        title: `Review ${pendingDevices.length} pending device request${pendingDevices.length === 1 ? '' : 's'}`,
         sub:
-          pendingApprovals.length > 0
-            ? `Includes Cashier price requests & vouchers (Rs ${pendingApprovalSum.toLocaleString()})`
-            : 'Approvals queue cleared',
+          pendingDevices.length > 0
+            ? `New terminal access awaiting ADMIN 1 password`
+            : 'All registered devices verified',
         nav: 'approvals' as MainNavId,
       },
       {
         id: 'task-stock',
         title: `Restock ${lowStockSkus.length} low-reorder SKU(s)`,
-        sub: `${valuation.totalUnits.toLocaleString()} pcs total across ${warehouses.length} warehouses`,
+        sub: `${valuation.totalUnits.toLocaleString()} pcs total across ${warehouses.length} godowns`,
         nav: 'stock' as MainNavId,
       },
     ],
-    [openPartyBalances, pendingApprovals.length, pendingApprovalSum, lowStockSkus.length, valuation.totalUnits, warehouses.length]
+    [openPartyBalances, pendingDevices.length, lowStockSkus.length, valuation.totalUnits, warehouses.length]
   );
 
   const score = health.score;
@@ -260,90 +280,84 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               {getGreetingPrefix()}, Umair Autos
             </h1>
             <p className="text-[13px] text-[var(--text-muted)] mt-1">
-              Madina Plaza, M.A. Jinnah Rd, Karachi ·{' '}
-              {isCashier
-                ? 'Cashier View-Only Mode (submit rate changes for Admin approval)'
-                : `${openPartyBalances.length} open party khata · ${pendingApprovals.length} approvals waiting · ${lowStockSkus.length} low stock`}
+              Madina Plaza, M.A. Jinnah Rd, Karachi · {ROLE_LABELS[operatorRole]} ·{' '}
+              {`${openPartyBalances.length} open party khata · ${pendingDevices.length} device requests · ${lowStockSkus.length} low stock`}
             </p>
           </div>
 
-          {!isCashier && (
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              <a
-                href={ownerDigestUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[var(--brand-whatsapp)]/15 border border-[var(--brand-whatsapp)]/40 text-[12px] font-semibold text-[var(--accent-emerald)] hover:bg-[var(--brand-whatsapp)]/25 cursor-pointer btn-press"
-              >
-                <WhatsappLogo size={14} weight="fill" />
-                <span>Raat ka Hisaab</span>
-              </a>
-              <button
-                type="button"
-                onClick={() => (onQuickInvoice ? onQuickInvoice() : onNavigate('invoices'))}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[var(--brand-crimson)] hover:bg-[var(--brand-crimson-hover)] text-white text-[12px] font-semibold cursor-pointer btn-press shadow-[var(--shadow-pill)]"
-              >
-                <Receipt size={14} weight="bold" />
-                <span>+ New Bill</span>
-              </button>
-            </div>
-          )}
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <a
+              href={ownerDigestUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[var(--brand-whatsapp)]/15 border border-[var(--brand-whatsapp)]/40 text-[12px] font-semibold text-[var(--accent-emerald)] hover:bg-[var(--brand-whatsapp)]/25 cursor-pointer btn-press"
+            >
+              <WhatsappLogo size={14} weight="fill" />
+              <span>Daily Closing Summary</span>
+            </a>
+            <button
+              type="button"
+              onClick={() => (onQuickInvoice ? onQuickInvoice() : onNavigate('invoices'))}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[var(--brand-crimson)] hover:bg-[var(--brand-crimson-hover)] text-white text-[12px] font-semibold cursor-pointer btn-press shadow-[var(--shadow-pill)]"
+            >
+              <Receipt size={14} weight="bold" />
+              <span>+ New Bill</span>
+            </button>
+          </div>
         </div>
 
         {/* 1-Click Quick Redirect Action Bar (reduces deep clicking) */}
-        {!isCashier && (
-          <div className="flex flex-wrap items-center gap-2 p-2.5 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-[var(--shadow-pill)]">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)] px-2">
-              Quick Access:
-            </span>
-            <button
-              type="button"
-              onClick={() => (onOpenReceiveBatch ? onOpenReceiveBatch() : onNavigate('stock'))}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--brand-navy)] text-white text-[11.5px] font-semibold cursor-pointer btn-press"
-            >
-              <Package size={13} weight="bold" />
-              <span>+ Add Batch / Receive Stock</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onOpenQuickModal?.('customer')}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[11.5px] font-semibold text-[var(--text-primary)] cursor-pointer btn-press"
-            >
-              <UserPlus size={13} weight="bold" />
-              <span>+ Add Customer</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onOpenQuickModal?.('warehouse')}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[11.5px] font-semibold text-[var(--text-primary)] cursor-pointer btn-press"
-            >
-              <WarehouseIcon size={13} weight="bold" />
-              <span>+ Add Godam</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onOpenQuickModal?.('brand')}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[11.5px] font-semibold text-[var(--text-primary)] cursor-pointer btn-press"
-            >
-              <Plus size={13} weight="bold" />
-              <span>+ Add Brand</span>
-            </button>
-            <button
-              type="button"
-              onClick={onOpenTransfer}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[11.5px] font-semibold text-[var(--accent-blue)] cursor-pointer btn-press"
-            >
-              <span>Transfer Stock</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigate('cash')}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[11.5px] font-semibold text-[var(--accent-coral)] cursor-pointer btn-press"
-            >
-              <span>+ Cash Expense</span>
-            </button>
-          </div>
-        )}
+        <div className="flex flex-wrap items-center gap-2 p-2.5 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-[var(--shadow-pill)]">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)] px-2">
+            Quick Access:
+          </span>
+          <button
+            type="button"
+            onClick={() => (onOpenReceiveBatch ? onOpenReceiveBatch() : onNavigate('stock'))}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--brand-navy)] text-white text-[11.5px] font-semibold cursor-pointer btn-press"
+          >
+            <Package size={13} weight="bold" />
+            <span>+ Add Batch / Receive Stock</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onOpenQuickModal?.('customer')}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[11.5px] font-semibold text-[var(--text-primary)] cursor-pointer btn-press"
+          >
+            <UserPlus size={13} weight="bold" />
+            <span>+ Add Customer</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onOpenQuickModal?.('warehouse')}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[11.5px] font-semibold text-[var(--text-primary)] cursor-pointer btn-press"
+          >
+            <WarehouseIcon size={13} weight="bold" />
+            <span>+ Add Godown</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onOpenQuickModal?.('brand')}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[11.5px] font-semibold text-[var(--text-primary)] cursor-pointer btn-press"
+          >
+            <Plus size={13} weight="bold" />
+            <span>+ Add Brand</span>
+          </button>
+          <button
+            type="button"
+            onClick={onOpenTransfer}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[11.5px] font-semibold text-[var(--accent-blue)] cursor-pointer btn-press"
+          >
+            <span>Transfer Stock</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('cash')}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[11.5px] font-semibold text-[var(--accent-coral)] cursor-pointer btn-press"
+          >
+            <span>+ Cash Expense</span>
+          </button>
+        </div>
       </div>
 
       {/* Single Source of Truth 4 Financial Snapshot Cards */}
@@ -428,8 +442,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             {valuation.totalUnits.toLocaleString()} pcs
           </div>
           <div className="text-[11px] text-[var(--text-muted)] tabular-nums">
-            {isCashier
-              ? `${valuation.totalSkus} SKUs · ${warehouses.length} Warehouses`
+            {!showProfit
+              ? `${valuation.totalSkus} SKUs · ${warehouses.length} Godowns`
               : `Cost Val: Rs ${valuation.totalAmount.toLocaleString()}`}
           </div>
         </article>
@@ -455,7 +469,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <div className="text-[28px] sm:text-[32px] font-bold tracking-[-0.03em] text-[var(--text-primary)] tabular-nums leading-none">
                 Rs {summary.revenue.toLocaleString()}
               </div>
-              {!isCashier && (
+              {showProfit && (
                 <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-[var(--accent-emerald-soft)] text-[var(--accent-emerald)] text-[11px] font-semibold tabular-nums">
                   +Rs {summary.grossProfit.toLocaleString()} gross margin
                 </span>
@@ -489,7 +503,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <div className="text-[14px] font-semibold text-[var(--text-primary)] tabular-nums mt-0.5">
                   {g.units} pcs
                 </div>
-                {!isCashier && (
+                {showProfit && (
                   <div className="text-[10px] text-[var(--text-muted)] tabular-nums truncate">
                     Rs {(g.amount / 1000).toFixed(0)}k
                   </div>
@@ -763,7 +777,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <div className="font-bold text-[var(--text-primary)]">
                     Rs {inv.subtotal.toLocaleString()}
                   </div>
-                  {!isCashier && (
+                  {showProfit && (
                     <span className="text-[10px] font-semibold text-[var(--accent-emerald)]">
                       +Rs {inv.totalProfit.toLocaleString()}
                     </span>
@@ -778,41 +792,42 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <div className="flex items-center justify-between">
             <div>
               <h2 className="text-[14.5px] font-bold text-[var(--text-primary)]">
-                Waiting for Admin OK
+                Device Security &amp; Access
               </h2>
               <div className="text-[11.5px] text-[var(--text-muted)]">
-                Cashier rate requests, discounts &amp; expenses
+                Active terminals &amp; new device approval requests
               </div>
             </div>
             <CheckSquare size={16} className="text-[var(--accent-amber)]" />
           </div>
 
           <div className="divide-y divide-[var(--border-subtle)]">
-            {pendingApprovals.slice(0, 4).map((apr) => (
+            {registeredDevices.slice(0, 4).map((dev) => (
               <button
-                key={apr.id}
+                key={dev.id}
                 type="button"
                 onClick={() => onNavigate('approvals')}
                 className="w-full text-left py-2.5 flex items-center justify-between gap-2 text-[12px] cursor-pointer hover:bg-[var(--bg-surface-subtle)] px-2 -mx-2 rounded-xl"
               >
                 <div className="min-w-0">
                   <div className="font-semibold text-[var(--text-primary)] truncate">
-                    {apr.title}
+                    {dev.deviceName}
                   </div>
                   <div className="text-[10.5px] text-[var(--text-muted)] truncate">
-                    {apr.type} · {apr.requestedBy}
+                    {ROLE_LABELS[dev.requestedRole]} · {dev.requestedBy}
                   </div>
                 </div>
-                <span className="text-[11px] font-bold text-[var(--brand-crimson)] tabular-nums shrink-0">
-                  {apr.amountLabel}
+                <span
+                  className={`text-[10.5px] font-bold uppercase px-2 py-0.5 rounded-full shrink-0 ${
+                    dev.status === 'active'
+                      ? 'bg-[var(--accent-emerald-soft)] text-[var(--accent-emerald)]'
+                      : 'bg-[var(--brand-crimson-soft)] text-[var(--brand-crimson)]'
+                  }`}
+                >
+                  {dev.status}
                 </span>
               </button>
             ))}
-            {pendingApprovals.length === 0 && (
-              <div className="py-6 text-center text-[12px] text-[var(--text-muted)]">
-                No pending approvals
-              </div>
-            )}
           </div>
         </section>
       </div>

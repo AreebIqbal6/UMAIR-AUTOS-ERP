@@ -3,7 +3,10 @@ import { createJSONStorage, persist } from 'zustand/middleware';
 import { ERP_VAULT_STORAGE_KEY, zustandIdbStorage } from '../utils/idbStorage';
 import {
   ApprovalItem,
+  BrandMeta,
   BulkUpdatePricingSchema,
+  canApproveDevices,
+  canEditRecords,
   CreateApprovalSchema,
   CreateBrandSchema,
   CreateInvoiceSchema,
@@ -11,13 +14,17 @@ import {
   CreateReceivingBatchSchema,
   CreateWarehouseSchema,
   Customer,
+  DecideDeviceSchema,
+  DEFAULT_PROFILE_VISIBILITY,
   ExpenseEntrySchema,
   ExpenseRecord,
   GODAM_IDS,
   GodamId,
   Invoice,
   InvoiceLine,
+  LedgerAdjustmentSchema,
   LedgerEntry,
+  normalizeOperatorRole,
   OpeningBalanceSchema,
   OpeningStockUpdateSchema,
   OperatorRole,
@@ -25,8 +32,11 @@ import {
   PaymentEntrySchema,
   ProcessReturnSchema,
   Product,
+  ProfileVisibilityConfig,
   ReceivingBatch,
   ReceivingBatchLine,
+  RegisteredDevice,
+  RequestDeviceAccessSchema,
   ShiftClosing,
   ShiftClosingSchema,
   StockIntakeSchema,
@@ -36,11 +46,12 @@ import {
   UpdateProductPricingSchema,
   Warehouse,
 } from '../schemas/erpSchemas';
-import { generateSmartSku } from '../data/inventoryCatalog';
+import { generateSmartSku, INITIAL_BRAND_CONFIGS } from '../data/inventoryCatalog';
 import {
   INITIAL_APPROVALS,
   INITIAL_BRANDS,
   INITIAL_CUSTOMERS,
+  INITIAL_DEVICES,
   INITIAL_EXPENSES,
   INITIAL_INVOICES,
   INITIAL_LEDGER_ENTRIES,
@@ -53,12 +64,17 @@ import {
 import { computeLineAmounts, computeWeightedAverageCost } from '../engine/costing';
 import {
   checkGodamStockAvailability,
+  getProductAvgSellingPrice,
   getStockValuation,
   getTotalStock,
 } from '../engine/inventory';
 import { computeCashDrawerSummary } from '../engine/ledger';
 import { getRegisteredDeviceName, setRegisteredDeviceName } from '../lib/apiClient';
-import { broadcastSecurityEvent } from '../utils/authSecurity';
+import {
+  broadcastSecurityEvent,
+  getOrCreateDeviceFingerprint,
+  hashProfilePassword,
+} from '../utils/authSecurity';
 import { enqueueSyncMutation, flushSyncQueue, getPendingSyncQueue } from '../utils/safeSync';
 import { FullErpBackupPayload, recordRollingSnapshot } from '../utils/autoBackup';
 import { getKarachiTodayIso } from '../utils/date';
@@ -80,12 +96,21 @@ export type ActionResult =
     }
   | { ok: false; error: string };
 
-const CASHIER_READ_ONLY_ERR =
-  'Cashier has view-only access. Submit a Price Change request for Admin approval.';
+const ADMIN1_EDIT_ONLY_ERR =
+  'Only ADMIN 1 (Main) has Edit & Device Approval permissions.';
+
+const DEFAULT_PROFILE_PASSWORDS: Record<OperatorRole, string> = {
+  admin_1: 'umair123',
+  admin_2: 'admin2123',
+  accountant: 'accounts123',
+};
+
+const currentFp = getOrCreateDeviceFingerprint();
 
 interface ErpState {
   warehouses: Warehouse[];
   brands: string[];
+  brandConfigs: Record<string, BrandMeta>;
   products: Product[];
   customers: Customer[];
   suppliers: SupplierPayable[];
@@ -95,6 +120,11 @@ interface ErpState {
   ledgerEntries: LedgerEntry[];
   expenses: ExpenseRecord[];
   approvals: ApprovalItem[];
+  registeredDevices: RegisteredDevice[];
+  currentDeviceId: string;
+  profileVisibility: Record<'admin_2' | 'accountant', ProfileVisibilityConfig>;
+  localProfilePassHashes: Record<OperatorRole, string>;
+  authenticatedLocally: boolean;
   openingCash: number;
   openingBank: number;
   openingPayable: number;
@@ -107,6 +137,29 @@ interface ErpState {
 
   setOperatorRole: (role: OperatorRole) => void;
   setDeviceName: (name: string) => void;
+  authenticateLocalProfile: (role: OperatorRole, password: string) => Promise<ActionResult>;
+  signOutLocalProfile: () => void;
+  verifyAdmin1Password: (password: string) => Promise<boolean>;
+  changeProfilePassword: (
+    targetRole: OperatorRole,
+    admin1Password: string,
+    newPassword: string
+  ) => Promise<ActionResult>;
+  updateProfileVisibility: (
+    targetRole: 'admin_2' | 'accountant',
+    config: ProfileVisibilityConfig
+  ) => ActionResult;
+  ensureCurrentDeviceRegistered: () => void;
+  requestNewDeviceAccess: (input: {
+    deviceName: string;
+    requestedRole: OperatorRole;
+    requestedBy: string;
+  }) => ActionResult;
+  decideDeviceAccess: (
+    deviceId: string,
+    status: 'active' | 'revoked',
+    admin1Password: string
+  ) => Promise<ActionResult>;
   markAlertRead: (id: string) => void;
   markAllAlertsRead: () => void;
   refreshSyncCount: () => Promise<void>;
@@ -120,7 +173,17 @@ interface ErpState {
     accentColor?: string;
   }) => ActionResult;
 
-  addBrand: (name: string) => ActionResult;
+  addBrand: (
+    input:
+      | string
+      | {
+          name: string;
+          finTypes?: BrandMeta['finTypes'];
+          minRows?: number;
+          maxRows?: number;
+          sizes?: string[];
+        }
+  ) => ActionResult;
 
   updateProductPricing: (input: {
     productId: string;
@@ -187,12 +250,15 @@ interface ErpState {
     productId: string;
     godam: GodamId;
     qty: number;
+    returnUnitAmount: number;
     reason: string;
     isLeak: boolean;
   }) => ActionResult;
 
   createInvoice: (input: {
     customerId: string;
+    walkInName?: string;
+    comment?: string;
     paymentMethod: 'Cash' | 'Bank' | 'Credit';
     paidAmount: number;
     date: string;
@@ -212,6 +278,15 @@ interface ErpState {
     amount: number;
     method: 'Cash' | 'Bank';
     entryType: 'Payment' | 'Advance';
+    date: string;
+    note: string;
+  }) => ActionResult;
+
+  recordLedgerAdjustment: (input: {
+    customerId: string;
+    entryType: 'Loan' | 'Cash Reversal';
+    amount: number;
+    method: 'Cash' | 'Bank';
     date: string;
     note: string;
   }) => ActionResult;
@@ -279,7 +354,10 @@ interface ErpState {
   hydrateFromCloud: (snapshot: Partial<FullErpBackupPayload> & {
     warehouses?: Warehouse[];
     brands?: string[];
+    brandConfigs?: Record<string, BrandMeta>;
     approvals?: ApprovalItem[];
+    registeredDevices?: RegisteredDevice[];
+    profileVisibility?: Record<'admin_2' | 'accountant', ProfileVisibilityConfig>;
     receivingBatches?: ReceivingBatch[];
     ownerAlerts?: OwnerAlert[];
   }) => void;
@@ -293,6 +371,7 @@ export const useErpStore = create<ErpState>()(
     (set, get) => ({
       warehouses: INITIAL_WAREHOUSES,
       brands: INITIAL_BRANDS,
+      brandConfigs: INITIAL_BRAND_CONFIGS,
       products: INITIAL_PRODUCTS,
       customers: INITIAL_CUSTOMERS,
       suppliers: INITIAL_SUPPLIERS,
@@ -302,21 +381,27 @@ export const useErpStore = create<ErpState>()(
       ledgerEntries: INITIAL_LEDGER_ENTRIES,
       expenses: INITIAL_EXPENSES,
       approvals: INITIAL_APPROVALS,
+      registeredDevices: INITIAL_DEVICES,
+      currentDeviceId: INITIAL_DEVICES[0].id,
+      profileVisibility: DEFAULT_PROFILE_VISIBILITY,
+      localProfilePassHashes: { admin_1: '', admin_2: '', accountant: '' },
+      authenticatedLocally: true,
       openingCash: 185000,
       openingBank: 420000,
       openingPayable: 115000,
       startDate: '2026-11-01',
-      operatorRole: 'owner',
+      operatorRole: 'admin_1',
       deviceName: getRegisteredDeviceName(),
       ownerAlerts: [],
       pendingSyncCount: 0,
       lastBackupAt: null,
 
       setOperatorRole: (role) => {
-        set({ operatorRole: role });
+        const normalized = normalizeOperatorRole(role);
+        set({ operatorRole: normalized });
         broadcastSecurityEvent({
           type: 'ROLE_CHANGED',
-          role,
+          role: normalized,
           deviceName: get().deviceName,
           ts: Date.now(),
         });
@@ -324,7 +409,224 @@ export const useErpStore = create<ErpState>()(
 
       setDeviceName: (name) => {
         const clean = setRegisteredDeviceName(name);
-        set({ deviceName: clean });
+        set((s) => ({
+          deviceName: clean,
+          registeredDevices: s.registeredDevices.map((d) =>
+            d.id === s.currentDeviceId ? { ...d, deviceName: clean } : d
+          ),
+        }));
+      },
+
+      verifyAdmin1Password: async (password) => {
+        const storedHash = get().localProfilePassHashes.admin_1;
+        if (!storedHash) {
+          return password === DEFAULT_PROFILE_PASSWORDS.admin_1;
+        }
+        const candidate = await hashProfilePassword(password);
+        return candidate === storedHash;
+      },
+
+      authenticateLocalProfile: async (role, password) => {
+        const normalized = normalizeOperatorRole(role);
+        const storedHash = get().localProfilePassHashes[normalized];
+        const ok = storedHash
+          ? (await hashProfilePassword(password)) === storedHash
+          : password === DEFAULT_PROFILE_PASSWORDS[normalized];
+        if (!ok) {
+          return { ok: false, error: 'Incorrect password for selected profile.' };
+        }
+        set({ operatorRole: normalized, authenticatedLocally: true });
+        broadcastSecurityEvent({
+          type: 'ROLE_CHANGED',
+          role: normalized,
+          deviceName: get().deviceName,
+          ts: Date.now(),
+        });
+        return { ok: true, message: `Signed in as ${normalized.replace('_', ' ').toUpperCase()}` };
+      },
+
+      signOutLocalProfile: () => {
+        set({ authenticatedLocally: false });
+        broadcastSecurityEvent({
+          type: 'SESSION_REVOKED',
+          reason: 'Operator signed out',
+          ts: Date.now(),
+        });
+      },
+
+      changeProfilePassword: async (targetRole, admin1Password, newPassword) => {
+        if (!canEditRecords(get().operatorRole)) {
+          return { ok: false, error: ADMIN1_EDIT_ONLY_ERR };
+        }
+        if (newPassword.trim().length < 6) {
+          return { ok: false, error: 'New password must be at least 6 characters.' };
+        }
+        const valid = await get().verifyAdmin1Password(admin1Password);
+        if (!valid) {
+          return { ok: false, error: 'Current ADMIN 1 password is incorrect.' };
+        }
+        const hashed = await hashProfilePassword(newPassword.trim());
+        set((s) => ({
+          localProfilePassHashes: {
+            ...s.localProfilePassHashes,
+            [targetRole]: hashed,
+          },
+        }));
+        return {
+          ok: true,
+          message: `Updated login password for ${targetRole.replace('_', ' ').toUpperCase()}`,
+        };
+      },
+
+      updateProfileVisibility: (targetRole, config) => {
+        if (!canEditRecords(get().operatorRole)) {
+          return { ok: false, error: ADMIN1_EDIT_ONLY_ERR };
+        }
+        set((s) => ({
+          profileVisibility: {
+            ...s.profileVisibility,
+            [targetRole]: config,
+          },
+        }));
+        void enqueueSyncMutation('PROFILE_PERMISSIONS', `Update ${targetRole} visibility`, {
+          role: targetRole,
+          ...config,
+        }).then((count) => set({ pendingSyncCount: count }));
+        return {
+          ok: true,
+          message: `Updated visibility permissions for ${targetRole === 'admin_2' ? 'ADMIN 2' : 'Accountant'}`,
+        };
+      },
+
+      ensureCurrentDeviceRegistered: () => {
+        const s = get();
+        const nowIso = new Date().toISOString();
+        const existing = s.registeredDevices.find(
+          (d) =>
+            d.id === s.currentDeviceId ||
+            d.fingerprint === currentFp.fingerprint ||
+            d.deviceName.toLowerCase() === s.deviceName.toLowerCase()
+        );
+        if (existing) {
+          set({
+            currentDeviceId: existing.id,
+            registeredDevices: s.registeredDevices.map((d) =>
+              d.id === existing.id ? { ...d, lastSeenAt: nowIso } : d
+            ),
+          });
+          return;
+        }
+        const pendingDevice: RegisteredDevice = {
+          id: currentFp.id,
+          deviceName: s.deviceName,
+          fingerprint: currentFp.fingerprint,
+          browserInfo: currentFp.browserInfo,
+          requestedRole: s.operatorRole,
+          requestedBy: 'New System Terminal',
+          requestedAt: nowIso,
+          lastSeenAt: nowIso,
+          status: 'pending',
+        };
+        set({
+          currentDeviceId: pendingDevice.id,
+          registeredDevices: [pendingDevice, ...s.registeredDevices],
+        });
+      },
+
+      requestNewDeviceAccess: (raw) => {
+        const parsed = RequestDeviceAccessSchema.safeParse({
+          ...raw,
+          fingerprint: currentFp.fingerprint,
+          browserInfo: currentFp.browserInfo,
+        });
+        if (!parsed.success) {
+          return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid device details' };
+        }
+        const nowIso = new Date().toISOString();
+        const newDev: RegisteredDevice = {
+          id: `dev-${Date.now().toString(36)}`,
+          deviceName: parsed.data.deviceName,
+          fingerprint: parsed.data.fingerprint,
+          browserInfo: parsed.data.browserInfo,
+          requestedRole: parsed.data.requestedRole,
+          requestedBy: parsed.data.requestedBy,
+          requestedAt: nowIso,
+          lastSeenAt: nowIso,
+          status: 'pending',
+        };
+        set((s) => ({
+          currentDeviceId: newDev.id,
+          deviceName: parsed.data.deviceName,
+          registeredDevices: [newDev, ...s.registeredDevices],
+          ownerAlerts: [
+            createAlertEntry({
+              deviceName: parsed.data.deviceName,
+              actorRole: parsed.data.requestedRole,
+              severity: 'warning',
+              category: 'approval',
+              title: `New device awaiting ADMIN 1 approval`,
+              detail: `${parsed.data.deviceName} (${parsed.data.requestedBy})`,
+              refId: newDev.id,
+            }),
+            ...s.ownerAlerts,
+          ].slice(0, 60),
+        }));
+        void enqueueSyncMutation('DEVICE_REQUEST', `Device request ${parsed.data.deviceName}`, {
+          ...newDev,
+        }).then((count) => set({ pendingSyncCount: count }));
+        return {
+          ok: true,
+          message: `Device "${parsed.data.deviceName}" submitted for ADMIN 1 approval`,
+        };
+      },
+
+      decideDeviceAccess: async (deviceId, status, admin1Password) => {
+        if (!canApproveDevices(get().operatorRole)) {
+          return { ok: false, error: ADMIN1_EDIT_ONLY_ERR };
+        }
+        const parsed = DecideDeviceSchema.safeParse({ status, adminPassword: admin1Password });
+        if (!parsed.success) {
+          return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid approval input' };
+        }
+        const valid = await get().verifyAdmin1Password(admin1Password);
+        if (!valid) {
+          return { ok: false, error: 'Incorrect ADMIN 1 password — device decision blocked.' };
+        }
+        const target = get().registeredDevices.find((d) => d.id === deviceId);
+        if (!target) return { ok: false, error: 'Device not found' };
+
+        const today = getKarachiTodayIso();
+        set((s) => ({
+          registeredDevices: s.registeredDevices.map((d) =>
+            d.id === deviceId
+              ? {
+                  ...d,
+                  status,
+                  approvedBy: 'ADMIN 1 (Main)',
+                  approvedAt: today,
+                }
+              : d
+          ),
+          ownerAlerts: [
+            createAlertEntry({
+              deviceName: s.deviceName,
+              actorRole: s.operatorRole,
+              severity: status === 'active' ? 'info' : 'warning',
+              category: 'approval',
+              title: `Device ${status === 'active' ? 'Approved' : 'Revoked'} · ${target.deviceName}`,
+              detail: `Authorized by ADMIN 1 (${today})`,
+              refId: target.id,
+            }),
+            ...s.ownerAlerts,
+          ].slice(0, 60),
+        }));
+        return {
+          ok: true,
+          message:
+            status === 'active'
+              ? `Approved device "${target.deviceName}"`
+              : `Revoked access for "${target.deviceName}"`,
+        };
       },
 
       markAlertRead: (id) =>
@@ -349,9 +651,6 @@ export const useErpStore = create<ErpState>()(
       },
 
       addWarehouse: (raw) => {
-        if (get().operatorRole === 'cashier') {
-          return { ok: false, error: CASHIER_READ_ONLY_ERR };
-        }
         const parsed = CreateWarehouseSchema.safeParse(raw);
         if (!parsed.success) {
           return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid warehouse details' };
@@ -404,28 +703,38 @@ export const useErpStore = create<ErpState>()(
         return { ok: true, message: `Added warehouse ${newWh.code} · ${newWh.name}` };
       },
 
-      addBrand: (rawName) => {
-        if (get().operatorRole === 'cashier') {
-          return { ok: false, error: CASHIER_READ_ONLY_ERR };
-        }
-        const parsed = CreateBrandSchema.safeParse({ name: rawName });
+      addBrand: (rawInput) => {
+        const payload = typeof rawInput === 'string' ? { name: rawInput } : rawInput;
+        const parsed = CreateBrandSchema.safeParse(payload);
         if (!parsed.success) {
-          return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid brand name' };
+          return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid brand details' };
         }
         const clean = parsed.data.name;
         if (get().brands.some((b) => b.toLowerCase() === clean.toLowerCase())) {
           return { ok: false, error: `Brand "${clean}" already exists` };
         }
-        set((s) => ({ brands: [...s.brands, clean].sort() }));
-        void enqueueSyncMutation('ADD_BRAND', `Add brand ${clean}`, { name: clean }).then(
+        const minRows = Math.min(parsed.data.minRows, parsed.data.maxRows);
+        const maxRows = Math.max(parsed.data.minRows, parsed.data.maxRows);
+        const brandMeta: BrandMeta = {
+          name: clean,
+          finTypes: parsed.data.finTypes,
+          minRows,
+          maxRows,
+          sizes: parsed.data.sizes,
+        };
+        set((s) => ({
+          brands: [...s.brands, clean].sort(),
+          brandConfigs: { ...s.brandConfigs, [clean]: brandMeta },
+        }));
+        void enqueueSyncMutation('ADD_BRAND', `Add brand ${clean}`, { ...brandMeta }).then(
           (count) => set({ pendingSyncCount: count })
         );
         return { ok: true, message: `Added brand "${clean}"` };
       },
 
       updateProductPricing: (raw) => {
-        if (get().operatorRole === 'cashier') {
-          return { ok: false, error: CASHIER_READ_ONLY_ERR };
+        if (!canEditRecords(get().operatorRole)) {
+          return { ok: false, error: ADMIN1_EDIT_ONLY_ERR };
         }
         const parsed = UpdateProductPricingSchema.safeParse(raw);
         if (!parsed.success) {
@@ -461,33 +770,13 @@ export const useErpStore = create<ErpState>()(
         };
       },
 
-      bulkUpdateProductPricing: (rawUpdates, reason) => {
+      bulkUpdateProductPricing: (rawUpdates) => {
+        if (!canEditRecords(get().operatorRole)) {
+          return { ok: false, error: ADMIN1_EDIT_ONLY_ERR };
+        }
         const parsed = BulkUpdatePricingSchema.safeParse(rawUpdates);
         if (!parsed.success) {
           return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid bulk rate update' };
-        }
-        const state = get();
-        if (state.operatorRole === 'cashier') {
-          let queued = 0;
-          for (const u of parsed.data) {
-            const p = state.products.find((x) => x.id === u.productId);
-            if (!p) continue;
-            if (p.sellPrice === u.sellPrice && p.avgCost === u.avgCost) continue;
-            const res = get().requestPriceChangeApproval({
-              productId: u.productId,
-              requestedCost: p.avgCost,
-              requestedSellPrice: u.sellPrice,
-              reason: reason?.trim() || 'Bulk counter rate update request from Cashier',
-              requestedBy: state.deviceName,
-            });
-            if (res.ok) queued += 1;
-          }
-          return queued > 0
-            ? {
-                ok: true,
-                message: `Submitted ${queued} rate change request(s) for Admin approval`,
-              }
-            : { ok: false, error: 'No rate changes detected to submit' };
         }
 
         const byId = new Map(parsed.data.map((u) => [u.productId, u]));
@@ -544,9 +833,6 @@ export const useErpStore = create<ErpState>()(
       },
 
       addProduct: (raw) => {
-        if (get().operatorRole === 'cashier') {
-          return { ok: false, error: CASHIER_READ_ONLY_ERR };
-        }
         const parsed = CreateProductSchema.safeParse(raw);
         if (!parsed.success) {
           return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid product details' };
@@ -604,9 +890,6 @@ export const useErpStore = create<ErpState>()(
       },
 
       addStockIntake: (raw) => {
-        if (get().operatorRole === 'cashier') {
-          return { ok: false, error: CASHIER_READ_ONLY_ERR };
-        }
         const parsed = StockIntakeSchema.safeParse(raw);
         if (!parsed.success) {
           return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid stock intake' };
@@ -662,9 +945,6 @@ export const useErpStore = create<ErpState>()(
       },
 
       receiveBatchInvoice: (raw) => {
-        if (get().operatorRole === 'cashier') {
-          return { ok: false, error: CASHIER_READ_ONLY_ERR };
-        }
         const parsed = CreateReceivingBatchSchema.safeParse(raw);
         if (!parsed.success) {
           return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid receiving batch' };
@@ -757,9 +1037,6 @@ export const useErpStore = create<ErpState>()(
       },
 
       transferStock: (raw) => {
-        if (get().operatorRole === 'cashier') {
-          return { ok: false, error: CASHIER_READ_ONLY_ERR };
-        }
         const parsed = TransferStockSchema.safeParse(raw);
         if (!parsed.success) {
           return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid transfer' };
@@ -816,14 +1093,11 @@ export const useErpStore = create<ErpState>()(
       },
 
       processInvoiceReturn: (raw) => {
-        if (get().operatorRole === 'cashier') {
-          return { ok: false, error: CASHIER_READ_ONLY_ERR };
-        }
         const parsed = ProcessReturnSchema.safeParse(raw);
         if (!parsed.success) {
           return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid return request' };
         }
-        const { invoiceId, productId, godam, qty, reason, isLeak } = parsed.data;
+        const { invoiceId, productId, godam, qty, returnUnitAmount, reason, isLeak } = parsed.data;
         const state = get();
         const inv = state.invoices.find((i) => i.id === invoiceId);
         if (!inv) return { ok: false, error: 'Invoice not found' };
@@ -833,8 +1107,20 @@ export const useErpStore = create<ErpState>()(
           return { ok: false, error: `Cannot return ${qty} pcs; only ${origLine.qty} pcs billed.` };
         }
 
-        const refundAmount = Math.round((origLine.lineTotal / origLine.qty) * qty);
         const origProd = state.products.find((p) => p.id === productId);
+        const avgSellPrice = origProd
+          ? getProductAvgSellingPrice(state.invoices, origProd)
+          : origLine.sellRate;
+        const matchesInvoiceRate = Math.abs(returnUnitAmount - origLine.sellRate) <= 1;
+        const matchesAvgRate = Math.abs(returnUnitAmount - avgSellPrice) <= 1;
+        if (!matchesInvoiceRate && !matchesAvgRate) {
+          return {
+            ok: false,
+            error: `Recheck amount: Rs ${returnUnitAmount.toLocaleString()} does not match invoice rate (Rs ${origLine.sellRate.toLocaleString()}) or avg selling price (Rs ${avgSellPrice.toLocaleString()}).`,
+          };
+        }
+
+        const refundAmount = Math.round(returnUnitAmount * qty);
         let nextProducts = state.products;
 
         if (isLeak && origProd && !/\bleak\b/i.test(origProd.name)) {
@@ -902,11 +1188,11 @@ export const useErpStore = create<ErpState>()(
           partyId: inv.customerId,
           partyName: inv.customerName,
           partyType: inv.isWalking ? 'Walking' : 'Customer',
-          entryType: 'Payment',
+          entryType: 'Return',
           method: 'Ledger',
           debit: 0,
           credit: refundAmount,
-          note: `Return (${isLeak ? 'Leak' : 'Fresh'}) ${inv.id} · ${origLine.brand} ${origLine.productName} (${qty} pcs): ${reason}`,
+          note: `Return (${isLeak ? 'Leak' : 'Fresh'}) ${inv.id} · ${origLine.brand} ${origLine.productName} (${qty} pcs @ Rs ${returnUnitAmount.toLocaleString()}): ${reason}`,
         };
 
         set({
@@ -932,14 +1218,12 @@ export const useErpStore = create<ErpState>()(
       },
 
       createInvoice: (raw) => {
-        if (get().operatorRole === 'cashier') {
-          return { ok: false, error: CASHIER_READ_ONLY_ERR };
-        }
         const parsed = CreateInvoiceSchema.safeParse(raw);
         if (!parsed.success) {
           return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid invoice data' };
         }
-        const { customerId, paymentMethod, paidAmount, date, dueDate, lines } = parsed.data;
+        const { customerId, walkInName, comment, paymentMethod, paidAmount, date, dueDate, lines } =
+          parsed.data;
         const state = get();
         const customer = state.customers.find((c) => c.id === customerId);
         if (!customer) return { ok: false, error: 'Customer not found' };
@@ -1023,12 +1307,16 @@ export const useErpStore = create<ErpState>()(
           'INV',
           1044
         );
+        const cleanWalkIn = customer.isWalking && walkInName?.trim() ? walkInName.trim() : undefined;
+        const resolvedCustomerName = cleanWalkIn ?? customer.name;
         const newInvoice: Invoice = {
           id: invoiceId,
           date,
           dueDate: paymentMethod === 'Credit' && dueDate ? dueDate : undefined,
           customerId: customer.id,
-          customerName: customer.name,
+          customerName: resolvedCustomerName,
+          walkInName: cleanWalkIn,
+          comment: comment?.trim() || undefined,
           isWalking: customer.isWalking,
           paymentMethod,
           paidAmount: effectivePaid,
@@ -1091,9 +1379,11 @@ export const useErpStore = create<ErpState>()(
 
         void enqueueSyncMutation(
           'INVOICE',
-          `${invoiceId} · ${customer.name} · Rs ${subtotal.toLocaleString()}`,
+          `${invoiceId} · ${resolvedCustomerName} · Rs ${subtotal.toLocaleString()}`,
           {
             customerId,
+            walkInName: cleanWalkIn,
+            comment: newInvoice.comment,
             paymentMethod,
             paidAmount: effectivePaid,
             date,
@@ -1130,9 +1420,6 @@ export const useErpStore = create<ErpState>()(
       },
 
       recordPayment: (raw) => {
-        if (get().operatorRole === 'cashier') {
-          return { ok: false, error: CASHIER_READ_ONLY_ERR };
-        }
         const parsed = PaymentEntrySchema.safeParse(raw);
         if (!parsed.success) {
           return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid payment' };
@@ -1179,10 +1466,55 @@ export const useErpStore = create<ErpState>()(
         };
       },
 
-      recordSupplierPayment: (raw) => {
-        if (get().operatorRole === 'cashier') {
-          return { ok: false, error: CASHIER_READ_ONLY_ERR };
+      recordLedgerAdjustment: (raw) => {
+        const parsed = LedgerAdjustmentSchema.safeParse(raw);
+        if (!parsed.success) {
+          return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid ledger adjustment' };
         }
+        const { customerId, entryType, amount, method, date, note } = parsed.data;
+        const customer = get().customers.find((c) => c.id === customerId);
+        if (!customer) return { ok: false, error: 'Customer not found' };
+
+        const entry: LedgerEntry = {
+          id: makeUniqueId(entryType === 'Loan' ? 'lg-loan' : 'lg-rev'),
+          date,
+          partyId: customer.id,
+          partyName: customer.name,
+          partyType: customer.isWalking ? 'Walking' : 'Customer',
+          entryType,
+          method,
+          debit: amount,
+          credit: 0,
+          note: note || `${entryType} via ${method}`,
+        };
+
+        set((s) => ({
+          ledgerEntries: [entry, ...s.ledgerEntries],
+          ownerAlerts: [
+            createAlertEntry({
+              deviceName: s.deviceName,
+              actorRole: s.operatorRole,
+              severity: 'warning',
+              title: `${entryType} · ${customer.name}`,
+              detail: `Rs ${amount.toLocaleString()} paid out via ${method} (added to khata)`,
+              refId: entry.id,
+            }),
+            ...s.ownerAlerts,
+          ].slice(0, 60),
+        }));
+        void enqueueSyncMutation(
+          'LEDGER_ADJUSTMENT',
+          `${customer.name} ${entryType} Rs ${amount.toLocaleString()}`,
+          { customerId, entryType, amount, method, date, note }
+        ).then((count) => set({ pendingSyncCount: count }));
+
+        return {
+          ok: true,
+          message: `Recorded ${entryType} of Rs ${amount.toLocaleString()} (${method}) for ${customer.name}`,
+        };
+      },
+
+      recordSupplierPayment: (raw) => {
         const parsed = SupplierPaymentSchema.safeParse(raw);
         if (!parsed.success) {
           return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid supplier payment' };
@@ -1228,9 +1560,6 @@ export const useErpStore = create<ErpState>()(
       },
 
       recordExpense: (raw) => {
-        if (get().operatorRole === 'cashier') {
-          return { ok: false, error: CASHIER_READ_ONLY_ERR };
-        }
         const parsed = ExpenseEntrySchema.safeParse(raw);
         if (!parsed.success) {
           return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid expense' };
@@ -1267,9 +1596,6 @@ export const useErpStore = create<ErpState>()(
       },
 
       recordShiftClosing: (raw) => {
-        if (get().operatorRole === 'cashier') {
-          return { ok: false, error: CASHIER_READ_ONLY_ERR };
-        }
         const parsed = ShiftClosingSchema.safeParse(raw);
         if (!parsed.success) {
           return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid shift close entry' };
@@ -1330,8 +1656,8 @@ export const useErpStore = create<ErpState>()(
       },
 
       updateOpeningBalances: (raw) => {
-        if (get().operatorRole === 'cashier') {
-          return { ok: false, error: CASHIER_READ_ONLY_ERR };
+        if (!canEditRecords(get().operatorRole)) {
+          return { ok: false, error: ADMIN1_EDIT_ONLY_ERR };
         }
         const parsed = OpeningBalanceSchema.safeParse(raw);
         if (!parsed.success) {
@@ -1353,8 +1679,8 @@ export const useErpStore = create<ErpState>()(
       },
 
       setOpeningStockForSku: (raw) => {
-        if (get().operatorRole === 'cashier') {
-          return { ok: false, error: CASHIER_READ_ONLY_ERR };
+        if (!canEditRecords(get().operatorRole)) {
+          return { ok: false, error: ADMIN1_EDIT_ONLY_ERR };
         }
         const parsed = OpeningStockUpdateSchema.safeParse(raw);
         if (!parsed.success) {
@@ -1395,9 +1721,6 @@ export const useErpStore = create<ErpState>()(
       },
 
       addCustomer: (name, city, openingReceivable, phone) => {
-        if (get().operatorRole === 'cashier') {
-          return { ok: false, error: CASHIER_READ_ONLY_ERR };
-        }
         const cleanName = name.trim();
         const cleanCity = city.trim() || 'Local';
         if (cleanName.length < 2) {
@@ -1472,8 +1795,8 @@ export const useErpStore = create<ErpState>()(
 
       decideApproval: (id, decision) => {
         const s = get();
-        if (s.operatorRole === 'cashier') {
-          return { ok: false, error: 'Only Admin / Owner can approve or reject requests.' };
+        if (!canApproveDevices(s.operatorRole)) {
+          return { ok: false, error: ADMIN1_EDIT_ONLY_ERR };
         }
         const item = s.approvals.find((a) => a.id === id);
         if (!item) return { ok: false, error: 'Approval item not found' };
@@ -1526,8 +1849,8 @@ export const useErpStore = create<ErpState>()(
 
       undoApprovalDecision: (id) => {
         const s = get();
-        if (s.operatorRole === 'cashier') {
-          return { ok: false, error: 'Only Admin / Owner can undo approval decisions.' };
+        if (!canApproveDevices(s.operatorRole)) {
+          return { ok: false, error: ADMIN1_EDIT_ONLY_ERR };
         }
         const item = s.approvals.find((a) => a.id === id);
         if (!item || item.status === 'pending') {
@@ -1548,8 +1871,8 @@ export const useErpStore = create<ErpState>()(
       },
 
       restoreFromBackup: (payload) => {
-        if (get().operatorRole === 'cashier') {
-          return { ok: false, error: CASHIER_READ_ONLY_ERR };
+        if (!canEditRecords(get().operatorRole)) {
+          return { ok: false, error: ADMIN1_EDIT_ONLY_ERR };
         }
         set((s) => ({
           warehouses:
@@ -1592,6 +1915,15 @@ export const useErpStore = create<ErpState>()(
               : snapshot.products && snapshot.products.length > 0
                 ? [...new Set(snapshot.products.map((p) => p.brand))].sort()
                 : s.brands,
+          brandConfigs:
+            snapshot.brandConfigs && Object.keys(snapshot.brandConfigs).length > 0
+              ? snapshot.brandConfigs
+              : s.brandConfigs,
+          registeredDevices:
+            snapshot.registeredDevices && snapshot.registeredDevices.length > 0
+              ? snapshot.registeredDevices
+              : s.registeredDevices,
+          profileVisibility: snapshot.profileVisibility ?? s.profileVisibility,
           products: snapshot.products && snapshot.products.length > 0 ? snapshot.products : s.products,
           customers: snapshot.customers && snapshot.customers.length > 0 ? snapshot.customers : s.customers,
           suppliers: snapshot.suppliers && snapshot.suppliers.length > 0 ? snapshot.suppliers : s.suppliers,
@@ -1618,10 +1950,11 @@ export const useErpStore = create<ErpState>()(
         })),
 
       resetDemoData: () => {
-        if (get().operatorRole === 'cashier') return;
+        if (!canEditRecords(get().operatorRole)) return;
         set({
           warehouses: INITIAL_WAREHOUSES,
           brands: INITIAL_BRANDS,
+          brandConfigs: INITIAL_BRAND_CONFIGS,
           products: INITIAL_PRODUCTS,
           customers: INITIAL_CUSTOMERS,
           suppliers: INITIAL_SUPPLIERS,
@@ -1631,6 +1964,8 @@ export const useErpStore = create<ErpState>()(
           ledgerEntries: INITIAL_LEDGER_ENTRIES,
           expenses: INITIAL_EXPENSES,
           approvals: INITIAL_APPROVALS,
+          registeredDevices: INITIAL_DEVICES,
+          profileVisibility: DEFAULT_PROFILE_VISIBILITY,
           openingCash: 185000,
           openingBank: 420000,
           openingPayable: 115000,
@@ -1641,7 +1976,25 @@ export const useErpStore = create<ErpState>()(
     }),
     {
       name: ERP_VAULT_STORAGE_KEY,
-      version: 5,
+      version: 6,
+      migrate: (persisted) => {
+        const state = persisted as Record<string, unknown> | null;
+        if (!state || typeof state !== 'object') return persisted;
+        return {
+          ...state,
+          operatorRole: normalizeOperatorRole(state.operatorRole),
+          approvals: [],
+          brandConfigs: state.brandConfigs ?? INITIAL_BRAND_CONFIGS,
+          registeredDevices: state.registeredDevices ?? INITIAL_DEVICES,
+          profileVisibility: state.profileVisibility ?? DEFAULT_PROFILE_VISIBILITY,
+          localProfilePassHashes: state.localProfilePassHashes ?? {
+            admin_1: '',
+            admin_2: '',
+            accountant: '',
+          },
+          authenticatedLocally: state.authenticatedLocally ?? true,
+        };
+      },
       storage: createJSONStorage(() => zustandIdbStorage),
     }
   )

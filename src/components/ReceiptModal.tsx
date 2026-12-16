@@ -75,6 +75,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
   invoice,
   customerPhone,
   customerCity,
+  netLedgerDue,
   onClose,
   onShowToast,
 }) => {
@@ -82,6 +83,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
   const sheetRef = useRef<HTMLDivElement>(null);
   const [downloading, setDownloading] = useState(false);
   const [layoutMode, setLayoutMode] = useState<'a4' | 'thermal' | 'parchi'>('a4');
+  const [parchiWidth, setParchiWidth] = useState<'80mm' | 'a4'>('80mm');
 
   const chunks = useMemo(() => {
     if (!invoice) return [];
@@ -158,7 +160,10 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
   };
 
   const totalPieces = invoice.lines.reduce((s, l) => s + l.qty, 0);
-  const whatsappUrl = buildWhatsAppUrl(generateInvoiceWhatsAppText(invoice), customerPhone);
+  const whatsappUrl = buildWhatsAppUrl(
+    generateInvoiceWhatsAppText(invoice, netLedgerDue),
+    customerPhone
+  );
   const parchiUrl = buildWhatsAppUrl(generatePickingSlipText(invoice, warehouses));
 
   return (
@@ -202,15 +207,24 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
               <button
                 type="button"
                 onClick={() => setLayoutMode('parchi')}
-                title="Printable loader slip (warehouse + qty only, zero prices)"
+                title="Printable loader slip (godown + qty only, zero prices)"
                 className={`px-2.5 py-0.5 rounded-full font-semibold cursor-pointer ${
                   layoutMode === 'parchi'
                     ? 'bg-[var(--brand-navy)] text-white'
                     : 'text-[var(--text-secondary)]'
                 }`}
               >
-                Godam Parchi
+                Godown Parchi
               </button>
+              {layoutMode === 'parchi' && (
+                <button
+                  type="button"
+                  onClick={() => setParchiWidth((w) => (w === '80mm' ? 'a4' : '80mm'))}
+                  className="px-2 py-0.5 rounded-full bg-[var(--accent-amber)]/20 text-[var(--text-primary)] font-semibold cursor-pointer"
+                >
+                  {parchiWidth === '80mm' ? '80mm Thermal' : 'A4 Wide'}
+                </button>
+              )}
             </div>
           </div>
 
@@ -240,11 +254,11 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
             href={parchiUrl}
             target="_blank"
             rel="noopener noreferrer"
-            title="Loader picking slip (warehouse + qty only, zero prices)"
+            title="Loader picking slip (godown + qty only, zero prices)"
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-primary)] text-[11.5px] font-semibold cursor-pointer btn-press"
           >
             <Package size={13} />
-            <span>Godam Parchi</span>
+            <span>Godown Parchi</span>
           </a>
           <button
             type="button"
@@ -280,6 +294,75 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
         {/* Printable Document Area */}
         <div className="p-3 sm:p-5 max-h-[78vh] overflow-y-auto bg-[#e5e7eb]">
           {layoutMode === 'parchi' ? (
+            parchiWidth === '80mm' ? (
+              <div
+                ref={sheetRef}
+                id="umair-receipt-sheet"
+                className="mx-auto w-[302px] bg-white text-[#111827] p-4 border border-[#d1d5db] font-mono text-[11px] space-y-2.5"
+              >
+                <div className="text-center border-b border-dashed border-[#6b7280] pb-2">
+                  <div className="font-bold text-[12px] text-[#0f2a4d]">
+                    UMAIR AUTOS &middot; GODOWN PARCHI
+                  </div>
+                  <div className="text-[9.5px] text-[#4b5563]">
+                    80mm Loader Picking Slip (Zero Prices)
+                  </div>
+                </div>
+
+                <div className="space-y-0.5 text-[10.5px] border-b border-dashed border-[#6b7280] pb-2">
+                  <div className="flex justify-between">
+                    <span>Bill #:</span>
+                    <strong>{invoice.id}</strong>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>Date:</span>
+                    <span>{invoice.date}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>Party:</span>
+                    <strong className="truncate max-w-[165px]">{invoice.customerName}</strong>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>Total Pieces:</span>
+                    <strong>{totalPieces} pcs</strong>
+                  </div>
+                </div>
+
+                <div className="space-y-2 border-b border-dashed border-[#6b7280] pb-2">
+                  {invoice.lines.map((line, i) => {
+                    const wh = warehouses.find((w) => w.id === line.godam);
+                    return (
+                      <div key={`${line.productId}-${line.godam}-${i}`} className="space-y-0.5">
+                        <div className="font-bold text-[#0f2a4d]">
+                          [{line.godam}{wh ? ` · ${wh.name}` : ''}]
+                        </div>
+                        <div className="flex justify-between gap-2 text-[10.5px]">
+                          <span className="font-semibold">
+                            {i + 1}. {line.brand} {line.productName}
+                          </span>
+                          <strong className="shrink-0">
+                            {line.unitMode === 'kg'
+                              ? `${line.qty}pc (${line.weightKg}kg)`
+                              : `${line.qty} pc`}
+                          </strong>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {invoice.comment && (
+                  <div className="text-[10px] border-b border-dashed border-[#6b7280] pb-2">
+                    <strong>Note:</strong> {invoice.comment}
+                  </div>
+                )}
+
+                <div className="flex justify-between pt-2 text-[9.5px] text-[#4b5563]">
+                  <span>Pulled: __________</span>
+                  <span>Checked: __________</span>
+                </div>
+              </div>
+            ) : (
             <div
               ref={sheetRef}
               id="umair-receipt-sheet"
@@ -288,10 +371,10 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
               <div className="flex items-start justify-between gap-2 pb-2.5 border-b-2 border-[#0f2a4d]">
                 <div>
                   <div className="text-[15px] font-extrabold text-[#0f2a4d] tracking-tight">
-                    UMAIR AUTOS — GODAM PARCHI
+                    UMAIR AUTOS — GODOWN PARCHI
                   </div>
                   <div className="text-[10.5px] font-semibold text-[#4b5563]">
-                    Loader Picking Slip · Zero Prices (Warehouse Dispatch Copy)
+                    Loader Picking Slip · Zero Prices (Godown Dispatch Copy)
                   </div>
                 </div>
                 <span className="px-2.5 py-0.5 rounded-full bg-[#fef3c7] text-[#92400e] text-[10px] font-bold uppercase">
@@ -322,7 +405,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                 <thead>
                   <tr className="bg-[#0f2a4d] text-white">
                     <th className="py-1.5 px-2 text-center w-8">#</th>
-                    <th className="py-1.5 px-2">Warehouse / Godam</th>
+                    <th className="py-1.5 px-2">Godown</th>
                     <th className="py-1.5 px-2">Item &amp; Size</th>
                     <th className="py-1.5 px-2 text-right">Pull Qty</th>
                   </tr>
@@ -358,6 +441,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                 <span>Checked By: ________________________</span>
               </div>
             </div>
+            )
           ) : layoutMode === 'thermal' ? (
             <div
               ref={sheetRef}
@@ -427,10 +511,21 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                   <span>GRAND TOTAL</span>
                   <span>Rs {invoice.subtotal.toLocaleString()}</span>
                 </div>
+                {netLedgerDue !== undefined && (
+                  <div className="flex justify-between font-bold text-[#c62828]">
+                    <span>Balance Due:</span>
+                    <span>Rs {netLedgerDue.toLocaleString()}</span>
+                  </div>
+                )}
                 <div className="flex justify-between">
                   <span>PAYMENT MODE</span>
                   <span>{invoice.paymentMethod}</span>
                 </div>
+                {invoice.comment && (
+                  <div className="pt-1 text-[10px] border-t border-dashed border-[#6b7280]">
+                    <strong>Note:</strong> {invoice.comment}
+                  </div>
+                )}
               </div>
 
               <div className="flex flex-col items-center pt-2 border-t border-dashed border-[#6b7280]">
@@ -595,9 +690,22 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                                 Rs {invoice.subtotal.toLocaleString()}
                               </span>
                             </div>
+                            {netLedgerDue !== undefined && (
+                              <div className="flex items-center justify-between w-64 text-[12px] font-bold text-[#c62828]">
+                                <span>Balance Due:</span>
+                                <span className="font-mono tabular-nums">
+                                  Rs {netLedgerDue.toLocaleString()}
+                                </span>
+                              </div>
+                            )}
                             <div className="text-[9.5px] font-semibold italic text-[#616161] uppercase">
                               Amount in Words: {amountToWordsPkr(invoice.subtotal)}
                             </div>
+                            {invoice.comment && (
+                              <div className="w-full mt-2 p-2 rounded bg-[#f9fafb] border border-[#e5e7eb] text-[10.5px] text-[#374151] text-left">
+                                <strong className="text-[#0f2a4d]">Note:</strong> {invoice.comment}
+                              </div>
+                            )}
                           </div>
                         )}
                       </div>

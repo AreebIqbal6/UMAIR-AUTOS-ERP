@@ -84,10 +84,16 @@ export const deviceTerminals = pgTable(
   {
     id: text('id').primaryKey(),
     deviceName: text('device_name').notNull(),
-    assignedRole: text('assigned_role').notNull().default('billing_clerk'),
+    assignedRole: text('assigned_role').notNull().default('accountant'),
     lastActorName: text('last_actor_name').notNull().default('System'),
     lastSeenAt: timestamp('last_seen_at').notNull().defaultNow(),
     isActive: boolean('is_active').notNull().default(true),
+    fingerprint: text('fingerprint'),
+    browserInfo: text('browser_info'),
+    status: text('status').notNull().default('active'),
+    requestedBy: text('requested_by'),
+    approvedBy: text('approved_by'),
+    approvedAt: timestamp('approved_at'),
   },
   (table) => [uniqueIndex('device_terminals_name_idx').on(table.deviceName)]
 );
@@ -131,6 +137,10 @@ export const warehouses = pgTable('warehouses', {
 export const brands = pgTable('brands', {
   id: text('id').primaryKey(),
   name: text('name').notNull().unique(),
+  finTypes: text('fin_types').notNull().default('["ZigZag"]'),
+  minRows: integer('min_rows').notNull().default(2),
+  maxRows: integer('max_rows').notNull().default(8),
+  sizes: text('sizes').notNull().default('[]'),
   createdAt: timestamp('created_at').notNull().defaultNow(),
 });
 
@@ -272,6 +282,8 @@ export const invoices = pgTable(
       .notNull()
       .references(() => customers.id),
     customerName: text('customer_name').notNull(),
+    walkInName: text('walk_in_name'),
+    comment: text('comment'),
     isWalking: boolean('is_walking').notNull().default(false),
     paymentMethod: text('payment_method').notNull(), // Cash | Bank | Credit
     paidAmount: integer('paid_amount').notNull().default(0),
@@ -402,5 +414,12 @@ export const openingSettings = pgTable('opening_settings', {
   openingBank: integer('opening_bank').notNull().default(420000),
   openingPayable: integer('opening_payable').notNull().default(115000),
   startDate: text('start_date').notNull().default('2026-11-01'),
+  updatedAt: timestamp('updated_at').notNull().defaultNow(),
+});
+
+export const profilePermissions = pgTable('profile_permissions', {
+  role: text('role').primaryKey(),
+  modulesJson: text('modules_json').notNull(),
+  canViewProfit: boolean('can_view_profit').notNull().default(false),
   updatedAt: timestamp('updated_at').notNull().defaultNow(),
 });

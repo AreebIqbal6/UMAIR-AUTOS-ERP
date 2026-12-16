@@ -11,7 +11,7 @@ import {
   SlidersHorizontal,
   UploadSimple,
 } from '@phosphor-icons/react';
-import { GodamId, OPERATOR_ROLES, OperatorRole } from '../schemas/erpSchemas';
+import { canEditRecords, GodamId, OPERATOR_ROLES, OperatorRole, ROLE_LABELS } from '../schemas/erpSchemas';
 import { useErpStore } from '../store/useErpStore';
 import { fetchApiHealth } from '../lib/apiClient';
 import { clearSyncQueue } from '../utils/safeSync';
@@ -90,7 +90,7 @@ export const SetupOpeningView: React.FC<{
     void getBackupSnapshots().then(setSnapshots);
   }, [refreshSyncCount, lastBackupAt]);
 
-  const isCashier = operatorRole === 'cashier';
+  const canEdit = canEditRecords(operatorRole);
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
@@ -105,10 +105,10 @@ export const SetupOpeningView: React.FC<{
 
   return (
     <div className="space-y-4">
-      {isCashier && (
+      {!canEdit && (
         <div className="cadra-card px-4 py-2.5 flex items-center gap-2 bg-[var(--accent-amber)]/10 border border-[var(--accent-amber)]/30 text-[12px] font-medium text-[var(--text-primary)]">
           <span>
-            Cashier View-Only Mode — Opening balances, stock overrides, backup exports &amp; shop resets are restricted to Admin / Owner.
+            View-Only Setup — Only ADMIN 1 (Main) can modify opening balances, stock valuation, or restore/reset data.
           </span>
         </div>
       )}
@@ -174,7 +174,7 @@ export const SetupOpeningView: React.FC<{
 
         <button
           type="submit"
-          disabled={isCashier}
+          disabled={!canEdit}
           className="px-5 py-2 rounded-full bg-[var(--brand-crimson)] hover:bg-[var(--brand-crimson-hover)] disabled:opacity-45 disabled:cursor-not-allowed text-white text-[12.5px] font-semibold cursor-pointer btn-press shadow-xs"
         >
           Save Opening Balances
@@ -194,13 +194,13 @@ export const SetupOpeningView: React.FC<{
                 onChange={(e) => {
                   const next = e.target.value as OperatorRole;
                   setOperatorRole(next);
-                  onShowToast(`Active operator role switched to ${next.replace('_', ' ')}`);
+                  onShowToast(`Active operator role switched to ${ROLE_LABELS[next]}`);
                 }}
                 className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[12.5px] font-medium disabled:opacity-65 disabled:cursor-not-allowed"
               >
                 {OPERATOR_ROLES.map((r) => (
                   <option key={r} value={r}>
-                    {r.replace('_', ' ').toUpperCase()}
+                    {ROLE_LABELS[r]}
                   </option>
                 ))}
               </select>
@@ -222,7 +222,7 @@ export const SetupOpeningView: React.FC<{
                   aria-label="Registered Terminal Device Name"
                   value={terminalInput}
                   onChange={(e) => setTerminalInput(e.target.value)}
-                  placeholder="e.g. Counter PC-1 / Godam Tablet"
+                  placeholder="e.g. Counter PC-1 / Godown Tablet"
                   className="w-full pl-8 pr-2.5 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[12px]"
                 />
               </div>
@@ -242,7 +242,7 @@ export const SetupOpeningView: React.FC<{
           <div className="pt-3 border-t border-[var(--border-subtle)] space-y-2.5">
             <div className="inline-flex items-center gap-2 text-[13.5px] font-bold maxim-bar text-[var(--text-primary)]">
               <Package size={15} />
-              <span>Initial Stock Valuation Handover (Per SKU &amp; Godam)</span>
+              <span>Initial Stock Valuation Handover (Per SKU &amp; Godown)</span>
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[12px]">
               <select
@@ -312,6 +312,7 @@ export const SetupOpeningView: React.FC<{
               </label>
               <button
                 type="button"
+                disabled={!canEdit}
                 onClick={() => {
                   const res = setOpeningStockForSku({
                     productId: openingProdId,
@@ -321,7 +322,7 @@ export const SetupOpeningView: React.FC<{
                   });
                   onShowToast(res.ok ? res.message : res.error);
                 }}
-                className="col-span-2 px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-strong)] text-[12px] font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-surface-muted)] cursor-pointer btn-press"
+                className="col-span-2 px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-strong)] text-[12px] font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-surface-muted)] cursor-pointer btn-press disabled:opacity-45 disabled:cursor-not-allowed"
               >
                 Set SKU Opening Stock
               </button>
@@ -423,7 +424,7 @@ export const SetupOpeningView: React.FC<{
               </>
             )}
 
-            {!isCashier && (
+            {canEdit && (
             <button
               type="button"
               onClick={() => {
@@ -469,7 +470,7 @@ export const SetupOpeningView: React.FC<{
                 onShowToast(res.ok ? res.message : res.error);
               }}
             />
-            {!isCashier && (
+            {canEdit && (
             <button
               type="button"
               onClick={() => restoreInputRef.current?.click()}
@@ -530,7 +531,7 @@ export const SetupOpeningView: React.FC<{
           )}
         </div>
 
-        {!isCashier && (
+        {canEdit && (
         <button
           type="button"
           onClick={() => {

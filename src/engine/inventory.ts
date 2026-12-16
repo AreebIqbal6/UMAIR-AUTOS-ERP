@@ -248,7 +248,8 @@ export function pickBestGodam(
 export function normalizeSearchText(raw: string): string {
   return raw
     .toLowerCase()
-    .replace(/[*×xX/"'`.,()+]+/g, ' ')
+    .replace(/(\d)\s*[*×xX]\s*(\d)/g, '$1 $2')
+    .replace(/[*,×/"'`.,()+]+/g, ' ')
     .replace(/-/g, '')
     .replace(/\b(\d+)\s+row\b/g, '$1r')
     .replace(/\b(\d+)\s+rows\b/g, '$1r')
@@ -283,9 +284,39 @@ export function matchesProductQuery(
   const normTokens = normalizeSearchText(q).split(' ').filter(Boolean);
   if (normTokens.length === 0) return true;
 
+  // Support shorthand like "26,5" -> size 26 + 5R (or 26x25 / 26 5)
+  if (
+    normTokens.length === 2 &&
+    /^\d{2}$/.test(normTokens[0]) &&
+    /^[2-8]$/.test(normTokens[1])
+  ) {
+    const dimPrefix = normTokens[0];
+    const rowDigit = `${normTokens[1]}r`;
+    const hasDimAndRow = normHay.includes(dimPrefix) && normHay.includes(rowDigit);
+    const hasBothNums = normHay.includes(dimPrefix) && normHay.includes(normTokens[1]);
+    if (hasDimAndRow || hasBothNums) return true;
+  }
+
   return normTokens.every(
     (tok) => normHay.includes(tok) || compactDimHay.includes(tok)
   );
+}
+
+export function getProductAvgSellingPrice(
+  invoices: readonly Invoice[],
+  product: Product
+): number {
+  let totalAmt = 0;
+  let totalQty = 0;
+  for (const inv of invoices) {
+    for (const l of inv.lines) {
+      if (l.productId === product.id && l.qty > 0) {
+        totalAmt += l.sellRate * l.qty;
+        totalQty += l.qty;
+      }
+    }
+  }
+  return totalQty > 0 ? Math.round(totalAmt / totalQty) : product.sellPrice;
 }
 
 export function getCustomerLastRate(

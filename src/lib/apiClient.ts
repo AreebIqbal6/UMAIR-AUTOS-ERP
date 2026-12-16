@@ -82,7 +82,11 @@ export async function postErpMutation(
     | '/api/erp/products'
     | '/api/erp/pricing'
     | '/api/erp/receiving-batches'
-    | '/api/erp/approvals',
+    | '/api/erp/approvals'
+    | '/api/erp/ledger-adjustments'
+    | '/api/erp/returns'
+    | '/api/erp/devices/request'
+    | '/api/erp/permissions',
   payload: Record<string, unknown>,
   idempotencyKey?: string
 ): Promise<{ ok: boolean; status: number }> {
