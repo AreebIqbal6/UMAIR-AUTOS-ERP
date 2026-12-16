@@ -1,9 +1,9 @@
 import type { Context, Next } from 'hono';
-import { getAuth } from '../../db/auth';
-import { isDatabaseConfigured, type ErpDatabase } from '../../db/index';
-import { deviceTerminals, ownerAlerts } from '../../db/schema';
-import type { AlertCategory, AlertSeverity, OperatorRole } from '../../schemas/erpSchemas';
-import { normalizeOperatorRole } from '../../schemas/erpSchemas';
+import { getAuth } from '../../db/auth.js';
+import { isDatabaseConfigured, type ErpDatabase } from '../../db/index.js';
+import { deviceTerminals, ownerAlerts } from '../../db/schema.js';
+import type { AlertCategory, AlertSeverity, OperatorRole } from '../../schemas/erpSchemas.js';
+import { normalizeOperatorRole } from '../../schemas/erpSchemas.js';
 
 export interface RequestActorContext {
   userId: string;

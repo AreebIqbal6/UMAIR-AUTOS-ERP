@@ -1,4 +1,4 @@
-import { BrandMeta, GodamId, Product, ProductCategory, Warehouse } from '../schemas/erpSchemas';
+import { BrandMeta, GodamId, Product, ProductCategory, Warehouse } from '../schemas/erpSchemas.js';
 
 export const INITIAL_WAREHOUSES: Warehouse[] = [
   {

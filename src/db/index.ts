@@ -1,6 +1,6 @@
 import { Pool } from '@neondatabase/serverless';
 import { drizzle, type NeonDatabase } from 'drizzle-orm/neon-serverless';
-import * as schema from './schema';
+import * as schema from './schema.js';
 
 export type ErpDatabase = NeonDatabase<typeof schema>;
 

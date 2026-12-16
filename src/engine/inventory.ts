@@ -6,7 +6,7 @@ import {
   Product,
   ProductCategory,
   Warehouse,
-} from '../schemas/erpSchemas';
+} from '../schemas/erpSchemas.js';
 
 export function getTotalStock(product: Product): number {
   return Object.values(product.stockByGodam).reduce((sum, q) => sum + (Number(q) || 0), 0);

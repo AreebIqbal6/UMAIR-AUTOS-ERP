@@ -1,4 +1,4 @@
-import { UnitMode } from '../schemas/erpSchemas';
+import { UnitMode } from '../schemas/erpSchemas.js';
 
 /**
  * Calculates the moving weighted average unit cost when new stock is received.

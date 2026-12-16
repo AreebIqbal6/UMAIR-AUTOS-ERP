@@ -4,10 +4,10 @@ import {
   Invoice,
   LedgerEntry,
   Product,
-} from '../schemas/erpSchemas';
-import { getStockValuation } from './inventory';
-import { computeCustomerBalance } from './ledger';
-import { getKarachiTodayIso } from '../utils/date';
+} from '../schemas/erpSchemas.js';
+import { getStockValuation } from './inventory.js';
+import { computeCustomerBalance } from './ledger.js';
+import { getKarachiTodayIso } from '../utils/date.js';
 
 export interface CustomerProfitRow {
   customerId: string;

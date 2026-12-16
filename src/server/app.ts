@@ -4,8 +4,8 @@ import { bodyLimit } from 'hono/body-limit';
 import { cors } from 'hono/cors';
 import { eq } from 'drizzle-orm';
 import type { z } from 'zod';
-import { getDb, isDatabaseConfigured } from '../db/index';
-import { getAuth } from '../db/auth';
+import { getDb, isDatabaseConfigured } from '../db/index.js';
+import { getAuth } from '../db/auth.js';
 import {
   approvals,
   brands,
@@ -20,9 +20,9 @@ import {
   profilePermissions,
   shifts,
   warehouses,
-} from '../db/schema';
-import { computeCashDrawerSummary } from '../engine/ledger';
-import { generateSmartSku } from '../data/inventoryCatalog';
+} from '../db/schema.js';
+import { computeCashDrawerSummary } from '../engine/ledger.js';
+import { generateSmartSku } from '../data/inventoryCatalog.js';
 import {
   BulkUpdatePricingSchema,
   CreateApprovalSchema,
@@ -44,14 +44,14 @@ import {
   ShiftClosingSchema,
   StockIntakeSchema,
   TransferStockSchema,
-} from '../schemas/erpSchemas';
-import { getKarachiTodayIso } from '../utils/date';
+} from '../schemas/erpSchemas.js';
+import { getKarachiTodayIso } from '../utils/date.js';
 import {
   emitOwnerAlert,
   type RequestActorContext,
   requireAuthenticatedOperator,
   requireRoles,
-} from './middleware/deviceContext';
+} from './middleware/deviceContext.js';
 import {
   fetchBootstrapSnapshot,
   txAddStockIntake,
@@ -61,7 +61,7 @@ import {
   txReceiveBatchInvoice,
   txScanOverdueInvoices,
   txTransferGodam,
-} from './services/erpTransactions';
+} from './services/erpTransactions.js';
 
 type AppVariables = {
   actor: RequestActorContext;

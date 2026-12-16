@@ -1,7 +1,7 @@
 import { betterAuth } from 'better-auth';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
-import { getDb } from './index';
-import * as schema from './schema';
+import { getDb } from './index.js';
+import * as schema from './schema.js';
 
 let cachedAuth: ReturnType<typeof createAuthInstance> | null = null;
 

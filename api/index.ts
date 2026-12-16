@@ -1,5 +1,5 @@
 import { handle } from 'hono/vercel';
-import { erpApp } from '../src/server/app';
+import { erpApp } from '../src/server/app.js';
 
 const handler = handle(erpApp);
 

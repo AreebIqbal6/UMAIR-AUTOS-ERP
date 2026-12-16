@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { desc, eq, sql } from 'drizzle-orm';
-import type { ErpDatabase } from '../../db/index';
+import type { ErpDatabase } from '../../db/index.js';
 import {
   approvals,
   brands,
@@ -21,11 +21,11 @@ import {
   stockBatches,
   suppliers,
   warehouses,
-} from '../../db/schema';
-import { INITIAL_WAREHOUSES } from '../../data/inventoryCatalog';
-import { computeLineAmounts, computeWeightedAverageCost } from '../../engine/costing';
-import { getProductAvgSellingPrice } from '../../engine/inventory';
-import { computeInvoiceAgingSummary } from '../../engine/analytics';
+} from '../../db/schema.js';
+import { INITIAL_WAREHOUSES } from '../../data/inventoryCatalog.js';
+import { computeLineAmounts, computeWeightedAverageCost } from '../../engine/costing.js';
+import { getProductAvgSellingPrice } from '../../engine/inventory.js';
+import { computeInvoiceAgingSummary } from '../../engine/analytics.js';
 import {
   BrandMeta,
   canSeeProfit,
@@ -37,8 +37,8 @@ import {
   type Product,
   ProfileModuleKey,
   ProfileVisibilityConfig,
-} from '../../schemas/erpSchemas';
-import { emitOwnerAlert } from '../middleware/deviceContext';
+} from '../../schemas/erpSchemas.js';
+import { emitOwnerAlert } from '../middleware/deviceContext.js';
 
 function makeServerId(prefix: string): string {
   return `${prefix}-${randomUUID()}`;

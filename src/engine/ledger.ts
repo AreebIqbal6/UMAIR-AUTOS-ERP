@@ -1,4 +1,4 @@
-import { Customer, ExpenseRecord, LedgerEntry } from '../schemas/erpSchemas';
+import { Customer, ExpenseRecord, LedgerEntry } from '../schemas/erpSchemas.js';
 
 export interface PartyBalance {
   partyId: string;
