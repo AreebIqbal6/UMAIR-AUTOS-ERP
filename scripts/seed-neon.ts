@@ -1,4 +1,8 @@
-import { closeDb, getDb, isDatabaseConfigured } from '../src/db/index';
+import { betterAuth } from 'better-auth';
+import { drizzleAdapter } from 'better-auth/adapters/drizzle';
+import { eq } from 'drizzle-orm';
+import { closeDb, getDb, isDatabaseConfigured, type ErpDatabase } from '../src/db/index';
+import * as schema from '../src/db/schema';
 import {
   approvals,
   brands,
@@ -17,10 +21,11 @@ import {
   shifts,
   stockBatches,
   suppliers,
+  user,
   warehouses,
 } from '../src/db/schema';
 import { INITIAL_BRAND_CONFIGS } from '../src/data/inventoryCatalog';
-import { DEFAULT_PROFILE_VISIBILITY } from '../src/schemas/erpSchemas';
+import { DEFAULT_PROFILE_VISIBILITY, PROFILE_CLOUD_EMAILS } from '../src/schemas/erpSchemas';
 import {
   INITIAL_APPROVALS,
   INITIAL_BRANDS,
@@ -50,6 +55,54 @@ async function insertInChunks<T>(
   }
 }
 
+async function seedOperatorAccounts(db: ErpDatabase): Promise<number> {
+  const seedAuth = betterAuth({
+    appName: 'Umair Autos ERP (Karachi)',
+    secret: process.env.BETTER_AUTH_SECRET || 'seed-only-temp-secret-32-chars-min',
+    database: drizzleAdapter(db, { provider: 'pg', schema }),
+    emailAndPassword: { enabled: true, disableSignUp: false },
+    user: {
+      additionalFields: {
+        role: { type: 'string', required: false, defaultValue: 'accountant', input: false },
+      },
+    },
+  });
+
+  const accounts = [
+    {
+      email: PROFILE_CLOUD_EMAILS.admin_1,
+      name: 'ADMIN 1 (Main)',
+      role: 'admin_1' as const,
+      password: process.env.SEED_ADMIN1_PASSWORD ?? 'umair123',
+    },
+    {
+      email: PROFILE_CLOUD_EMAILS.admin_2,
+      name: 'ADMIN 2',
+      role: 'admin_2' as const,
+      password: process.env.SEED_ADMIN2_PASSWORD ?? 'admin2123',
+    },
+    {
+      email: PROFILE_CLOUD_EMAILS.accountant,
+      name: 'Accountant',
+      role: 'accountant' as const,
+      password: process.env.SEED_ACCOUNTANT_PASSWORD ?? 'accounts123',
+    },
+  ];
+
+  let created = 0;
+  for (const acc of accounts) {
+    const existing = await db.select({ id: user.id }).from(user).where(eq(user.email, acc.email));
+    if (existing.length === 0) {
+      await seedAuth.api.signUpEmail({
+        body: { email: acc.email, password: acc.password, name: acc.name },
+      });
+      created += 1;
+    }
+    await db.update(user).set({ role: acc.role, name: acc.name }).where(eq(user.email, acc.email));
+  }
+  return created;
+}
+
 async function main() {
   if (!isDatabaseConfigured()) {
     console.error('DATABASE_URL (or POSTGRES_URL) is not set. Add it to .env.local or your shell environment.');
@@ -64,6 +117,9 @@ async function main() {
 
   const cleanStart = process.argv.includes('--clean-start');
   console.log(`Seeding Neon Postgres (${cleanStart ? 'clean shop start' : 'full Karachi shop catalog + ledger'})...`);
+
+  const createdAccounts = await seedOperatorAccounts(db);
+  console.log(`Operator accounts verified (newly created: ${createdAccounts}).`);
 
   await db
     .insert(warehouses)

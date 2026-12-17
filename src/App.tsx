@@ -12,8 +12,10 @@ import {
   normalizeOperatorRole,
   OPERATOR_ROLES,
   OperatorRole,
+  PROFILE_CLOUD_EMAILS,
   ROLE_LABELS,
 } from './schemas/erpSchemas';
+import { registerSyncFlushListener } from './utils/safeSync';
 import { MainNavId, TopNav } from './components/TopNav';
 import { FloatingDock } from './components/FloatingDock';
 import { MobileBottomNav } from './components/MobileBottomNav';
@@ -92,36 +94,43 @@ export function App() {
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [gateRole, setGateRole] = useState<OperatorRole>('admin_1');
   const [gatePassword, setGatePassword] = useState('');
+  const [gateBusy, setGateBusy] = useState(false);
   const [deviceUnlockPw, setDeviceUnlockPw] = useState('');
 
   useEffect(() => {
     ensureCurrentDeviceRegistered();
   }, [ensureCurrentDeviceRegistered]);
 
-  const { data: apiHealth } = useQuery({
+  const { data: apiHealth, isLoading: healthLoading } = useQuery({
     queryKey: ['api-health'],
     queryFn: fetchApiHealth,
     staleTime: 60_000,
   });
 
-  const { data: authSession, refetch: refetchAuthSession } = useQuery({
+  const isCloudMode = apiHealth?.mode === 'neon-postgres';
+
+  const {
+    data: authSession,
+    isLoading: sessionLoading,
+    refetch: refetchAuthSession,
+  } = useQuery({
     queryKey: ['auth-session'],
     queryFn: fetchAuthSession,
-    enabled: apiHealth?.mode === 'neon-postgres',
+    enabled: isCloudMode,
     staleTime: 30_000,
   });
 
   const { data: cloudSnapshot } = useQuery({
     queryKey: ['cloud-bootstrap'],
     queryFn: fetchCloudBootstrap,
-    enabled: apiHealth?.mode === 'neon-postgres' && Boolean(authSession?.email),
+    enabled: isCloudMode && Boolean(authSession?.email),
     staleTime: 60_000,
     refetchInterval: 120_000,
     refetchIntervalInBackground: false,
   });
 
   useEffect(() => {
-    if (cloudSnapshot) {
+    if (cloudSnapshot && useErpStore.getState().pendingSyncCount === 0) {
       hydrateFromCloud(cloudSnapshot as Partial<FullErpBackupPayload>);
     }
   }, [cloudSnapshot, hydrateFromCloud]);
@@ -187,13 +196,27 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    registerSyncFlushListener((res) => {
+      useErpStore.setState({ pendingSyncCount: res.remaining });
+      if (res.flushed > 0) {
+        void queryClient.invalidateQueries({ queryKey: ['cloud-bootstrap'] });
+      }
+    });
+    return () => registerSyncFlushListener(null);
+  }, [queryClient]);
+
+  useEffect(() => {
     void refreshSyncCount();
     const handleAutoSync = () => {
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
       const latestInvoices = useErpStore.getState().invoices;
       void sweepUnbackedInvoices(latestInvoices);
       if (typeof navigator === 'undefined' || navigator.onLine) {
-        void runSyncFlush();
+        void runSyncFlush().then((res) => {
+          if (res.flushed > 0) {
+            void queryClient.invalidateQueries({ queryKey: ['cloud-bootstrap'] });
+          }
+        });
       }
     };
     handleAutoSync();
@@ -208,7 +231,7 @@ export function App() {
       document.removeEventListener('visibilitychange', handleVisibility);
       window.clearInterval(interval);
     };
-  }, [refreshSyncCount, runSyncFlush]);
+  }, [queryClient, refreshSyncCount, runSyncFlush]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -408,18 +431,74 @@ export function App() {
     ] satisfies { id: MainNavId; label: string; badge?: number }[]
   ).filter((m) => canSeeModule(operatorRole, m.id, profileVisibility));
 
-  if (!authenticatedLocally && !authSession?.email) {
+  if (healthLoading || (isCloudMode && sessionLoading)) {
+    return (
+      <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] flex items-center justify-center p-4">
+        <div className="cadra-card p-6 text-center space-y-2 max-w-sm w-full">
+          <img
+            src="/brand/umair-autos-logo.png"
+            alt="Umair Autos"
+            width={200}
+            height={32}
+            className="h-8 w-auto mx-auto object-contain"
+          />
+          <p className="text-[12.5px] text-[var(--text-muted)] m-0 pt-2">
+            Connecting to Umair Autos Cloud Counter...
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  const isSignedIn = isCloudMode ? Boolean(authSession?.email) : authenticatedLocally;
+  if (!isSignedIn) {
     return (
       <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] flex items-center justify-center p-4">
         <form
           onSubmit={async (e) => {
             e.preventDefault();
-            const res = await authenticateLocalProfile(gateRole, gatePassword);
-            if (res.ok) {
-              setGatePassword('');
-              toast(res.message);
-            } else {
-              toast(res.error);
+            setGateBusy(true);
+            try {
+              if (isCloudMode) {
+                const res = await fetch('/api/auth/sign-in/email', {
+                  method: 'POST',
+                  headers: {
+                    'Content-Type': 'application/json',
+                    'X-Device-Name': useErpStore.getState().deviceName,
+                  },
+                  credentials: 'include',
+                  body: JSON.stringify({
+                    email: PROFILE_CLOUD_EMAILS[gateRole],
+                    password: gatePassword,
+                  }),
+                });
+                const json = (await res.json().catch(() => ({}))) as {
+                  message?: string;
+                  error?: string;
+                };
+                if (!res.ok) {
+                  toast(json.message || json.error || 'Incorrect password for selected profile.');
+                  return;
+                }
+                useErpStore.setState({ operatorRole: gateRole, authenticatedLocally: true });
+                setGatePassword('');
+                await refetchAuthSession();
+                await queryClient.invalidateQueries({ queryKey: ['cloud-bootstrap'] });
+                void runSyncFlush();
+                toast(`Signed in to Neon Cloud as ${ROLE_LABELS[gateRole]}`);
+                return;
+              }
+              const res = await authenticateLocalProfile(gateRole, gatePassword);
+              if (res.ok) {
+                setGatePassword('');
+                toast(res.message);
+              } else {
+                toast(res.error);
+              }
+            } catch {
+              toast('Network error contacting authentication service');
+            } finally {
+              setGateBusy(false);
             }
           }}
           className="w-full max-w-md cadra-card p-6 space-y-4"
@@ -434,7 +513,9 @@ export function App() {
             />
             <h1 className="text-[18px] font-bold pt-2">Umair Autos ERP Login</h1>
             <p className="text-[12px] text-[var(--text-muted)] m-0">
-              Select your profile and enter password to open counter session
+              {isCloudMode
+                ? 'Sign in with your profile to sync live with Neon Postgres'
+                : 'Select your profile and enter password to open counter session'}
             </p>
           </div>
           <div className="grid grid-cols-3 gap-1.5">
@@ -464,9 +545,10 @@ export function App() {
           />
           <button
             type="submit"
-            className="w-full py-2.5 rounded-full bg-[var(--brand-crimson)] hover:bg-[var(--brand-crimson-hover)] text-white text-[13px] font-semibold cursor-pointer btn-press"
+            disabled={gateBusy}
+            className="w-full py-2.5 rounded-full bg-[var(--brand-crimson)] hover:bg-[var(--brand-crimson-hover)] disabled:opacity-50 text-white text-[13px] font-semibold cursor-pointer btn-press"
           >
-            Sign In as {ROLE_LABELS[gateRole]}
+            {gateBusy ? 'Signing In...' : `Sign In as ${ROLE_LABELS[gateRole]}`}
           </button>
           <Toaster position="bottom-right" theme={theme} richColors closeButton />
         </form>

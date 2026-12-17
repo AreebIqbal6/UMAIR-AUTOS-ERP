@@ -69,25 +69,8 @@ export async function fetchApiHealth(): Promise<ApiHealthStatus> {
 }
 
 export async function postErpMutation(
-  endpoint:
-    | '/api/erp/invoices'
-    | '/api/erp/intake'
-    | '/api/erp/transfer'
-    | '/api/erp/payments'
-    | '/api/erp/expenses'
-    | '/api/erp/shifts'
-    | '/api/erp/warehouses'
-    | '/api/erp/brands'
-    | '/api/erp/customers'
-    | '/api/erp/products'
-    | '/api/erp/pricing'
-    | '/api/erp/receiving-batches'
-    | '/api/erp/approvals'
-    | '/api/erp/ledger-adjustments'
-    | '/api/erp/returns'
-    | '/api/erp/devices/request'
-    | '/api/erp/permissions',
-  payload: Record<string, unknown>,
+  endpoint: string,
+  payload: Record<string, unknown> | unknown[],
   idempotencyKey?: string
 ): Promise<{ ok: boolean; status: number }> {
   const res = await fetchWithTimeout(endpoint, {

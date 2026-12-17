@@ -17,12 +17,17 @@ export interface OfflineSyncMutation {
     | 'UPDATE_PRICING'
     | 'RECEIVE_BATCH'
     | 'CREATE_APPROVAL'
+    | 'APPROVAL_DECIDE'
     | 'LEDGER_ADJUSTMENT'
     | 'INVOICE_RETURN'
+    | 'SUPPLIER_PAYMENT'
+    | 'OPENING_STOCK'
+    | 'OPENING_BALANCES'
     | 'DEVICE_REQUEST'
+    | 'DEVICE_DECIDE'
     | 'PROFILE_PERMISSIONS';
   summary: string;
-  payload: Record<string, unknown>;
+  payload: Record<string, unknown> | unknown[];
   createdAt: string;
   retryCount?: number;
   lastError?: string;
@@ -39,11 +44,31 @@ function withQueueLock<T>(fn: () => Promise<T>): Promise<T> {
   return next;
 }
 
-let activeFlushPromise: Promise<{
+export type SyncFlushResult = {
   flushed: number;
   remaining: number;
   status: 'synced' | 'offline' | 'local-only';
-}> | null = null;
+};
+
+let activeFlushPromise: Promise<SyncFlushResult> | null = null;
+let autoFlushTimer: ReturnType<typeof setTimeout> | null = null;
+let syncFlushListener: ((res: SyncFlushResult) => void) | null = null;
+
+export function registerSyncFlushListener(cb: ((res: SyncFlushResult) => void) | null): void {
+  syncFlushListener = cb;
+}
+
+function scheduleAutoSyncFlush(delayMs = 250): void {
+  if (typeof window === 'undefined') return;
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+  if (autoFlushTimer) clearTimeout(autoFlushTimer);
+  autoFlushTimer = setTimeout(() => {
+    autoFlushTimer = null;
+    void flushSyncQueue().then((res) => {
+      syncFlushListener?.(res);
+    });
+  }, delayMs);
+}
 
 export async function getPendingSyncQueue(): Promise<OfflineSyncMutation[]> {
   return idbGet<OfflineSyncMutation[]>(SYNC_QUEUE_KEY, []);
@@ -52,9 +77,9 @@ export async function getPendingSyncQueue(): Promise<OfflineSyncMutation[]> {
 export async function enqueueSyncMutation(
   kind: OfflineSyncMutation['kind'],
   summary: string,
-  payload: Record<string, unknown>
+  payload: Record<string, unknown> | unknown[]
 ): Promise<number> {
-  return withQueueLock(async () => {
+  const count = await withQueueLock(async () => {
     const queue = await getPendingSyncQueue();
     const id =
       typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
@@ -74,6 +99,8 @@ export async function enqueueSyncMutation(
     await idbSet(SYNC_QUEUE_KEY, next);
     return next.length;
   });
+  scheduleAutoSyncFlush();
+  return count;
 }
 
 export async function clearSyncQueue(): Promise<void> {
@@ -82,26 +109,7 @@ export async function clearSyncQueue(): Promise<void> {
   });
 }
 
-const KIND_ENDPOINT_MAP: Record<
-  OfflineSyncMutation['kind'],
-  | '/api/erp/invoices'
-  | '/api/erp/intake'
-  | '/api/erp/transfer'
-  | '/api/erp/payments'
-  | '/api/erp/expenses'
-  | '/api/erp/shifts'
-  | '/api/erp/warehouses'
-  | '/api/erp/brands'
-  | '/api/erp/customers'
-  | '/api/erp/products'
-  | '/api/erp/pricing'
-  | '/api/erp/receiving-batches'
-  | '/api/erp/approvals'
-  | '/api/erp/ledger-adjustments'
-  | '/api/erp/returns'
-  | '/api/erp/devices/request'
-  | '/api/erp/permissions'
-> = {
+export const KIND_ENDPOINT_MAP: Record<OfflineSyncMutation['kind'], string> = {
   INVOICE: '/api/erp/invoices',
   STOCK_INTAKE: '/api/erp/intake',
   TRANSFER_GODAM: '/api/erp/transfer',
@@ -115,9 +123,14 @@ const KIND_ENDPOINT_MAP: Record<
   UPDATE_PRICING: '/api/erp/pricing',
   RECEIVE_BATCH: '/api/erp/receiving-batches',
   CREATE_APPROVAL: '/api/erp/approvals',
+  APPROVAL_DECIDE: '/api/erp/approvals/decide',
   LEDGER_ADJUSTMENT: '/api/erp/ledger-adjustments',
   INVOICE_RETURN: '/api/erp/returns',
+  SUPPLIER_PAYMENT: '/api/erp/supplier-payments',
+  OPENING_STOCK: '/api/erp/opening-stock',
+  OPENING_BALANCES: '/api/erp/opening-balances',
   DEVICE_REQUEST: '/api/erp/devices/request',
+  DEVICE_DECIDE: '/api/erp/devices/decide',
   PROFILE_PERMISSIONS: '/api/erp/permissions',
 };
 

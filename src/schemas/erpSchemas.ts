@@ -35,6 +35,12 @@ export const ROLE_LABELS: Record<OperatorRole, string> = {
   accountant: 'Accountant',
 };
 
+export const PROFILE_CLOUD_EMAILS: Record<OperatorRole, string> = {
+  admin_1: 'admin1@umairautos.pk',
+  admin_2: 'admin2@umairautos.pk',
+  accountant: 'accountant@umairautos.pk',
+};
+
 export function normalizeOperatorRole(raw: unknown): OperatorRole {
   if (raw === 'admin_1' || raw === 'owner') return 'admin_1';
   if (raw === 'admin_2' || raw === 'manager' || raw === 'godam_keeper') return 'admin_2';
@@ -57,6 +63,13 @@ export interface ProfileVisibilityConfig {
   modules: Record<ProfileModuleKey, boolean>;
   viewProfitAndCost: boolean;
 }
+
+export const UpdateProfilePermissionsSchema = z.object({
+  role: z.enum(['admin_2', 'accountant']),
+  modules: z.record(z.string(), z.boolean()),
+  viewProfitAndCost: z.boolean().optional(),
+  canViewProfit: z.boolean().optional(),
+});
 
 export const DEFAULT_PROFILE_VISIBILITY: Record<
   'admin_2' | 'accountant',
@@ -135,6 +148,7 @@ export interface RegisteredDevice {
 }
 
 export const RequestDeviceAccessSchema = z.object({
+  id: z.string().trim().min(1).max(64).optional(),
   deviceName: z.string().trim().min(2, 'Enter device/system name').max(48),
   fingerprint: z.string().trim().min(4).max(80),
   browserInfo: z.string().trim().max(120).default('Web Browser'),
@@ -144,7 +158,7 @@ export const RequestDeviceAccessSchema = z.object({
 
 export const DecideDeviceSchema = z.object({
   status: z.enum(['active', 'revoked']),
-  adminPassword: z.string().min(4, 'ADMIN 1 password is required'),
+  adminPassword: z.string().min(4, 'ADMIN 1 password is required').optional(),
 });
 
 export const FIN_TYPES = ['ZigZag', 'Flat Fin'] as const;
@@ -200,6 +214,7 @@ export const UpdateProductPricingSchema = z.object({
 });
 
 export const CreateProductSchema = z.object({
+  id: z.string().trim().min(1).max(64).optional(),
   sku: z.string().trim().max(32).optional().default(''),
   brand: z.string().trim().min(2, 'Enter Brand / Make').max(40),
   name: z.string().trim().min(2, 'Enter Product name').max(100),
@@ -555,6 +570,7 @@ export type ApprovalType = (typeof APPROVAL_TYPES)[number];
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected';
 
 export const CreateApprovalSchema = z.object({
+  id: z.string().trim().min(1).max(64).optional(),
   type: z.enum(APPROVAL_TYPES),
   title: z.string().trim().min(3, 'Enter request summary').max(120),
   numericAmount: z.number().nonnegative().max(100000000),

@@ -22,7 +22,7 @@ import {
   suppliers,
   warehouses,
 } from '../../db/schema.js';
-import { INITIAL_WAREHOUSES } from '../../data/inventoryCatalog.js';
+import { generateSmartSku, INITIAL_WAREHOUSES } from '../../data/inventoryCatalog.js';
 import { computeLineAmounts, computeWeightedAverageCost } from '../../engine/costing.js';
 import { getProductMaxSellingPrice } from '../../engine/inventory.js';
 import { computeInvoiceAgingSummary } from '../../engine/analytics.js';
@@ -1046,24 +1046,53 @@ export async function txProcessReturn(
     }
 
     const refundCredit = Math.round(enteredRate * input.qty);
-    if (input.condition === 'Fresh') {
-      const stockRes = await tx.execute(
-        sql`SELECT id, qty FROM godam_stock WHERE product_id = ${prod.id} AND godam_id = ${input.godam} FOR UPDATE`
+    let targetReturnProductId = prod.id;
+    if (input.condition === 'Leak / Claim' && !/\b(scrap|leak)\b/i.test(prod.name)) {
+      const scrapName = `${prod.name} Scrap / Leak`;
+      const allProds = await tx.select({ id: products.id, brand: products.brand, name: products.name, sku: products.sku }).from(products);
+      const existingScrap = allProds.find(
+        (p) =>
+          p.brand.toLowerCase() === prod.brand.toLowerCase() &&
+          p.name.toLowerCase() === scrapName.toLowerCase()
       );
-      const existingRow = stockRes.rows[0] as { id: string; qty: number } | undefined;
-      if (existingRow) {
-        await tx
-          .update(godamStock)
-          .set({ qty: Number(existingRow.qty) + input.qty, updatedAt: new Date() })
-          .where(eq(godamStock.id, existingRow.id));
+      if (existingScrap) {
+        targetReturnProductId = existingScrap.id;
       } else {
-        await tx.insert(godamStock).values({
-          id: `${prod.id}-${input.godam}`,
-          productId: prod.id,
-          godamId: input.godam,
-          qty: input.qty,
+        targetReturnProductId = makeServerId('p');
+        const usedSkus = new Set(allProds.map((p) => p.sku.toUpperCase()));
+        await tx.insert(products).values({
+          id: targetReturnProductId,
+          sku: generateSmartSku(prod.brand, scrapName, usedSkus),
+          brand: prod.brand,
+          name: scrapName,
+          category: 'Scrap',
+          size: prod.size,
+          rows: prod.rows,
+          unitMode: prod.unitMode,
+          avgCost: 0,
+          sellPrice: 0,
+          kgPerPc: prod.kgPerPc,
+          reorderPoint: 0,
         });
       }
+    }
+
+    const stockRes = await tx.execute(
+      sql`SELECT id, qty FROM godam_stock WHERE product_id = ${targetReturnProductId} AND godam_id = ${input.godam} FOR UPDATE`
+    );
+    const existingRow = stockRes.rows[0] as { id: string; qty: number } | undefined;
+    if (existingRow) {
+      await tx
+        .update(godamStock)
+        .set({ qty: Number(existingRow.qty) + input.qty, updatedAt: new Date() })
+        .where(eq(godamStock.id, existingRow.id));
+    } else {
+      await tx.insert(godamStock).values({
+        id: `${targetReturnProductId}-${input.godam}`,
+        productId: targetReturnProductId,
+        godamId: input.godam,
+        qty: input.qty,
+      });
     }
 
     const refundMethod = input.refundMethod ?? 'Ledger';

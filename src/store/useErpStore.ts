@@ -388,7 +388,7 @@ export const useErpStore = create<ErpState>()(
       currentDeviceId: INITIAL_DEVICES[0].id,
       profileVisibility: DEFAULT_PROFILE_VISIBILITY,
       localProfilePassHashes: { admin_1: '', admin_2: '', accountant: '' },
-      authenticatedLocally: true,
+      authenticatedLocally: false,
       openingCash: 185000,
       openingBank: 420000,
       openingPayable: 115000,
@@ -623,6 +623,12 @@ export const useErpStore = create<ErpState>()(
             ...s.ownerAlerts,
           ].slice(0, 60),
         }));
+        void enqueueSyncMutation(
+          'DEVICE_DECIDE',
+          `Device ${status} · ${target.deviceName}`,
+          { deviceId, status }
+        ).then((count) => set({ pendingSyncCount: count }));
+
         return {
           ok: true,
           message:
@@ -762,11 +768,9 @@ export const useErpStore = create<ErpState>()(
             ...s.ownerAlerts,
           ].slice(0, 60),
         }));
-        void enqueueSyncMutation(
-          'UPDATE_PRICING',
-          `Update pricing · ${target.sku}`,
-          [{ productId, avgCost, sellPrice }] as unknown as Record<string, unknown>
-        ).then((count) => set({ pendingSyncCount: count }));
+        void enqueueSyncMutation('UPDATE_PRICING', `Update pricing · ${target.sku}`, [
+          { productId, avgCost, sellPrice },
+        ]).then((count) => set({ pendingSyncCount: count }));
         return {
           ok: true,
           message: `Updated ${target.brand} ${target.name} rates (Cost Rs ${avgCost.toLocaleString()} · Sell Rs ${sellPrice.toLocaleString()})`,
@@ -804,7 +808,7 @@ export const useErpStore = create<ErpState>()(
         void enqueueSyncMutation(
           'UPDATE_PRICING',
           `Bulk rate update (${updatedCount} SKUs)`,
-          parsed.data as unknown as Record<string, unknown>
+          parsed.data
         ).then((count) => set({ pendingSyncCount: count }));
         return { ok: true, message: `Saved updated rates for ${updatedCount} SKU(s)` };
       },
@@ -887,6 +891,7 @@ export const useErpStore = create<ErpState>()(
         }));
         void enqueueSyncMutation('ADD_PRODUCT', `Add SKU ${newProd.sku}`, {
           ...d,
+          id: newProd.id,
           sku: finalSku,
         }).then((count) => set({ pendingSyncCount: count }));
         return { ok: true, message: `Added ${newProd.brand} ${newProd.name} (${newProd.sku})` };
@@ -1235,6 +1240,12 @@ export const useErpStore = create<ErpState>()(
             ...state.ownerAlerts,
           ].slice(0, 60),
         });
+
+        void enqueueSyncMutation(
+          'INVOICE_RETURN',
+          `Return ${qty}x ${itemLabel} (${isLeak ? 'Leak/Scrap' : 'Fresh'})`,
+          parsed.data
+        ).then((count) => set({ pendingSyncCount: count }));
 
         return {
           ok: true,
@@ -1593,6 +1604,11 @@ export const useErpStore = create<ErpState>()(
             ...s.ownerAlerts,
           ].slice(0, 60),
         }));
+        void enqueueSyncMutation(
+          'SUPPLIER_PAYMENT',
+          `Supplier paid · ${supplier.vendorName} Rs ${amount.toLocaleString()}`,
+          parsed.data
+        ).then((count) => set({ pendingSyncCount: count }));
         return {
           ok: true,
           message: `Paid Rs ${amount.toLocaleString()} to ${supplier.vendorName} (${method})`,
@@ -1715,6 +1731,11 @@ export const useErpStore = create<ErpState>()(
             ...s.ownerAlerts,
           ].slice(0, 60),
         }));
+        void enqueueSyncMutation(
+          'OPENING_BALANCES',
+          `Opening balances updated`,
+          parsed.data
+        ).then((count) => set({ pendingSyncCount: count }));
         return { ok: true, message: 'Opening Cash, Bank & Payable balances updated.' };
       },
 
@@ -1754,6 +1775,11 @@ export const useErpStore = create<ErpState>()(
             ...s.ownerAlerts,
           ].slice(0, 60),
         }));
+        void enqueueSyncMutation(
+          'OPENING_STOCK',
+          `Opening stock ${target.sku} (${godam}): ${qty} pcs`,
+          parsed.data
+        ).then((count) => set({ pendingSyncCount: count }));
         return {
           ok: true,
           message: `Set opening stock for ${target.brand} ${target.name} (${godam}): ${qty} pcs @ Rs ${avgCost.toLocaleString()}`,
@@ -1825,11 +1851,10 @@ export const useErpStore = create<ErpState>()(
           expenseCategory: d.expenseCategory,
         };
         set((s) => ({ approvals: [item, ...s.approvals] }));
-        void enqueueSyncMutation(
-          'CREATE_APPROVAL',
-          `${item.refCode} · ${item.title}`,
-          parsed.data as unknown as Record<string, unknown>
-        ).then((count) => set({ pendingSyncCount: count }));
+        void enqueueSyncMutation('CREATE_APPROVAL', `${item.refCode} · ${item.title}`, {
+          ...parsed.data,
+          id: item.id,
+        }).then((count) => set({ pendingSyncCount: count }));
         return { ok: true, message: `Queued ${item.refCode} for Admin sign-off` };
       },
 
@@ -1877,6 +1902,12 @@ export const useErpStore = create<ErpState>()(
             nextState.warehouses.map((w) => w.id)
           ).totalAmount,
         }).then((snap) => set({ lastBackupAt: snap.createdAt }));
+
+        void enqueueSyncMutation(
+          'APPROVAL_DECIDE',
+          `${decision === 'approved' ? 'Approved' : 'Rejected'} ${item.refCode}`,
+          { id, decision }
+        ).then((count) => set({ pendingSyncCount: count }));
 
         return {
           ok: true,
@@ -1943,7 +1974,8 @@ export const useErpStore = create<ErpState>()(
         };
       },
 
-      hydrateFromCloud: (snapshot) =>
+      hydrateFromCloud: (snapshot) => {
+        if (get().pendingSyncCount > 0) return;
         set((s) => ({
           warehouses:
             snapshot.warehouses && snapshot.warehouses.length > 0
@@ -1959,35 +1991,30 @@ export const useErpStore = create<ErpState>()(
             snapshot.brandConfigs && Object.keys(snapshot.brandConfigs).length > 0
               ? snapshot.brandConfigs
               : s.brandConfigs,
-          registeredDevices:
-            snapshot.registeredDevices && snapshot.registeredDevices.length > 0
-              ? snapshot.registeredDevices
-              : s.registeredDevices,
+          registeredDevices: Array.isArray(snapshot.registeredDevices)
+            ? snapshot.registeredDevices
+            : s.registeredDevices,
           profileVisibility: snapshot.profileVisibility ?? s.profileVisibility,
           products: snapshot.products && snapshot.products.length > 0 ? snapshot.products : s.products,
-          customers: snapshot.customers && snapshot.customers.length > 0 ? snapshot.customers : s.customers,
-          suppliers: snapshot.suppliers && snapshot.suppliers.length > 0 ? snapshot.suppliers : s.suppliers,
-          receivingBatches:
-            snapshot.receivingBatches && snapshot.receivingBatches.length > 0
-              ? snapshot.receivingBatches
-              : s.receivingBatches,
-          invoices: snapshot.invoices && snapshot.invoices.length > 0 ? snapshot.invoices : s.invoices,
-          ledgerEntries:
-            snapshot.ledgerEntries && snapshot.ledgerEntries.length > 0
-              ? snapshot.ledgerEntries
-              : s.ledgerEntries,
-          expenses: snapshot.expenses && snapshot.expenses.length > 0 ? snapshot.expenses : s.expenses,
-          shifts: snapshot.shifts && snapshot.shifts.length > 0 ? snapshot.shifts : s.shifts,
-          approvals: snapshot.approvals && snapshot.approvals.length > 0 ? snapshot.approvals : s.approvals,
-          ownerAlerts:
-            snapshot.ownerAlerts && snapshot.ownerAlerts.length > 0
-              ? snapshot.ownerAlerts
-              : s.ownerAlerts,
+          customers: Array.isArray(snapshot.customers) ? snapshot.customers : s.customers,
+          suppliers: Array.isArray(snapshot.suppliers) ? snapshot.suppliers : s.suppliers,
+          receivingBatches: Array.isArray(snapshot.receivingBatches)
+            ? snapshot.receivingBatches
+            : s.receivingBatches,
+          invoices: Array.isArray(snapshot.invoices) ? snapshot.invoices : s.invoices,
+          ledgerEntries: Array.isArray(snapshot.ledgerEntries)
+            ? snapshot.ledgerEntries
+            : s.ledgerEntries,
+          expenses: Array.isArray(snapshot.expenses) ? snapshot.expenses : s.expenses,
+          shifts: Array.isArray(snapshot.shifts) ? snapshot.shifts : s.shifts,
+          approvals: Array.isArray(snapshot.approvals) ? snapshot.approvals : s.approvals,
+          ownerAlerts: Array.isArray(snapshot.ownerAlerts) ? snapshot.ownerAlerts : s.ownerAlerts,
           openingCash: snapshot.openingCash ?? s.openingCash,
           openingBank: snapshot.openingBank ?? s.openingBank,
           openingPayable: snapshot.openingPayable ?? s.openingPayable,
           startDate: snapshot.startDate ?? s.startDate,
-        })),
+        }));
+      },
 
       resetDemoData: () => {
         if (!canEditRecords(get().operatorRole)) return;
@@ -2032,7 +2059,7 @@ export const useErpStore = create<ErpState>()(
             admin_2: '',
             accountant: '',
           },
-          authenticatedLocally: state.authenticatedLocally ?? true,
+          authenticatedLocally: state.authenticatedLocally ?? false,
         };
       },
       storage: createJSONStorage(() => zustandIdbStorage),

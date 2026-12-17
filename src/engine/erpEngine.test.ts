@@ -34,11 +34,19 @@ import {
   canSeeProfit,
   CreateInvoiceSchema,
   Customer,
+  DecideDeviceSchema,
   ExpenseRecord,
   Invoice,
   LedgerEntry,
+  OpeningBalanceSchema,
+  OpeningStockUpdateSchema,
+  OPERATOR_ROLES,
+  ProcessReturnSchema,
   Product,
+  PROFILE_CLOUD_EMAILS,
+  SupplierPaymentSchema,
   TransferStockSchema,
+  UpdateProfilePermissionsSchema,
 } from '../schemas/erpSchemas';
 import {
   buildWhatsAppUrl,
@@ -57,7 +65,13 @@ import {
   parsePriceListFile,
 } from '../utils/priceListImport';
 import { ERP_VAULT_STORAGE_KEY, idbGet, idbSet } from '../utils/idbStorage';
-import { clearSyncQueue, enqueueSyncMutation, flushSyncQueue, getPendingSyncQueue } from '../utils/safeSync';
+import {
+  clearSyncQueue,
+  enqueueSyncMutation,
+  flushSyncQueue,
+  getPendingSyncQueue,
+  KIND_ENDPOINT_MAP,
+} from '../utils/safeSync';
 import { amountToWordsPkr } from '../utils/currency';
 import { generateInvoiceSql, getBackupSnapshots, parseFullErpJsonBackup, recordRollingSnapshot } from '../utils/autoBackup';
 import { getKarachiTodayIso } from '../utils/date';
@@ -687,6 +701,7 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
 
     const store = useErpStore.getState();
     store.resetDemoData();
+    useErpStore.setState({ pendingSyncCount: 0 });
     store.hydrateFromCloud({ openingCash: 333000, startDate: '2026-12-01' });
     expect(useErpStore.getState().openingCash).toBe(333000);
     expect(useErpStore.getState().startDate).toBe('2026-12-01');
@@ -1639,5 +1654,97 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
         sAfterLedgerRet.expenses
       ).cashInDrawer
     ).toBe(cashBefore - lowerRate);
+  });
+
+  it('guarantees 100% Neon sync endpoint coverage, schema parity, and safe cloud hydration', () => {
+    // 1. Every OperatorRole maps to a canonical Better Auth email
+    for (const role of OPERATOR_ROLES) {
+      expect(PROFILE_CLOUD_EMAILS[role]).toMatch(/@umairautos\.pk$/);
+    }
+
+    // 2. Every mutation kind maps to an /api/erp/* endpoint
+    expect(Object.keys(KIND_ENDPOINT_MAP).length).toBe(22);
+    for (const endpoint of Object.values(KIND_ENDPOINT_MAP)) {
+      expect(endpoint.startsWith('/api/erp/')).toBe(true);
+    }
+
+    // 3. Schema parity for newly aligned sync payloads
+    expect(
+      UpdateProfilePermissionsSchema.safeParse({
+        role: 'accountant',
+        modules: { dashboard: true, invoices: true },
+        viewProfitAndCost: false,
+      }).success
+    ).toBe(true);
+    expect(
+      SupplierPaymentSchema.safeParse({
+        supplierId: 's1',
+        amount: 25000,
+        method: 'Cash',
+        date: '2026-12-17',
+        note: 'Counter payment',
+      }).success
+    ).toBe(true);
+    expect(
+      OpeningBalanceSchema.safeParse({
+        openingCash: 100000,
+        openingBank: 250000,
+        openingPayable: 50000,
+        startDate: '2026-12-01',
+      }).success
+    ).toBe(true);
+    expect(
+      OpeningStockUpdateSchema.safeParse({
+        productId: 'p1',
+        godam: '1FA',
+        qty: 12,
+        avgCost: 4500,
+      }).success
+    ).toBe(true);
+    expect(
+      ProcessReturnSchema.safeParse({
+        customerId: 'c1',
+        productId: 'p1',
+        godam: '1FA',
+        qty: 1,
+        returnUnitAmount: 5000,
+        refundMethod: 'Ledger',
+        reason: 'Defective core',
+        isLeak: true,
+      }).success
+    ).toBe(true);
+    expect(DecideDeviceSchema.safeParse({ status: 'active' }).success).toBe(true);
+
+    // 4. hydrateFromCloud respects pendingSyncCount > 0 and clears stale approvals when Neon returns []
+    useErpStore.setState({
+      pendingSyncCount: 2,
+      openingCash: 999999,
+    });
+    useErpStore.getState().hydrateFromCloud({ openingCash: 185000 });
+    expect(useErpStore.getState().openingCash).toBe(999999);
+
+    useErpStore.setState({
+      pendingSyncCount: 0,
+      approvals: [
+        {
+          id: 'apr-stale',
+          refCode: 'PRC-1',
+          type: 'Price Change',
+          title: 'Stale',
+          numericAmount: 100,
+          amountLabel: 'Rs 100',
+          targetPartyOrGodam: 'Test',
+          reason: 'Test',
+          requestedBy: 'Test',
+          requesterRole: 'accountant',
+          requestedAtLabel: 'Just now',
+          createdDate: '2026-12-17',
+          status: 'pending',
+        },
+      ],
+    });
+    useErpStore.getState().hydrateFromCloud({ approvals: [], openingCash: 185000 });
+    expect(useErpStore.getState().approvals).toEqual([]);
+    expect(useErpStore.getState().openingCash).toBe(185000);
   });
 });

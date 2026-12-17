@@ -1,6 +1,11 @@
 import React, { useRef, useState } from 'react';
 import { LockKey, SignOut, UserCheck, X } from '@phosphor-icons/react';
-import { OPERATOR_ROLES, OperatorRole, ROLE_LABELS } from '../schemas/erpSchemas';
+import {
+  OPERATOR_ROLES,
+  OperatorRole,
+  PROFILE_CLOUD_EMAILS,
+  ROLE_LABELS,
+} from '../schemas/erpSchemas';
 import { useErpStore } from '../store/useErpStore';
 import { broadcastSecurityEvent } from '../utils/authSecurity';
 import { useFocusTrap } from '../hooks/useFocusTrap';
@@ -31,7 +36,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   } = useErpStore();
 
   const [selectedProfile, setSelectedProfile] = useState<OperatorRole>(operatorRole);
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(PROFILE_CLOUD_EMAILS[operatorRole]);
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -59,6 +64,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           onShowToast(json.message || json.error || 'Cloud sign-in failed');
           return;
         }
+        useErpStore.setState({ operatorRole: selectedProfile, authenticatedLocally: true });
         onAuthUpdated();
         onShowToast(`Signed in on ${deviceName}`);
         setPassword('');
@@ -181,7 +187,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   <button
                     key={r}
                     type="button"
-                    onClick={() => setSelectedProfile(r)}
+                    onClick={() => {
+                      setSelectedProfile(r);
+                      setEmail(PROFILE_CLOUD_EMAILS[r]);
+                    }}
                     className={`py-2 px-2 rounded-xl text-[11px] font-semibold cursor-pointer border transition-colors ${
                       selectedProfile === r
                         ? 'bg-[var(--brand-navy)] text-white border-[var(--brand-navy)]'
