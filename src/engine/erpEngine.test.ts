@@ -1462,4 +1462,182 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
     });
     expect(goodReturn.ok).toBe(true);
   });
+
+  it('enforces voice-note gaps: today-only date lock, named walk-in EOD pending, standalone Return with Cash/Ledger refund & max-sold cap, Scrap routing, and K2625 search', () => {
+    const store = useErpStore.getState();
+    store.setOperatorRole('admin_1');
+    store.resetDemoData();
+    const state = useErpStore.getState();
+    const today = getKarachiTodayIso();
+
+    // 1. 1-letter SKU shorthand K2625 matches King 26*25
+    const king2625 = state.products.find(
+      (p) => p.brand.toLowerCase() === 'king' && p.size.includes('26') && p.size.includes('25')
+    );
+    if (king2625) {
+      expect(matchesProductQuery(king2625, 'K2625', state.warehouses)).toBe(true);
+    }
+
+    // 2. Non-admin_1 blocked from backdating invoice
+    const party = state.customers.find((c) => !c.isWalking)!;
+    const walkIn = state.customers.find((c) => c.isWalking)!;
+    const sellProd = state.products.find((p) =>
+      Object.values(p.stockByGodam).some((q) => q >= 3)
+    )!;
+    const availWh = Object.entries(sellProd.stockByGodam).find(([, q]) => q >= 3)![0];
+
+    useErpStore.getState().setOperatorRole('accountant');
+    const backdateBlocked = useErpStore.getState().createInvoice({
+      customerId: party.id,
+      paymentMethod: 'Credit',
+      paidAmount: 0,
+      date: '2026-12-01',
+      lines: [
+        {
+          productId: sellProd.id,
+          godam: availWh,
+          unitMode: 'pc',
+          qty: 1,
+          weightKg: sellProd.kgPerPc,
+          sellRate: sellProd.sellPrice,
+        },
+      ],
+    });
+    expect(backdateBlocked.ok).toBe(false);
+    if (!backdateBlocked.ok) expect(backdateBlocked.error).toContain('locked to today');
+
+    // 3. Named Walk-In allowed to save End-of-Day Pending (Credit); anonymous Walk-In blocked
+    const anonWalkInCredit = useErpStore.getState().createInvoice({
+      customerId: walkIn.id,
+      paymentMethod: 'Credit',
+      paidAmount: 0,
+      date: today,
+      lines: [
+        {
+          productId: sellProd.id,
+          godam: availWh,
+          unitMode: 'pc',
+          qty: 1,
+          weightKg: sellProd.kgPerPc,
+          sellRate: sellProd.sellPrice,
+        },
+      ],
+    });
+    expect(anonWalkInCredit.ok).toBe(false);
+
+    const namedWalkInEod = useErpStore.getState().createInvoice({
+      customerId: walkIn.id,
+      walkInName: 'Bismillah Radiator Neighbor',
+      paymentMethod: 'Credit',
+      paidAmount: 0,
+      date: today,
+      lines: [
+        {
+          productId: sellProd.id,
+          godam: availWh,
+          unitMode: 'pc',
+          qty: 1,
+          weightKg: sellProd.kgPerPc,
+          sellRate: sellProd.sellPrice,
+        },
+      ],
+    });
+    expect(namedWalkInEod.ok).toBe(true);
+
+    // 4. Standalone Return (no invoiceId) with max-sold-price cap + Cash vs Ledger refund + Scrap + Profit deduction
+    useErpStore.getState().setOperatorRole('admin_1');
+    const sBefore = useErpStore.getState();
+    const cashBefore = computeCashDrawerSummary(
+      sBefore.openingCash,
+      sBefore.openingBank,
+      sBefore.ledgerEntries,
+      sBefore.expenses
+    ).cashInDrawer;
+    const summaryBefore = computeMonthlySummary({
+      invoices: sBefore.invoices,
+      products: sBefore.products,
+      customers: sBefore.customers,
+      ledgerEntries: sBefore.ledgerEntries,
+      expenses: sBefore.expenses,
+      openingPayable: sBefore.openingPayable,
+    });
+    const balBefore = computeCustomerBalance(party, sBefore.ledgerEntries).netReceivable;
+
+    // Exceeding max sold price blocked (extra zero typo guard)
+    const overMax = useErpStore.getState().processInvoiceReturn({
+      customerId: party.id,
+      productId: sellProd.id,
+      godam: availWh,
+      qty: 1,
+      returnUnitAmount: sellProd.sellPrice * 10,
+      refundMethod: 'Cash',
+      reason: 'Typo extra zero',
+      isLeak: true,
+    });
+    expect(overMax.ok).toBe(false);
+    if (!overMax.ok) expect(overMax.error).toContain('Recheck amount');
+
+    // Negotiated lower price <= max sold accepted with Cash refund -> deducts Cash Drawer & Profit, Khata unchanged, routes to Scrap
+    const lowerRate = Math.max(100, sellProd.sellPrice - 500);
+    const cashReturn = useErpStore.getState().processInvoiceReturn({
+      customerId: party.id,
+      productId: sellProd.id,
+      godam: availWh,
+      qty: 1,
+      returnUnitAmount: lowerRate,
+      refundMethod: 'Cash',
+      reason: 'Defective core cash refund',
+      isLeak: true,
+    });
+    expect(cashReturn.ok).toBe(true);
+
+    const sAfterCashRet = useErpStore.getState();
+    expect(
+      computeCashDrawerSummary(
+        sAfterCashRet.openingCash,
+        sAfterCashRet.openingBank,
+        sAfterCashRet.ledgerEntries,
+        sAfterCashRet.expenses
+      ).cashInDrawer
+    ).toBe(cashBefore - lowerRate);
+    expect(computeCustomerBalance(party, sAfterCashRet.ledgerEntries).netReceivable).toBe(balBefore);
+    expect(
+      computeMonthlySummary({
+        invoices: sAfterCashRet.invoices,
+        products: sAfterCashRet.products,
+        customers: sAfterCashRet.customers,
+        ledgerEntries: sAfterCashRet.ledgerEntries,
+        expenses: sAfterCashRet.expenses,
+        openingPayable: sAfterCashRet.openingPayable,
+      }).netProfit
+    ).toBe(summaryBefore.netProfit - lowerRate);
+    expect(sAfterCashRet.products.some((p) => p.category === 'Scrap' && p.name.includes('Scrap'))).toBe(
+      true
+    );
+
+    // Ledger refund reduces Khata without touching Cash Drawer
+    const ledgerReturn = useErpStore.getState().processInvoiceReturn({
+      customerId: party.id,
+      productId: sellProd.id,
+      godam: availWh,
+      qty: 1,
+      returnUnitAmount: lowerRate,
+      refundMethod: 'Ledger',
+      reason: 'Adjust in khata',
+      isLeak: false,
+    });
+    expect(ledgerReturn.ok).toBe(true);
+    const sAfterLedgerRet = useErpStore.getState();
+    expect(computeCustomerBalance(party, sAfterLedgerRet.ledgerEntries).netReceivable).toBe(
+      balBefore - lowerRate
+    );
+    expect(
+      computeCashDrawerSummary(
+        sAfterLedgerRet.openingCash,
+        sAfterLedgerRet.openingBank,
+        sAfterLedgerRet.ledgerEntries,
+        sAfterLedgerRet.expenses
+      ).cashInDrawer
+    ).toBe(cashBefore - lowerRate);
+  });
 });

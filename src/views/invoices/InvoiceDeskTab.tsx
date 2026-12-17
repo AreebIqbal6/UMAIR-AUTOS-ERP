@@ -16,6 +16,7 @@ import {
   generateInvoiceWhatsAppText,
   generatePickingSlipText,
 } from '../../utils/whatsapp';
+import { addDaysToIso, getKarachiTodayIso } from '../../utils/date';
 
 export type DeskFilter = 'all' | 'overdue' | 'partial' | 'paid';
 
@@ -46,11 +47,13 @@ interface InvoiceDeskTabProps {
   onChangeQuickPayMethod: (m: 'Cash' | 'Bank') => void;
   onQuickSettle: (e: React.FormEvent) => void;
   onProcessReturn?: (input: {
-    invoiceId: string;
+    invoiceId?: string;
+    customerId?: string;
     productId: string;
     godam: GodamId;
     qty: number;
     returnUnitAmount: number;
+    refundMethod?: 'Ledger' | 'Cash' | 'Bank';
     reason: string;
     isLeak: boolean;
   }) => { ok: boolean; message?: string; error?: string };
@@ -98,8 +101,21 @@ export const InvoiceDeskTab: React.FC<InvoiceDeskTabProps> = ({
   const [retGodam, setRetGodam] = useState<GodamId>(warehouses[0]?.id ?? '1FA');
   const [retQty, setRetQty] = useState('1');
   const [retUnitAmount, setRetUnitAmount] = useState('');
+  const [retRefundMethod, setRetRefundMethod] = useState<'Ledger' | 'Cash' | 'Bank'>('Ledger');
   const [retIsLeak, setRetIsLeak] = useState(true);
   const [retReason, setRetReason] = useState('Leak core claim');
+
+  const todayIso = getKarachiTodayIso();
+  const yesterdayIso = addDaysToIso(todayIso, -1);
+  const totalFilteredPcs = filteredDeskInvoices.reduce(
+    (sum, inv) => sum + inv.lines.reduce((ls, l) => ls + l.qty, 0),
+    0
+  );
+  const totalFilteredBilled = filteredDeskInvoices.reduce((sum, inv) => sum + inv.subtotal, 0);
+  const totalFilteredDue = filteredDeskInvoices.reduce(
+    (sum, inv) => sum + (invoiceStatuses[inv.id]?.balanceDue ?? 0),
+    0
+  );
 
   const totalPieces = selectedInvoice
     ? selectedInvoice.lines.reduce((s, l) => s + l.qty, 0)
@@ -146,34 +162,91 @@ export const InvoiceDeskTab: React.FC<InvoiceDeskTabProps> = ({
           </kbd>
         </div>
 
-        <div className="grid grid-cols-2 gap-2 text-[11px]">
-          <input
-            type="date"
-            aria-label="Filter invoices from date"
-            value={deskDateFrom}
-            onChange={(e) => onChangeDeskDateFrom(e.target.value)}
-            className="px-2.5 py-1.5 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
-          />
-          <div className="flex items-center gap-1">
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-center gap-1.5 text-[10.5px]">
+            <button
+              type="button"
+              onClick={() => {
+                onChangeDeskDateFrom('');
+                onChangeDeskDateTo('');
+              }}
+              className={`px-2.5 py-1 rounded-full font-semibold cursor-pointer ${
+                !deskDateFrom && !deskDateTo
+                  ? 'bg-[var(--brand-navy)] text-white'
+                  : 'bg-[var(--bg-surface-subtle)] text-[var(--text-secondary)]'
+              }`}
+            >
+              All Dates
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onChangeDeskDateFrom(todayIso);
+                onChangeDeskDateTo(todayIso);
+              }}
+              className={`px-2.5 py-1 rounded-full font-semibold cursor-pointer ${
+                deskDateFrom === todayIso && deskDateTo === todayIso
+                  ? 'bg-[var(--brand-navy)] text-white'
+                  : 'bg-[var(--bg-surface-subtle)] text-[var(--text-secondary)]'
+              }`}
+            >
+              Today
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onChangeDeskDateFrom(yesterdayIso);
+                onChangeDeskDateTo(yesterdayIso);
+              }}
+              className={`px-2.5 py-1 rounded-full font-semibold cursor-pointer ${
+                deskDateFrom === yesterdayIso && deskDateTo === yesterdayIso
+                  ? 'bg-[var(--brand-navy)] text-white'
+                  : 'bg-[var(--bg-surface-subtle)] text-[var(--text-secondary)]'
+              }`}
+            >
+              Yesterday
+            </button>
+          </div>
+          <div className="grid grid-cols-2 gap-2 text-[11px]">
             <input
               type="date"
-              aria-label="Filter invoices to date"
-              value={deskDateTo}
-              onChange={(e) => onChangeDeskDateTo(e.target.value)}
-              className="flex-1 min-w-0 px-2.5 py-1.5 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
+              aria-label="Filter invoices from date"
+              value={deskDateFrom}
+              onChange={(e) => onChangeDeskDateFrom(e.target.value)}
+              className="px-2.5 py-1.5 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
             />
-            {(deskDateFrom || deskDateTo) && (
-              <button
-                type="button"
-                onClick={() => {
-                  onChangeDeskDateFrom('');
-                  onChangeDeskDateTo('');
-                }}
-                className="px-2 py-1.5 rounded-lg text-[10.5px] font-semibold text-[var(--brand-crimson)] cursor-pointer"
-              >
-                Clear
-              </button>
-            )}
+            <div className="flex items-center gap-1">
+              <input
+                type="date"
+                aria-label="Filter invoices to date"
+                value={deskDateTo}
+                onChange={(e) => onChangeDeskDateTo(e.target.value)}
+                className="flex-1 min-w-0 px-2.5 py-1.5 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
+              />
+              {(deskDateFrom || deskDateTo) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onChangeDeskDateFrom('');
+                    onChangeDeskDateTo('');
+                  }}
+                  className="px-2 py-1.5 rounded-lg text-[10.5px] font-semibold text-[var(--brand-crimson)] cursor-pointer"
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+          </div>
+          <div className="px-3 py-1.5 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2 text-[11px] tabular-nums">
+            <span className="font-semibold text-[var(--text-primary)]">
+              {filteredDeskInvoices.length} Bills · {totalFilteredPcs} pcs
+            </span>
+            <span className="text-[var(--text-secondary)]">
+              Billed Rs {totalFilteredBilled.toLocaleString()} · Due{' '}
+              <strong className="text-[var(--brand-crimson)]">
+                Rs {totalFilteredDue.toLocaleString()}
+              </strong>
+            </span>
           </div>
         </div>
 
@@ -480,6 +553,7 @@ export const InvoiceDeskTab: React.FC<InvoiceDeskTabProps> = ({
                     godam: retGodam,
                     qty: Math.max(1, Number(retQty) || 1),
                     returnUnitAmount: Number(retUnitAmount) || 0,
+                    refundMethod: retRefundMethod,
                     reason: retReason,
                     isLeak: retIsLeak,
                   });
@@ -541,13 +615,23 @@ export const InvoiceDeskTab: React.FC<InvoiceDeskTabProps> = ({
                     aria-label="Return unit amount"
                     className="px-2.5 py-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] tabular-nums"
                   />
+                  <select
+                    value={retRefundMethod}
+                    onChange={(e) => setRetRefundMethod(e.target.value as 'Ledger' | 'Cash' | 'Bank')}
+                    aria-label="Return refund mode"
+                    className="px-2.5 py-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)]"
+                  >
+                    <option value="Ledger">Minus from Khata</option>
+                    <option value="Cash">Refund Cash Drawer</option>
+                    <option value="Bank">Refund Bank Transfer</option>
+                  </select>
                   <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5">
                     <input
                       type="checkbox"
                       checked={retIsLeak}
                       onChange={(e) => setRetIsLeak(e.target.checked)}
                     />
-                    <span>Route to Leak SKU</span>
+                    <span>Defective / Scrap</span>
                   </label>
                   <input
                     type="text"

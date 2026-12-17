@@ -792,13 +792,15 @@ export function createErpApp() {
     const actor = c.get('actor');
     const result = await txProcessReturn(db, {
       invoiceId: parsed.data.invoiceId,
+      customerId: parsed.data.customerId,
       productId: parsed.data.productId,
       godam: parsed.data.godam,
       qty: parsed.data.qty,
       returnUnitAmount: parsed.data.returnUnitAmount,
+      refundMethod: parsed.data.refundMethod,
       condition: parsed.data.isLeak ? 'Leak / Claim' : 'Fresh',
       note: parsed.data.reason,
-      date: getKarachiTodayIso(),
+      date: parsed.data.date ?? getKarachiTodayIso(),
       deviceName: actor.deviceName,
       actorRole: actor.role,
       actorName: actor.userName,

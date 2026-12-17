@@ -66,6 +66,9 @@ interface InvoiceBuilderTabProps {
   onChangePaidAmount: (v: string) => void;
   date: string;
   onChangeDate: (d: string) => void;
+  isAdmin1: boolean;
+  dateUnlocked: boolean;
+  onUnlockDateWithPassword: (pwd: string) => Promise<boolean>;
   dueDate: string;
   onChangeDueDate: (d: string) => void;
   skuScanInput: string;
@@ -107,6 +110,9 @@ export const InvoiceBuilderTab: React.FC<InvoiceBuilderTabProps> = ({
   onChangePaidAmount,
   date,
   onChangeDate,
+  isAdmin1,
+  dateUnlocked,
+  onUnlockDateWithPassword,
   dueDate,
   onChangeDueDate,
   skuScanInput,
@@ -126,7 +132,10 @@ export const InvoiceBuilderTab: React.FC<InvoiceBuilderTabProps> = ({
 }) => {
   // Cost & profit masked by default for customer-facing privacy
   const [revealProfit, setRevealProfit] = useState(false);
+  const [showDateUnlock, setShowDateUnlock] = useState(false);
+  const [dateUnlockPwd, setDateUnlockPwd] = useState('');
   const canShowProfit = showProfitAllowed && revealProfit;
+  const hasNamedWalkIn = Boolean(selectedBuilderCustomer?.isWalking && walkInName.trim().length > 0);
 
   const totalPieces = lines.reduce((s, l) => s + Math.max(0, Number(l.qty) || 0), 0);
   const numericPaid =
@@ -265,7 +274,7 @@ export const InvoiceBuilderTab: React.FC<InvoiceBuilderTabProps> = ({
             </span>
             <select
               value={
-                selectedBuilderCustomer?.isWalking && paymentMethod === 'Credit'
+                selectedBuilderCustomer?.isWalking && !hasNamedWalkIn && paymentMethod === 'Credit'
                   ? 'Cash'
                   : paymentMethod
               }
@@ -274,25 +283,65 @@ export const InvoiceBuilderTab: React.FC<InvoiceBuilderTabProps> = ({
             >
               <option value="Cash">Cash (Drawer)</option>
               <option value="Bank">Bank Transfer</option>
-              {!selectedBuilderCustomer?.isWalking && (
-                <option value="Credit">Khata / Credit</option>
+              {(!selectedBuilderCustomer?.isWalking || hasNamedWalkIn) && (
+                <option value="Credit">
+                  {hasNamedWalkIn ? 'End-of-Day Pending (Named Walk-In)' : 'Khata / Credit'}
+                </option>
               )}
             </select>
           </label>
 
-          <label className="sm:col-span-4 block">
-            <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
-              Invoice Date
-            </span>
+          <div className="sm:col-span-4">
+            <div className="flex items-center justify-between gap-1 mb-1">
+              <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+                Invoice Date {!dateUnlocked && '(Today Locked)'}
+              </span>
+              {isAdmin1 && !dateUnlocked && (
+                <button
+                  type="button"
+                  onClick={() => setShowDateUnlock((v) => !v)}
+                  className="text-[10px] font-semibold text-[var(--brand-crimson)] hover:underline cursor-pointer"
+                >
+                  Unlock Date
+                </button>
+              )}
+            </div>
             <input
               type="date"
+              aria-label="Invoice Date"
+              disabled={!dateUnlocked}
               value={date}
               onChange={(e) => onChangeDate(e.target.value)}
-              className="w-full px-2.5 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
+              className="w-full px-2.5 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[var(--text-primary)] disabled:opacity-70 disabled:cursor-not-allowed"
             />
-          </label>
+            {showDateUnlock && !dateUnlocked && (
+              <div className="mt-1.5 flex items-center gap-1">
+                <input
+                  type="password"
+                  value={dateUnlockPwd}
+                  onChange={(e) => setDateUnlockPwd(e.target.value)}
+                  placeholder="ADMIN 1 password"
+                  aria-label="ADMIN 1 password to unlock invoice date"
+                  className="flex-1 min-w-0 px-2 py-1 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-strong)] text-[11px]"
+                />
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const ok = await onUnlockDateWithPassword(dateUnlockPwd);
+                    if (ok) {
+                      setShowDateUnlock(false);
+                      setDateUnlockPwd('');
+                    }
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-[var(--brand-navy)] text-white text-[10.5px] font-semibold cursor-pointer"
+                >
+                  Unlock
+                </button>
+              </div>
+            )}
+          </div>
 
-          {paymentMethod === 'Credit' && !selectedBuilderCustomer?.isWalking && (
+          {paymentMethod === 'Credit' && (!selectedBuilderCustomer?.isWalking || hasNamedWalkIn) && (
             <label className="sm:col-span-4 block">
               <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
                 Agreed Due Date

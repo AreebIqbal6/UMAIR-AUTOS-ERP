@@ -64,7 +64,7 @@ import {
 import { computeLineAmounts, computeWeightedAverageCost } from '../engine/costing';
 import {
   checkGodamStockAvailability,
-  getProductAvgSellingPrice,
+  getProductMaxSellingPrice,
   getStockValuation,
   getTotalStock,
 } from '../engine/inventory';
@@ -246,11 +246,14 @@ interface ErpState {
   }) => ActionResult;
 
   processInvoiceReturn: (input: {
-    invoiceId: string;
+    invoiceId?: string;
+    customerId?: string;
     productId: string;
     godam: GodamId;
     qty: number;
     returnUnitAmount: number;
+    refundMethod?: 'Ledger' | 'Cash' | 'Bank';
+    date?: string;
     reason: string;
     isLeak: boolean;
   }) => ActionResult;
@@ -1097,42 +1100,59 @@ export const useErpStore = create<ErpState>()(
         if (!parsed.success) {
           return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid return request' };
         }
-        const { invoiceId, productId, godam, qty, returnUnitAmount, reason, isLeak } = parsed.data;
+        const {
+          invoiceId,
+          customerId,
+          productId,
+          godam,
+          qty,
+          returnUnitAmount,
+          refundMethod,
+          date: returnDateRaw,
+          reason,
+          isLeak,
+        } = parsed.data;
         const state = get();
-        const inv = state.invoices.find((i) => i.id === invoiceId);
-        if (!inv) return { ok: false, error: 'Invoice not found' };
-        const origLine = inv.lines.find((l) => l.productId === productId);
-        if (!origLine) return { ok: false, error: 'Product line not found on invoice' };
-        if (qty > origLine.qty) {
+        const inv = invoiceId ? state.invoices.find((i) => i.id === invoiceId) : undefined;
+        if (invoiceId && !inv) return { ok: false, error: 'Invoice not found' };
+        const origLine = inv ? inv.lines.find((l) => l.productId === productId) : undefined;
+        if (inv && !origLine) return { ok: false, error: 'Product line not found on invoice' };
+        if (origLine && qty > origLine.qty) {
           return { ok: false, error: `Cannot return ${qty} pcs; only ${origLine.qty} pcs billed.` };
         }
 
+        const resolvedCustomer = inv
+          ? state.customers.find((c) => c.id === inv.customerId)
+          : state.customers.find((c) => c.id === customerId);
+        if (!resolvedCustomer) {
+          return { ok: false, error: 'Customer party not found for return' };
+        }
+
         const origProd = state.products.find((p) => p.id === productId);
-        const avgSellPrice = origProd
-          ? getProductAvgSellingPrice(state.invoices, origProd)
-          : origLine.sellRate;
-        const matchesInvoiceRate = Math.abs(returnUnitAmount - origLine.sellRate) <= 1;
-        const matchesAvgRate = Math.abs(returnUnitAmount - avgSellPrice) <= 1;
-        if (!matchesInvoiceRate && !matchesAvgRate) {
+        const maxSoldPrice = origProd
+          ? Math.max(origLine?.sellRate ?? 0, getProductMaxSellingPrice(state.invoices, origProd))
+          : (origLine?.sellRate ?? 0);
+        if (maxSoldPrice > 0 && returnUnitAmount > maxSoldPrice) {
           return {
             ok: false,
-            error: `Recheck amount: Rs ${returnUnitAmount.toLocaleString()} does not match invoice rate (Rs ${origLine.sellRate.toLocaleString()}) or avg selling price (Rs ${avgSellPrice.toLocaleString()}).`,
+            error: `Recheck amount: Rs ${returnUnitAmount.toLocaleString()} exceeds max sold price (Rs ${maxSoldPrice.toLocaleString()}). Cannot accept return higher than selling price.`,
           };
         }
 
         const refundAmount = Math.round(returnUnitAmount * qty);
         let nextProducts = state.products;
+        const returnDate = returnDateRaw ?? getKarachiTodayIso();
 
-        if (isLeak && origProd && !/\bleak\b/i.test(origProd.name)) {
-          const leakName = `${origProd.name} Leak`;
-          const existingLeak = state.products.find(
+        if (isLeak && origProd && !/\b(scrap|leak)\b/i.test(origProd.name)) {
+          const scrapName = `${origProd.name} Scrap / Leak`;
+          const existingScrap = state.products.find(
             (p) =>
               p.brand.toLowerCase() === origProd.brand.toLowerCase() &&
-              p.name.toLowerCase() === leakName.toLowerCase()
+              p.name.toLowerCase() === scrapName.toLowerCase()
           );
-          if (existingLeak) {
+          if (existingScrap) {
             nextProducts = state.products.map((p) =>
-              p.id === existingLeak.id
+              p.id === existingScrap.id
                 ? {
                     ...p,
                     stockByGodam: {
@@ -1148,31 +1168,31 @@ export const useErpStore = create<ErpState>()(
               state.warehouses.map((w) => [w.id, 0])
             );
             stockByGodam[godam] = qty;
-            const newLeakProd: Product = {
+            const newScrapProd: Product = {
               id: makeUniqueId('p'),
-              sku: generateSmartSku(origProd.brand, leakName, usedSkus),
+              sku: generateSmartSku(origProd.brand, scrapName, usedSkus),
               brand: origProd.brand,
-              name: leakName,
-              category: origProd.category,
+              name: scrapName,
+              category: 'Scrap',
               size: origProd.size,
               rows: origProd.rows,
               unitMode: origProd.unitMode,
-              avgCost: Math.round(origProd.avgCost * 0.65),
-              sellPrice: Math.round(origProd.sellPrice * 0.65),
+              avgCost: 0,
+              sellPrice: 0,
               kgPerPc: origProd.kgPerPc,
               reorderPoint: 0,
               stockByGodam,
               batches: [
                 {
                   id: makeUniqueId('b'),
-                  date: getKarachiTodayIso(),
+                  date: returnDate,
                   godam,
                   qty,
-                  unitCost: Math.round(origProd.avgCost * 0.65),
+                  unitCost: 0,
                 },
               ],
             };
-            nextProducts = [newLeakProd, ...state.products];
+            nextProducts = [newScrapProd, ...state.products];
           }
         } else {
           nextProducts = state.products.map((p) =>
@@ -1182,17 +1202,22 @@ export const useErpStore = create<ErpState>()(
           );
         }
 
+        const itemLabel = origLine
+          ? `${origLine.brand} ${origLine.productName}`
+          : origProd
+          ? `${origProd.brand} ${origProd.name}`
+          : productId;
         const creditEntry: LedgerEntry = {
           id: makeUniqueId('lg-ret'),
-          date: getKarachiTodayIso(),
-          partyId: inv.customerId,
-          partyName: inv.customerName,
-          partyType: inv.isWalking ? 'Walking' : 'Customer',
+          date: returnDate,
+          partyId: resolvedCustomer.id,
+          partyName: inv?.customerName ?? resolvedCustomer.name,
+          partyType: resolvedCustomer.isWalking ? 'Walking' : 'Customer',
           entryType: 'Return',
-          method: 'Ledger',
+          method: refundMethod,
           debit: 0,
           credit: refundAmount,
-          note: `Return (${isLeak ? 'Leak' : 'Fresh'}) ${inv.id} · ${origLine.brand} ${origLine.productName} (${qty} pcs @ Rs ${returnUnitAmount.toLocaleString()}): ${reason}`,
+          note: `Return (${isLeak ? 'Defective Scrap' : 'Fresh'}) ${inv ? inv.id : 'Direct'} · ${itemLabel} (${qty} pcs @ Rs ${returnUnitAmount.toLocaleString()}): ${reason}`,
         };
 
         set({
@@ -1203,9 +1228,9 @@ export const useErpStore = create<ErpState>()(
               deviceName: state.deviceName,
               actorRole: state.operatorRole,
               severity: 'warning',
-              title: `Return ${qty} pcs (${isLeak ? 'Leak' : 'Fresh'}) · ${inv.id}`,
-              detail: `${inv.customerName} credited Rs ${refundAmount.toLocaleString()} into ${godam}`,
-              refId: inv.id,
+              title: `Return ${qty} pcs (${isLeak ? 'Scrap' : 'Fresh'}) · ${inv ? inv.id : resolvedCustomer.name}`,
+              detail: `${resolvedCustomer.name} · ${refundMethod} refund Rs ${refundAmount.toLocaleString()} (${godam})`,
+              refId: inv?.id ?? creditEntry.id,
             }),
             ...state.ownerAlerts,
           ].slice(0, 60),
@@ -1213,7 +1238,7 @@ export const useErpStore = create<ErpState>()(
 
         return {
           ok: true,
-          message: `Processed ${qty} pc ${isLeak ? 'Leak/Claim' : 'fresh'} return into ${godam} & credited Rs ${refundAmount.toLocaleString()}`,
+          message: `Processed ${qty} pc ${isLeak ? 'Scrap/Defect' : 'fresh'} return (${godam}) · ${refundMethod} refund Rs ${refundAmount.toLocaleString()}`,
         };
       },
 
@@ -1225,6 +1250,13 @@ export const useErpStore = create<ErpState>()(
         const { customerId, walkInName, comment, paymentMethod, paidAmount, date, dueDate, lines } =
           parsed.data;
         const state = get();
+        const todayIso = getKarachiTodayIso();
+        if (state.operatorRole !== 'admin_1' && date !== todayIso) {
+          return {
+            ok: false,
+            error: 'Invoice date is locked to today. Only ADMIN 1 can change invoice date.',
+          };
+        }
         const customer = state.customers.find((c) => c.id === customerId);
         if (!customer) return { ok: false, error: 'Customer not found' };
 
@@ -1288,17 +1320,19 @@ export const useErpStore = create<ErpState>()(
 
         const subtotal = builtLines.reduce((s, l) => s + l.lineTotal, 0);
         const totalProfit = builtLines.reduce((s, l) => s + l.lineProfit, 0);
+        const hasNamedWalkIn = customer.isWalking && Boolean(walkInName?.trim());
         const effectivePaid =
-          customer.isWalking || paymentMethod !== 'Credit'
+          (customer.isWalking && !hasNamedWalkIn) || paymentMethod !== 'Credit'
             ? paymentMethod === 'Credit'
               ? 0
               : Math.min(subtotal, paidAmount > 0 ? paidAmount : subtotal)
             : Math.min(subtotal, paidAmount);
 
-        if (customer.isWalking && effectivePaid < subtotal) {
+        if (customer.isWalking && !hasNamedWalkIn && effectivePaid < subtotal) {
           return {
             ok: false,
-            error: 'Walking Customer bills require full Cash or Bank payment.',
+            error:
+              'Anonymous Walking Customer bills require full Cash or Bank payment. Enter buyer name for end-of-day pending payment.',
           };
         }
 
@@ -1312,7 +1346,8 @@ export const useErpStore = create<ErpState>()(
         const newInvoice: Invoice = {
           id: invoiceId,
           date,
-          dueDate: paymentMethod === 'Credit' && dueDate ? dueDate : undefined,
+          dueDate:
+            paymentMethod === 'Credit' ? (dueDate || date) : undefined,
           customerId: customer.id,
           customerName: resolvedCustomerName,
           walkInName: cleanWalkIn,
@@ -1331,10 +1366,15 @@ export const useErpStore = create<ErpState>()(
             id: makeUniqueId('lg-b'),
             date,
             partyId: customer.id,
-            partyName: customer.name,
+            partyName: resolvedCustomerName,
             partyType: customer.isWalking ? 'Walking' : 'Customer',
             entryType: 'Bill',
-            method: customer.isWalking ? (paymentMethod === 'Bank' ? 'Bank' : 'Cash') : 'Ledger',
+            method:
+              customer.isWalking && paymentMethod !== 'Credit'
+                ? paymentMethod === 'Bank'
+                  ? 'Bank'
+                  : 'Cash'
+                : 'Ledger',
             debit: subtotal,
             credit: 0,
             note: `${invoiceId} · ${builtLines.map((l) => `${l.brand} (${l.godam})`).join(', ')}`,

@@ -178,8 +178,13 @@ export function computeMonthlySummary(params: {
     ? expenses.filter((e) => e.date.startsWith(monthPrefix))
     : expenses;
 
+  const filteredReturns = monthPrefix
+    ? ledgerEntries.filter((l) => l.entryType === 'Return' && l.date.startsWith(monthPrefix))
+    : ledgerEntries.filter((l) => l.entryType === 'Return');
+
   const revenue = filteredInvoices.reduce((s, i) => s + i.subtotal, 0);
-  const grossProfit = filteredInvoices.reduce((s, i) => s + i.totalProfit, 0);
+  const returnsAmount = filteredReturns.reduce((s, l) => s + l.credit, 0);
+  const grossProfit = filteredInvoices.reduce((s, i) => s + i.totalProfit, 0) - returnsAmount;
   const totalExpenses = filteredExpenses.reduce((s, e) => s + e.amount, 0);
 
   const valuation = getStockValuation(products);

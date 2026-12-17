@@ -256,15 +256,22 @@ export const CreateReceivingBatchSchema = z.object({
   lines: z.array(ReceivingBatchLineInputSchema).min(1, 'Add at least one batch item').max(50),
 });
 
-export const ProcessReturnSchema = z.object({
-  invoiceId: z.string().min(1),
-  productId: z.string().min(1),
-  godam: GodamIdSchema,
-  qty: z.number().int().positive('Return qty must be >= 1').max(1000),
-  returnUnitAmount: z.number().positive('Enter return unit amount').max(10000000),
-  reason: z.string().trim().min(3, 'Enter return reason').max(160),
-  isLeak: z.boolean().default(true),
-});
+export const ProcessReturnSchema = z
+  .object({
+    invoiceId: z.string().min(1).optional(),
+    customerId: z.string().min(1).optional(),
+    productId: z.string().min(1),
+    godam: GodamIdSchema,
+    qty: z.number().int().positive('Return qty must be >= 1').max(1000),
+    returnUnitAmount: z.number().positive('Enter return unit amount').max(10000000),
+    refundMethod: z.enum(['Ledger', 'Cash', 'Bank']).default('Ledger'),
+    date: IsoDateSchema.optional(),
+    reason: z.string().trim().min(3, 'Enter return reason').max(160),
+    isLeak: z.boolean().default(true),
+  })
+  .refine((d) => Boolean(d.invoiceId || d.customerId), {
+    message: 'Select an invoice or customer party for return',
+  });
 
 export const StockIntakeSchema = z.object({
   productId: z.string().min(1, 'Select a product'),

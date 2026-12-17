@@ -9,8 +9,9 @@ import {
   UserPlus,
   WhatsappLogo,
 } from '@phosphor-icons/react';
-import { ExpenseRecord, LedgerEntry } from '../schemas/erpSchemas';
+import { ExpenseRecord, GodamId, LedgerEntry } from '../schemas/erpSchemas';
 import { useErpStore } from '../store/useErpStore';
+import { getProductMaxSellingPrice } from '../engine/inventory';
 import {
   computeCashDrawerSummary,
   computeCashFlowTransactions,
@@ -21,6 +22,7 @@ import { exportPartyLedgerPdf } from '../utils/exportPdf';
 import { buildWhatsAppUrl, generateLedgerWhatsAppText } from '../utils/whatsapp';
 import { PartyPaymentDots } from '../components/ActivityDotMatrix';
 import { DataTable, ErpColumnDef } from '../components/DataTable';
+import { ProductSearchCombobox } from '../components/ProductSearchCombobox';
 import { QuickCreateType } from '../components/QuickCreateModals';
 import { SlidingTabs } from '../components/SlidingTabs';
 import { getKarachiTodayIso } from '../utils/date';
@@ -31,8 +33,11 @@ export const LedgerView: React.FC<{
   onShowToast: (msg: string) => void;
 }> = ({ initialPartyId = 'ALL', onOpenQuickModal, onShowToast }) => {
   const {
+    warehouses,
+    products,
     customers,
     suppliers,
+    invoices,
     ledgerEntries,
     expenses,
     openingCash,
@@ -41,6 +46,7 @@ export const LedgerView: React.FC<{
     recordSupplierPayment,
     recordExpense,
     recordLedgerAdjustment,
+    processInvoiceReturn,
     addCustomer,
   } = useErpStore();
 
@@ -58,7 +64,14 @@ export const LedgerView: React.FC<{
   const [adjMethod, setAdjMethod] = useState<'Cash' | 'Bank'>('Cash');
   const [adjAmount, setAdjAmount] = useState<string>('');
   const [adjNotes, setAdjNotes] = useState<string>('');
-  const [khataActionMode, setKhataActionMode] = useState<'payment' | 'adjustment'>('payment');
+  const [khataActionMode, setKhataActionMode] = useState<'payment' | 'return' | 'adjustment'>('payment');
+  const [retProductId, setRetProductId] = useState<string>(products[0]?.id ?? '');
+  const [retGodam, setRetGodam] = useState<GodamId>(warehouses[0]?.id ?? '1FA');
+  const [retQty, setRetQty] = useState<string>('1');
+  const [retUnitAmount, setRetUnitAmount] = useState<string>(String(products[0]?.sellPrice ?? ''));
+  const [retRefundMethod, setRetRefundMethod] = useState<'Ledger' | 'Cash' | 'Bank'>('Ledger');
+  const [retIsLeak, setRetIsLeak] = useState<boolean>(true);
+  const [retReason, setRetReason] = useState<string>('Customer return');
   const [payCustomerId, setPayCustomerId] = useState(
     initialPartyId !== 'ALL' ? initialPartyId : (customers[1]?.id ?? customers[0]?.id ?? '')
   );
@@ -286,6 +299,33 @@ export const LedgerView: React.FC<{
       onShowToast(res.message);
       setAdjAmount('');
       setAdjNotes('');
+    } else {
+      onShowToast(res.error);
+    }
+  };
+
+  const selectedReturnProd = products.find((p) => p.id === retProductId);
+  const selectedReturnMaxSold = selectedReturnProd
+    ? getProductMaxSellingPrice(invoices, selectedReturnProd)
+    : 0;
+
+  const handleStandaloneReturn = (e: React.FormEvent) => {
+    e.preventDefault();
+    const res = processInvoiceReturn({
+      customerId: payCustomerId,
+      productId: retProductId,
+      godam: retGodam,
+      qty: Math.max(1, Number(retQty) || 1),
+      returnUnitAmount: Number(retUnitAmount) || 0,
+      refundMethod: retRefundMethod,
+      date: payDate,
+      reason: retReason.trim() || 'Customer return',
+      isLeak: retIsLeak,
+    });
+    if (res.ok) {
+      onShowToast(res.message);
+      setRetQty('1');
+      setRetReason('Customer return');
     } else {
       onShowToast(res.error);
     }
@@ -693,10 +733,12 @@ export const LedgerView: React.FC<{
                     <span>
                       {khataActionMode === 'payment'
                         ? 'Record Payment / Advance'
+                        : khataActionMode === 'return'
+                        ? 'Return Goods (Wapsi / Claim)'
                         : 'Misc Loan / Cash Reversal'}
                     </span>
                   </div>
-                  <div className="flex gap-1 p-0.5 rounded-full bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[10.5px]">
+                  <div className="flex flex-wrap gap-1 p-0.5 rounded-full bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[10.5px]">
                     <button
                       type="button"
                       onClick={() => setKhataActionMode('payment')}
@@ -707,6 +749,17 @@ export const LedgerView: React.FC<{
                       }`}
                     >
                       Receipt
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setKhataActionMode('return')}
+                      className={`px-2.5 py-1 rounded-full font-semibold cursor-pointer ${
+                        khataActionMode === 'return'
+                          ? 'bg-[var(--accent-amber)] text-white'
+                          : 'text-[var(--text-secondary)]'
+                      }`}
+                    >
+                      Return Goods
                     </button>
                     <button
                       type="button"
@@ -817,6 +870,113 @@ export const LedgerView: React.FC<{
                     Update Ledger &amp; Cash Drawer
                   </button>
                 </form>
+                ) : khataActionMode === 'return' ? (
+                  <form onSubmit={handleStandaloneReturn} className="space-y-2.5">
+                    <div className="grid grid-cols-2 gap-2">
+                      <select
+                        value={payCustomerId}
+                        onChange={(e) => setPayCustomerId(e.target.value)}
+                        aria-label="Return customer"
+                        className="col-span-2 px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
+                      >
+                        {customers.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name} ({c.city})
+                          </option>
+                        ))}
+                      </select>
+                      <div className="col-span-2">
+                        <ProductSearchCombobox
+                          products={products}
+                          warehouses={warehouses}
+                          value={retProductId}
+                          onSelect={(prod) => {
+                            setRetProductId(prod.id);
+                            setRetUnitAmount(String(prod.sellPrice));
+                          }}
+                          placeholder="Search returned SKU, Brand, 26*25..."
+                        />
+                      </div>
+                      <select
+                        value={retGodam}
+                        onChange={(e) => setRetGodam(e.target.value as GodamId)}
+                        aria-label="Return godown"
+                        className="px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+                      >
+                        {warehouses.map((w) => (
+                          <option key={w.id} value={w.id}>
+                            Into {w.code} · {w.name}
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        type="number"
+                        min={1}
+                        required
+                        value={retQty}
+                        onChange={(e) => setRetQty(e.target.value)}
+                        placeholder="Qty (pcs)"
+                        aria-label="Return quantity"
+                        className="px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] tabular-nums"
+                      />
+                      <div>
+                        <input
+                          type="number"
+                          min={1}
+                          required
+                          value={retUnitAmount}
+                          onChange={(e) => setRetUnitAmount(e.target.value)}
+                          placeholder="Return Price (Rs)"
+                          aria-label="Return unit amount"
+                          className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] tabular-nums"
+                        />
+                        {selectedReturnMaxSold > 0 && (
+                          <div className="text-[10px] text-[var(--text-muted)] mt-0.5 tabular-nums">
+                            Max Sold Cap: Rs {selectedReturnMaxSold.toLocaleString()}
+                          </div>
+                        )}
+                      </div>
+                      <select
+                        value={retRefundMethod}
+                        onChange={(e) => setRetRefundMethod(e.target.value as 'Ledger' | 'Cash' | 'Bank')}
+                        aria-label="Return refund mode"
+                        className="px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] self-start"
+                      >
+                        <option value="Ledger">Minus from Khata</option>
+                        <option value="Cash">Refund Cash Drawer</option>
+                        <option value="Bank">Refund Bank Transfer</option>
+                      </select>
+                      <label className="col-span-2 inline-flex items-center gap-2 px-1 text-[11.5px] text-[var(--text-secondary)]">
+                        <input
+                          type="checkbox"
+                          checked={retIsLeak}
+                          onChange={(e) => setRetIsLeak(e.target.checked)}
+                        />
+                        <span>Defective / Warranty Claim (routes to Scrap; uncheck for Fresh stock)</span>
+                      </label>
+                      <input
+                        type="date"
+                        value={payDate}
+                        onChange={(e) => setPayDate(e.target.value)}
+                        aria-label="Return date"
+                        className="px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+                      />
+                      <input
+                        type="text"
+                        value={retReason}
+                        onChange={(e) => setRetReason(e.target.value)}
+                        placeholder="Reason (e.g. Leak core / party returned)"
+                        aria-label="Return reason"
+                        className="px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      className="w-full py-2 rounded-full bg-[var(--brand-navy)] text-white text-[12px] font-semibold cursor-pointer btn-press shadow-xs"
+                    >
+                      Post Return Goods ({retRefundMethod})
+                    </button>
+                  </form>
                 ) : (
                   <form onSubmit={handleLedgerAdjustment} className="space-y-3">
                     <div className="grid grid-cols-2 gap-2.5">

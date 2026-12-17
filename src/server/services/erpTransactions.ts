@@ -24,7 +24,7 @@ import {
 } from '../../db/schema.js';
 import { INITIAL_WAREHOUSES } from '../../data/inventoryCatalog.js';
 import { computeLineAmounts, computeWeightedAverageCost } from '../../engine/costing.js';
-import { getProductAvgSellingPrice } from '../../engine/inventory.js';
+import { getProductMaxSellingPrice } from '../../engine/inventory.js';
 import { computeInvoiceAgingSummary } from '../../engine/analytics.js';
 import {
   BrandMeta,
@@ -34,11 +34,11 @@ import {
   InvoiceLine,
   normalizeOperatorRole,
   OperatorRole,
-  type Product,
   ProfileModuleKey,
   ProfileVisibilityConfig,
 } from '../../schemas/erpSchemas.js';
 import { emitOwnerAlert } from '../middleware/deviceContext.js';
+import { getKarachiTodayIso } from '../../utils/date.js';
 
 function makeServerId(prefix: string): string {
   return `${prefix}-${randomUUID()}`;
@@ -330,6 +330,13 @@ export async function txCreateInvoice(
   }
 ) {
   return db.transaction(async (tx) => {
+    if (input.actorRole !== 'admin_1' && input.date !== getKarachiTodayIso()) {
+      return {
+        ok: false as const,
+        status: 400 as const,
+        error: 'Invoice date is locked to today. Only ADMIN 1 can change invoice date.',
+      };
+    }
     if (input.idempotencyKey) {
       const existing = await tx
         .select()
@@ -428,18 +435,20 @@ export async function txCreateInvoice(
 
     const subtotal = builtLines.reduce((s, l) => s + l.lineTotal, 0);
     const totalProfit = builtLines.reduce((s, l) => s + l.lineProfit, 0);
+    const hasNamedWalkIn = customer.isWalking && Boolean(input.walkInName?.trim());
     const effectivePaid =
-      customer.isWalking || input.paymentMethod !== 'Credit'
+      (customer.isWalking && !hasNamedWalkIn) || input.paymentMethod !== 'Credit'
         ? input.paymentMethod === 'Credit'
           ? 0
           : Math.min(subtotal, input.paidAmount > 0 ? input.paidAmount : subtotal)
         : Math.min(subtotal, input.paidAmount);
 
-    if (customer.isWalking && effectivePaid < subtotal) {
+    if (customer.isWalking && !hasNamedWalkIn && effectivePaid < subtotal) {
       return {
         ok: false as const,
         status: 400 as const,
-        error: 'Walking Customer bills require full Cash or Bank payment.',
+        error:
+          'Anonymous Walking Customer bills require full Cash or Bank payment. Enter buyer name for end-of-day pending payment.',
       };
     }
 
@@ -945,11 +954,13 @@ export async function txLedgerAdjustment(
 export async function txProcessReturn(
   db: ErpDatabase,
   input: {
-    invoiceId: string;
+    invoiceId?: string;
+    customerId?: string;
     productId: string;
     godam: GodamId;
     qty: number;
     returnUnitAmount?: number;
+    refundMethod?: 'Ledger' | 'Cash' | 'Bank';
     condition: 'Fresh' | 'Leak / Claim';
     note: string;
     date: string;
@@ -959,28 +970,37 @@ export async function txProcessReturn(
   }
 ) {
   return db.transaction(async (tx) => {
-    const [inv] = await tx.select().from(invoices).where(eq(invoices.id, input.invoiceId));
-    if (!inv) {
+    const inv = input.invoiceId
+      ? (await tx.select().from(invoices).where(eq(invoices.id, input.invoiceId)))[0]
+      : undefined;
+    if (input.invoiceId && !inv) {
       return { ok: false as const, status: 404 as const, error: `Invoice ${input.invoiceId} not found.` };
     }
-    const invLines = await tx
-      .select()
-      .from(invoiceLines)
-      .where(eq(invoiceLines.invoiceId, input.invoiceId));
-    const origLine = invLines.find((l) => l.productId === input.productId);
-    if (!origLine) {
+    const invLines = inv
+      ? await tx.select().from(invoiceLines).where(eq(invoiceLines.invoiceId, inv.id))
+      : [];
+    const origLine = inv ? invLines.find((l) => l.productId === input.productId) : undefined;
+    if (inv && !origLine) {
       return {
         ok: false as const,
         status: 400 as const,
-        error: `Product ${input.productId} is not on ${input.invoiceId}.`,
+        error: `Product ${input.productId} is not on ${inv.id}.`,
       };
     }
-    if (input.qty > origLine.qty) {
+    if (origLine && input.qty > origLine.qty) {
       return {
         ok: false as const,
         status: 400 as const,
-        error: `Cannot return ${input.qty} pcs — only ${origLine.qty} pcs billed on ${input.invoiceId}.`,
+        error: `Cannot return ${input.qty} pcs — only ${origLine.qty} pcs billed on ${inv!.id}.`,
       };
+    }
+    const resolvedCustId = inv?.customerId ?? input.customerId;
+    if (!resolvedCustId) {
+      return { ok: false as const, status: 400 as const, error: 'Select an invoice or customer party for return.' };
+    }
+    const [cust] = await tx.select().from(customers).where(eq(customers.id, resolvedCustId));
+    if (!cust) {
+      return { ok: false as const, status: 404 as const, error: 'Customer party not found.' };
     }
     const [prod] = await tx.select().from(products).where(eq(products.id, input.productId));
     if (!prod) {
@@ -989,7 +1009,7 @@ export async function txProcessReturn(
 
     const allInv = await tx.select().from(invoices);
     const allLines = await tx.select().from(invoiceLines);
-    const hydratedForAvg = allInv.map((i) => ({
+    const hydratedForMax = allInv.map((i) => ({
       ...i,
       dueDate: i.dueDate ?? undefined,
       walkInName: i.walkInName ?? undefined,
@@ -1012,22 +1032,16 @@ export async function txProcessReturn(
           lineProfit: l.lineProfit,
         })),
     }));
-    const avgSell = getProductAvgSellingPrice(hydratedForAvg, {
-      ...prod,
-      category: prod.category as Product['category'],
-      rows: prod.rows ?? undefined,
-      unitMode: prod.unitMode as 'pc' | 'kg',
-      kgPerPc: Number(prod.kgPerPc),
-      stockByGodam: {},
-      batches: [],
-    });
-    const expectedRate = origLine.sellRate || avgSell;
-    const enteredRate = input.returnUnitAmount ?? expectedRate;
-    if (Math.abs(enteredRate - expectedRate) > Math.max(1, Math.round(expectedRate * 0.02))) {
+    const maxSold = Math.max(
+      origLine?.sellRate ?? 0,
+      getProductMaxSellingPrice(hydratedForMax, { id: prod.id, sellPrice: prod.sellPrice })
+    );
+    const enteredRate = input.returnUnitAmount ?? maxSold;
+    if (maxSold > 0 && enteredRate > maxSold) {
       return {
         ok: false as const,
         status: 400 as const,
-        error: `Recheck amount: entered Rs ${enteredRate.toLocaleString()} does not match billed rate Rs ${origLine.sellRate.toLocaleString()} (avg selling Rs ${avgSell.toLocaleString()}).`,
+        error: `Recheck amount: Rs ${enteredRate.toLocaleString()} exceeds max sold price (Rs ${maxSold.toLocaleString()}).`,
       };
     }
 
@@ -1052,18 +1066,19 @@ export async function txProcessReturn(
       }
     }
 
+    const refundMethod = input.refundMethod ?? 'Ledger';
     const ledId = makeServerId('RET');
     await tx.insert(ledgerEntries).values({
       id: ledId,
       date: input.date,
-      partyId: inv.customerId,
-      partyName: inv.customerName,
-      partyType: inv.isWalking ? 'Walking' : 'Customer',
+      partyId: cust.id,
+      partyName: inv?.customerName ?? cust.name,
+      partyType: cust.isWalking ? 'Walking' : 'Customer',
       entryType: 'Return',
-      method: 'Ledger',
+      method: refundMethod,
       debit: 0,
       credit: refundCredit,
-      note: `Return ${input.qty}x ${prod.name} (${input.condition}) · ${input.invoiceId}${input.note ? ` · ${input.note}` : ''}`,
+      note: `Return ${input.qty}x ${prod.name} (${input.condition}) · ${inv ? inv.id : 'Direct'}${input.note ? ` · ${input.note}` : ''}`,
       deviceName: input.deviceName,
     });
 
@@ -1073,8 +1088,8 @@ export async function txProcessReturn(
       deviceName: input.deviceName,
       actorRole: input.actorRole,
       actorName: input.actorName,
-      title: `Return ${input.invoiceId} · ${prod.name}`,
-      detail: `${input.qty} pcs (${input.condition}) · Credit Rs ${refundCredit.toLocaleString()}`,
+      title: `Return ${inv ? inv.id : cust.name} · ${prod.name}`,
+      detail: `${input.qty} pcs (${input.condition}) · ${refundMethod} Rs ${refundCredit.toLocaleString()}`,
       refId: ledId,
     });
 

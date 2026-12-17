@@ -22,6 +22,8 @@ export function computeCustomerBalance(
   for (const e of entries) {
     if (e.partyId !== customer.id) continue;
     totalBilled += e.debit;
+    // Cash/Bank return refunds are paid back immediately, so net Khata due stays unchanged
+    if (e.entryType === 'Return' && e.method !== 'Ledger') continue;
     totalPaid += e.credit;
   }
 
@@ -56,6 +58,7 @@ export function computeDailyReceivables(
     if (e.entryType === 'Bill') {
       billedToday += e.debit;
     }
+    if (e.entryType === 'Return') continue;
     if (e.credit > 0) {
       if (e.partyType === 'Walking') {
         walkingCollectedToday += e.credit;
@@ -114,6 +117,11 @@ export function computeCashDrawerSummary(
     if ((e.entryType === 'Loan' || e.entryType === 'Cash Reversal') && e.debit > 0) {
       if (e.method === 'Cash') customerCashOutflows += e.debit;
       if (e.method === 'Bank') customerBankOutflows += e.debit;
+      continue;
+    }
+    if (e.entryType === 'Return') {
+      if (e.method === 'Cash') customerCashOutflows += e.credit;
+      if (e.method === 'Bank') customerBankOutflows += e.credit;
       continue;
     }
     if (e.credit <= 0) continue;
@@ -215,6 +223,25 @@ export function computeCashFlowTransactions(
       continue;
     }
 
+    if (e.entryType === 'Return') {
+      if (e.credit > 0) {
+        raw.push({
+          id: e.id,
+          date: e.date,
+          refLabel: e.id.toUpperCase(),
+          partyOrTitle: e.partyName,
+          typeLabel: `Return Refund · ${e.note || 'Return Goods'}`,
+          method: e.method,
+          cashIn: 0,
+          cashOut: e.method === 'Cash' ? e.credit : 0,
+          bankIn: 0,
+          bankOut: e.method === 'Bank' ? e.credit : 0,
+          sortOrder: 0,
+        });
+      }
+      continue;
+    }
+
     if (e.credit > 0) {
       raw.push({
         id: e.id,
@@ -296,7 +323,8 @@ export function computePartyRunningStatement(
   const rows: PartyStatementRow[] = [];
 
   for (const e of partyEntries) {
-    const nextBal = balance + e.debit - e.credit;
+    const isDirectCashBankReturn = e.entryType === 'Return' && e.method !== 'Ledger';
+    const nextBal = isDirectCashBankReturn ? balance : balance + e.debit - e.credit;
     if (startDate && e.date < startDate) {
       balance = nextBal;
       openingBeforeRange = balance;
@@ -307,11 +335,17 @@ export function computePartyRunningStatement(
     }
     balance = nextBal;
     totalDebit += e.debit;
-    totalCredit += e.credit;
+    if (!isDirectCashBankReturn) {
+      totalCredit += e.credit;
+    }
     const invMatch = e.note.match(/(INV-\d+)/i);
     rows.push({
       entry: e,
-      refNo: invMatch ? invMatch[1] : e.method,
+      refNo: isDirectCashBankReturn
+        ? `${e.method} Return`
+        : invMatch
+        ? invMatch[1]
+        : e.method,
       voucherNo: e.id.toUpperCase(),
       runningBalance: balance,
     });
@@ -369,6 +403,16 @@ export function computeCashFlowTimeline(
         if (e.method === 'Cash') day.cashOut += outflow;
         if (e.method === 'Bank') day.bankOut += outflow;
       }
+      continue;
+    }
+    if ((e.entryType === 'Loan' || e.entryType === 'Cash Reversal') && e.debit > 0) {
+      if (e.method === 'Cash') day.cashOut += e.debit;
+      if (e.method === 'Bank') day.bankOut += e.debit;
+      continue;
+    }
+    if (e.entryType === 'Return') {
+      if (e.method === 'Cash') day.cashOut += e.credit;
+      if (e.method === 'Bank') day.bankOut += e.credit;
       continue;
     }
     if (e.credit > 0) {

@@ -297,9 +297,31 @@ export function matchesProductQuery(
     if (hasDimAndRow || hasBothNums) return true;
   }
 
-  return normTokens.every(
-    (tok) => normHay.includes(tok) || compactDimHay.includes(tok)
-  );
+  return normTokens.every((tok) => {
+    if (normHay.includes(tok) || compactDimHay.includes(tok)) return true;
+    // Support 1-2 letter brand prefix + 4-digit size shorthand (e.g. "k2625" -> King 26x25)
+    const shortMatch = tok.match(/^([a-z]{1,2})(\d{4})$/);
+    if (shortMatch) {
+      const [, prefix, digits] = shortMatch;
+      return product.brand.toLowerCase().startsWith(prefix) && compactDimHay.includes(digits);
+    }
+    return false;
+  });
+}
+
+export function getProductMaxSellingPrice(
+  invoices: readonly Invoice[],
+  product: Pick<Product, 'id' | 'sellPrice'>
+): number {
+  let maxRate = product.sellPrice;
+  for (const inv of invoices) {
+    for (const l of inv.lines) {
+      if (l.productId === product.id && l.sellRate > maxRate) {
+        maxRate = l.sellRate;
+      }
+    }
+  }
+  return maxRate;
 }
 
 export function getProductAvgSellingPrice(

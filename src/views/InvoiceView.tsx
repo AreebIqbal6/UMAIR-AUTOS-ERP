@@ -40,9 +40,11 @@ export const InvoiceView: React.FC<{
     createInvoice,
     recordPayment,
     processInvoiceReturn,
+    verifyAdmin1Password,
   } = useErpStore();
 
   const showProfitAllowed = canSeeProfit(operatorRole, profileVisibility);
+  const isAdmin1 = operatorRole === 'admin_1';
 
   const [activeTab, setActiveTab] = useState<InvoiceTab>(initialTab);
   const [deskFilter, setDeskFilter] = useState<DeskFilter>('all');
@@ -70,6 +72,7 @@ export const InvoiceView: React.FC<{
   const [paymentMethod, setPaymentMethod] = useState<'Cash' | 'Bank' | 'Credit'>('Cash');
   const [paidAmount, setPaidAmount] = useState('');
   const [date, setDate] = useState(() => getKarachiTodayIso());
+  const [dateUnlocked, setDateUnlocked] = useState(false);
   const [dueDate, setDueDate] = useState(() => addDaysToIso(getKarachiTodayIso(), 14));
   const [skuScanInput, setSkuScanInput] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -378,6 +381,8 @@ export const InvoiceView: React.FC<{
         setPaidAmount('');
         setWalkInName('');
         setComment('');
+        setDate(getKarachiTodayIso());
+        setDateUnlocked(false);
         setLines([
           {
             key: `l-${Date.now()}`,
@@ -622,6 +627,18 @@ export const InvoiceView: React.FC<{
           onChangePaidAmount={setPaidAmount}
           date={date}
           onChangeDate={setDate}
+          isAdmin1={isAdmin1}
+          dateUnlocked={dateUnlocked}
+          onUnlockDateWithPassword={async (pwd) => {
+            const ok = await verifyAdmin1Password(pwd);
+            if (ok) {
+              setDateUnlocked(true);
+              onShowToast('Invoice date unlocked for this bill (ADMIN 1)');
+              return true;
+            }
+            onShowToast('Incorrect ADMIN 1 password — invoice date remains locked to today');
+            return false;
+          }}
           dueDate={dueDate}
           onChangeDueDate={setDueDate}
           skuScanInput={skuScanInput}
