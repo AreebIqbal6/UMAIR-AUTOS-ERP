@@ -1,11 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { MagnifyingGlass, X } from '@phosphor-icons/react';
-import type { Product, Warehouse } from '../schemas/erpSchemas';
+import type { BrandMeta, Product, Warehouse } from '../schemas/erpSchemas';
 import { getTotalStock, matchesProductQuery } from '../engine/inventory';
 
 interface ProductSearchComboboxProps {
   products: readonly Product[];
   warehouses: readonly Warehouse[];
+  brandConfigs?: Record<string, BrandMeta>;
   value: string;
   onSelect: (product: Product) => void;
   placeholder?: string;
@@ -15,9 +16,10 @@ interface ProductSearchComboboxProps {
 export const ProductSearchCombobox: React.FC<ProductSearchComboboxProps> = ({
   products,
   warehouses,
+  brandConfigs,
   value,
   onSelect,
-  placeholder = 'Search brand, size (26*25 or 26,5), SKU (KI-2625), 5R, godown...',
+  placeholder = 'Search brand, code (AC, KI), size (26*25), SKU, 5R, godown...',
   showCostHint = false,
 }) => {
   const selected = products.find((p) => p.id === value);
@@ -39,7 +41,7 @@ export const ProductSearchCombobox: React.FC<ProductSearchComboboxProps> = ({
   const matches = useMemo(() => {
     const trimmed = query.trim().toLowerCase();
     const filtered = trimmed
-      ? products.filter((p) => matchesProductQuery(p, query, warehouses))
+      ? products.filter((p) => matchesProductQuery(p, query, warehouses, brandConfigs))
       : [...products];
     if (trimmed) {
       filtered.sort((a, b) => {
@@ -50,7 +52,7 @@ export const ProductSearchCombobox: React.FC<ProductSearchComboboxProps> = ({
       });
     }
     return filtered.slice(0, 60);
-  }, [products, warehouses, query]);
+  }, [products, warehouses, brandConfigs, query]);
 
   const safeIdx = matches.length > 0 ? Math.min(highlightIdx, matches.length - 1) : 0;
 

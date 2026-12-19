@@ -10,6 +10,7 @@ import {
   Warning,
 } from '@phosphor-icons/react';
 import {
+  BrandMeta,
   Customer,
   GodamId,
   Invoice,
@@ -23,6 +24,7 @@ import {
   pickBestGodam,
   type GodamAvailabilityCheck,
 } from '../../engine/inventory';
+import { DatePickerInput } from '../../components/DatePickerInput';
 import { ProductSearchCombobox } from '../../components/ProductSearchCombobox';
 import { LiveReceiptPreview } from '../../components/LiveReceiptPreview';
 
@@ -48,6 +50,7 @@ interface InvoiceBuilderTabProps {
   builderFormRef: React.RefObject<HTMLFormElement | null>;
   builderCustomerRef: React.RefObject<HTMLSelectElement | null>;
   warehouses: Warehouse[];
+  brandConfigs?: Record<string, BrandMeta>;
   products: Product[];
   customers: Customer[];
   invoices: Invoice[];
@@ -68,6 +71,7 @@ interface InvoiceBuilderTabProps {
   onChangeDate: (d: string) => void;
   isAdmin1: boolean;
   dateUnlocked: boolean;
+  onLockDate: () => void;
   onUnlockDateWithPassword: (pwd: string) => Promise<boolean>;
   dueDate: string;
   onChangeDueDate: (d: string) => void;
@@ -92,6 +96,7 @@ export const InvoiceBuilderTab: React.FC<InvoiceBuilderTabProps> = ({
   builderFormRef,
   builderCustomerRef,
   warehouses,
+  brandConfigs,
   products,
   customers,
   invoices,
@@ -112,6 +117,7 @@ export const InvoiceBuilderTab: React.FC<InvoiceBuilderTabProps> = ({
   onChangeDate,
   isAdmin1,
   dateUnlocked,
+  onLockDate,
   onUnlockDateWithPassword,
   dueDate,
   onChangeDueDate,
@@ -305,14 +311,21 @@ export const InvoiceBuilderTab: React.FC<InvoiceBuilderTabProps> = ({
                   Unlock Date
                 </button>
               )}
+              {isAdmin1 && dateUnlocked && (
+                <button
+                  type="button"
+                  onClick={onLockDate}
+                  className="text-[10px] font-semibold text-[var(--accent-emerald)] hover:underline cursor-pointer"
+                >
+                  Lock Date
+                </button>
+              )}
             </div>
-            <input
-              type="date"
-              aria-label="Invoice Date"
+            <DatePickerInput
+              ariaLabel="Invoice Date"
               disabled={!dateUnlocked}
               value={date}
-              onChange={(e) => onChangeDate(e.target.value)}
-              className="w-full px-2.5 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[var(--text-primary)] disabled:opacity-70 disabled:cursor-not-allowed"
+              onChange={onChangeDate}
             />
             {showDateUnlock && !dateUnlocked && (
               <div className="mt-1.5 flex items-center gap-1">
@@ -342,18 +355,16 @@ export const InvoiceBuilderTab: React.FC<InvoiceBuilderTabProps> = ({
           </div>
 
           {paymentMethod === 'Credit' && (!selectedBuilderCustomer?.isWalking || hasNamedWalkIn) && (
-            <label className="sm:col-span-4 block">
+            <div className="sm:col-span-4 block">
               <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
                 Agreed Due Date
               </span>
-              <input
-                type="date"
+              <DatePickerInput
+                ariaLabel="Agreed Due Date"
                 value={dueDate}
-                min={date}
-                onChange={(e) => onChangeDueDate(e.target.value)}
-                className="w-full px-2.5 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
+                onChange={onChangeDueDate}
               />
-            </label>
+            </div>
           )}
         </div>
 
@@ -374,6 +385,7 @@ export const InvoiceBuilderTab: React.FC<InvoiceBuilderTabProps> = ({
                     <ProductSearchCombobox
                       products={products}
                       warehouses={warehouses}
+                      brandConfigs={brandConfigs}
                       value={line.productId}
                       showCostHint={canShowProfit}
                       onSelect={(nextProd) => {
@@ -382,7 +394,7 @@ export const InvoiceBuilderTab: React.FC<InvoiceBuilderTabProps> = ({
                           productId: nextProd.id,
                           godam: pickBestGodam(nextProd, warehouses),
                           unitMode: nextProd.unitMode,
-                          sellRate: String(nextProd.sellPrice),
+                          sellRate: '',
                           weightKg: nextProd.kgPerPc * qtyNum,
                         });
                       }}

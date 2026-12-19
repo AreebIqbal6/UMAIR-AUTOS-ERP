@@ -23,7 +23,7 @@ export async function exportErpWorkbookExcel(input: {
   warehouses?: Warehouse[];
   products: Product[];
   customers: Customer[];
-  suppliers: SupplierPayable[];
+  suppliers?: SupplierPayable[];
   invoices: Invoice[];
   ledgerEntries: LedgerEntry[];
   expenses: ExpenseRecord[];
@@ -63,7 +63,6 @@ export async function exportErpWorkbookExcel(input: {
     { metric: 'Net Monthly Profit', value: summary.netProfit },
     { metric: `Warehouse Stock Valuation (${whIds.length} Locations)`, value: summary.stockEvaluation },
     { metric: 'Customer Receivables', value: summary.totalReceivables },
-    { metric: 'Supplier Payables', value: summary.totalPayables },
   ].forEach((r) => wsSummary.addRow(r));
 
   // Sheet 2: Dynamic Multi-Warehouse Inventory
@@ -130,11 +129,11 @@ export async function exportErpWorkbookExcel(input: {
     })
   );
 
-  // Sheet 4: Party & Vendor Balances
-  const wsLedgers = wb.addWorksheet('Ledgers');
+  // Sheet 4: Customer Khata Balances
+  const wsLedgers = wb.addWorksheet('Customer Khata');
   wsLedgers.columns = [
     { header: 'Type', key: 'type', width: 14 },
-    { header: 'Party / Vendor', key: 'name', width: 28 },
+    { header: 'Customer / Party', key: 'name', width: 28 },
     { header: 'City', key: 'city', width: 14 },
     { header: 'Total Billed', key: 'billed', width: 16 },
     { header: 'Total Paid', key: 'paid', width: 16 },
@@ -151,16 +150,6 @@ export async function exportErpWorkbookExcel(input: {
       billed: bal.totalBilled,
       paid: bal.totalPaid,
       balance: bal.netReceivable,
-    });
-  });
-  input.suppliers.forEach((s) => {
-    wsLedgers.addRow({
-      type: 'Payable',
-      name: sanitizeSpreadsheetCell(s.vendorName),
-      city: sanitizeSpreadsheetCell(s.city),
-      billed: s.totalBilled,
-      paid: s.totalPaid,
-      balance: Math.max(0, s.totalBilled - s.totalPaid),
     });
   });
 

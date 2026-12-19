@@ -7,6 +7,7 @@ import {
   Plus,
   ShieldCheck,
   SlidersHorizontal,
+  Trash,
   X,
 } from '@phosphor-icons/react';
 import {
@@ -40,13 +41,13 @@ export const ApprovalsView: React.FC<{ onShowToast: (msg: string) => void }> = (
     profileVisibility,
     requestNewDeviceAccess,
     decideDeviceAccess,
+    deleteDevice,
     updateProfileVisibility,
     changeProfilePassword,
   } = useErpStore();
 
   const isAdmin1 = canApproveDevices(operatorRole);
   const [tab, setTab] = useState<'devices' | 'permissions'>('devices');
-  const [adminPassword, setAdminPassword] = useState('');
   const [showRequestForm, setShowRequestForm] = useState(false);
   const [reqDeviceName, setReqDeviceName] = useState('');
   const [reqBy, setReqBy] = useState('');
@@ -70,13 +71,13 @@ export const ApprovalsView: React.FC<{ onShowToast: (msg: string) => void }> = (
   );
 
   const handleDecision = async (deviceId: string, status: 'active' | 'revoked') => {
-    if (!adminPassword.trim()) {
-      onShowToast('Enter ADMIN 1 password first to approve or revoke a device.');
-      return;
-    }
-    const res = await decideDeviceAccess(deviceId, status, adminPassword);
+    const res = await decideDeviceAccess(deviceId, status);
     onShowToast(res.ok ? res.message : res.error);
-    if (res.ok) setAdminPassword('');
+  };
+
+  const handleDelete = (deviceId: string) => {
+    const res = deleteDevice(deviceId);
+    onShowToast(res.ok ? res.message : res.error);
   };
 
   const handleRequestDevice = (e: React.FormEvent) => {
@@ -132,7 +133,7 @@ export const ApprovalsView: React.FC<{ onShowToast: (msg: string) => void }> = (
             Device Approvals &amp; Access
           </h1>
           <p className="text-[13px] text-[var(--text-muted)] mt-0.5">
-            Live active terminals, new device access requests (ADMIN 1 password required), and profile visibility
+            Live active terminals, new device access requests (approved directly from ADMIN 1&apos;s window), and profile visibility
           </p>
         </div>
 
@@ -264,21 +265,6 @@ export const ApprovalsView: React.FC<{ onShowToast: (msg: string) => void }> = (
 
       {tab === 'devices' ? (
         <div className="space-y-4">
-          {isAdmin1 && (
-            <div className="cadra-card p-4 flex flex-wrap items-center justify-between gap-3">
-              <div className="inline-flex items-center gap-2 text-[12.5px] font-semibold text-[var(--text-primary)]">
-                <Key size={15} className="text-[var(--brand-crimson)]" />
-                <span>ADMIN 1 Authorization Password (required to Approve / Revoke any device)</span>
-              </div>
-              <input
-                type="password"
-                value={adminPassword}
-                onChange={(e) => setAdminPassword(e.target.value)}
-                placeholder="Enter ADMIN 1 password"
-                className="w-full sm:w-64 px-3 py-1.5 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[12px]"
-              />
-            </div>
-          )}
 
           {pendingDevices.length > 0 && (
             <section className="cadra-card p-5 space-y-3">
@@ -384,7 +370,7 @@ export const ApprovalsView: React.FC<{ onShowToast: (msg: string) => void }> = (
                           </span>
                         </td>
                         {isAdmin1 && (
-                          <td className="py-2.5 text-right space-x-1.5">
+                          <td className="py-2.5 text-right space-x-1.5 whitespace-nowrap">
                             {dev.status !== 'active' ? (
                               <button
                                 type="button"
@@ -403,6 +389,17 @@ export const ApprovalsView: React.FC<{ onShowToast: (msg: string) => void }> = (
                                   Revoke
                                 </button>
                               )
+                            )}
+                            {!isCurrent && (
+                              <button
+                                type="button"
+                                onClick={() => handleDelete(dev.id)}
+                                title="Delete device permanently"
+                                aria-label={`Delete ${dev.deviceName}`}
+                                className="p-1.5 rounded-full border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--brand-crimson)] hover:border-[var(--brand-crimson)]/40 cursor-pointer align-middle"
+                              >
+                                <Trash size={13} />
+                              </button>
                             )}
                           </td>
                         )}

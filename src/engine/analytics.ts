@@ -211,7 +211,192 @@ export function computeMonthlySummary(params: {
   };
 }
 
-export type ProfitPeriodMode = 'day' | 'month' | 'year' | 'custom' | 'all';
+export type ProfitPeriodMode = 'day' | 'week' | 'month' | 'year' | 'custom' | 'all';
+export type PeriodGranularity = 'daily' | 'weekly' | 'monthly' | 'yearly';
+
+export interface PeriodProfitRow {
+  periodKey: string;
+  periodLabel: string;
+  invoiceCount: number;
+  unitsSold: number;
+  grossSales: number;
+  returnsAmount: number;
+  totalSales: number;
+  totalCost: number;
+  grossProfit: number;
+  expenses: number;
+  netProfit: number;
+  marginPct: number;
+}
+
+export interface PeriodProfitSeries {
+  granularity: PeriodGranularity;
+  rows: PeriodProfitRow[];
+  totals: {
+    invoiceCount: number;
+    unitsSold: number;
+    grossSales: number;
+    returnsAmount: number;
+    totalSales: number;
+    totalCost: number;
+    grossProfit: number;
+    expenses: number;
+    netProfit: number;
+    marginPct: number;
+  };
+  averages: {
+    avgSales: number;
+    avgCost: number;
+    avgGrossProfit: number;
+    avgExpenses: number;
+    avgNetProfit: number;
+  };
+}
+
+function getMondayStartIso(dateIso: string): string {
+  const ts = Date.parse(`${dateIso}T00:00:00Z`);
+  if (!Number.isFinite(ts)) return dateIso;
+  const d = new Date(ts);
+  const day = d.getUTCDay();
+  const diff = day === 0 ? -6 : 1 - day;
+  d.setUTCDate(d.getUTCDate() + diff);
+  return d.toISOString().slice(0, 10);
+}
+
+function addDaysUtcIso(dateIso: string, delta: number): string {
+  const ts = Date.parse(`${dateIso}T00:00:00Z`);
+  if (!Number.isFinite(ts)) return dateIso;
+  const d = new Date(ts);
+  d.setUTCDate(d.getUTCDate() + delta);
+  return d.toISOString().slice(0, 10);
+}
+
+/**
+ * Period-by-period Profit Analysis (Daily / Weekly / Monthly / Yearly) with exact
+ * Total Cost, Total Sales, Gross Profit, Expenses, Net Profit, and Period Averages.
+ */
+export function computePeriodProfitSeries(params: {
+  invoices: readonly Invoice[];
+  expenses: readonly ExpenseRecord[];
+  ledgerEntries: readonly LedgerEntry[];
+  granularity: PeriodGranularity;
+}): PeriodProfitSeries {
+  const { invoices, expenses, ledgerEntries, granularity } = params;
+
+  const keyFor = (dateIso: string): { key: string; label: string } => {
+    if (granularity === 'daily') return { key: dateIso, label: dateIso };
+    if (granularity === 'weekly') {
+      const start = getMondayStartIso(dateIso);
+      const end = addDaysUtcIso(start, 6);
+      return { key: start, label: `Week of ${start} → ${end}` };
+    }
+    if (granularity === 'monthly') return { key: dateIso.slice(0, 7), label: dateIso.slice(0, 7) };
+    return { key: dateIso.slice(0, 4), label: dateIso.slice(0, 4) };
+  };
+
+  const map = new Map<string, PeriodProfitRow>();
+  const ensure = (dateIso: string): PeriodProfitRow => {
+    const { key, label } = keyFor(dateIso);
+    let row = map.get(key);
+    if (!row) {
+      row = {
+        periodKey: key,
+        periodLabel: label,
+        invoiceCount: 0,
+        unitsSold: 0,
+        grossSales: 0,
+        returnsAmount: 0,
+        totalSales: 0,
+        totalCost: 0,
+        grossProfit: 0,
+        expenses: 0,
+        netProfit: 0,
+        marginPct: 0,
+      };
+      map.set(key, row);
+    }
+    return row;
+  };
+
+  for (const inv of invoices) {
+    const row = ensure(inv.date);
+    row.invoiceCount += 1;
+    row.unitsSold += inv.lines.reduce((s, l) => s + l.qty, 0);
+    row.grossSales += inv.subtotal;
+    row.totalCost += Math.max(0, inv.subtotal - inv.totalProfit);
+  }
+  for (const le of ledgerEntries) {
+    if (le.entryType !== 'Return') continue;
+    const row = ensure(le.date);
+    row.returnsAmount += le.credit;
+  }
+  for (const ex of expenses) {
+    const row = ensure(ex.date);
+    row.expenses += ex.amount;
+  }
+
+  const rows = [...map.values()]
+    .map((r) => {
+      const totalSales = r.grossSales - r.returnsAmount;
+      const grossProfit = totalSales - r.totalCost;
+      const netProfit = grossProfit - r.expenses;
+      const marginPct = totalSales > 0 ? Number(((netProfit / totalSales) * 100).toFixed(1)) : 0;
+      return { ...r, totalSales, grossProfit, netProfit, marginPct };
+    })
+    .sort((a, b) => b.periodKey.localeCompare(a.periodKey));
+
+  // Label weeks sequentially (Week 1, Week 2...) oldest-to-newest for clarity
+  if (granularity === 'weekly') {
+    const asc = [...rows].reverse();
+    asc.forEach((r, idx) => {
+      const end = addDaysUtcIso(r.periodKey, 6);
+      r.periodLabel = `Week ${idx + 1} (${r.periodKey} to ${end})`;
+    });
+  }
+
+  const totals = rows.reduce(
+    (acc, r) => ({
+      invoiceCount: acc.invoiceCount + r.invoiceCount,
+      unitsSold: acc.unitsSold + r.unitsSold,
+      grossSales: acc.grossSales + r.grossSales,
+      returnsAmount: acc.returnsAmount + r.returnsAmount,
+      totalSales: acc.totalSales + r.totalSales,
+      totalCost: acc.totalCost + r.totalCost,
+      grossProfit: acc.grossProfit + r.grossProfit,
+      expenses: acc.expenses + r.expenses,
+      netProfit: acc.netProfit + r.netProfit,
+      marginPct: 0,
+    }),
+    {
+      invoiceCount: 0,
+      unitsSold: 0,
+      grossSales: 0,
+      returnsAmount: 0,
+      totalSales: 0,
+      totalCost: 0,
+      grossProfit: 0,
+      expenses: 0,
+      netProfit: 0,
+      marginPct: 0,
+    }
+  );
+  totals.marginPct =
+    totals.totalSales > 0 ? Number(((totals.netProfit / totals.totalSales) * 100).toFixed(1)) : 0;
+
+  const divisor = Math.max(1, rows.length);
+  return {
+    granularity,
+    rows,
+    totals,
+    averages: {
+      avgSales: Math.round(totals.totalSales / divisor),
+      avgCost: Math.round(totals.totalCost / divisor),
+      avgGrossProfit: Math.round(totals.grossProfit / divisor),
+      avgExpenses: Math.round(totals.expenses / divisor),
+      avgNetProfit: Math.round(totals.netProfit / divisor),
+    },
+  };
+}
 
 export interface ProfitBreakdownRow {
   periodKey: string;
@@ -256,6 +441,11 @@ export function computeProfitAndLossStatement(params: {
   const matchesPeriod = (date: string): boolean => {
     if (periodMode === 'all') return true;
     if (periodMode === 'day') return date === periodValue;
+    if (periodMode === 'week') {
+      const weekStart = getMondayStartIso(periodValue);
+      const weekEnd = addDaysUtcIso(weekStart, 6);
+      return date >= weekStart && date <= weekEnd;
+    }
     if (periodMode === 'month') return date.startsWith(periodValue.slice(0, 7));
     if (periodMode === 'year') return date.startsWith(periodValue.slice(0, 4));
     if (startDate && date < startDate) return false;
@@ -337,13 +527,15 @@ export function computeProfitAndLossStatement(params: {
   const periodLabel =
     periodMode === 'day'
       ? `Daily (${periodValue})`
-      : periodMode === 'month'
-        ? `Monthly (${periodValue.slice(0, 7)})`
-        : periodMode === 'year'
-          ? `Yearly (${periodValue.slice(0, 4)})`
-          : periodMode === 'custom'
-            ? `${startDate || 'Start'} to ${endDate || 'Today'}`
-            : 'All Active Records';
+      : periodMode === 'week'
+        ? `Weekly (${getMondayStartIso(periodValue)} to ${addDaysUtcIso(getMondayStartIso(periodValue), 6)})`
+        : periodMode === 'month'
+          ? `Monthly (${periodValue.slice(0, 7)})`
+          : periodMode === 'year'
+            ? `Yearly (${periodValue.slice(0, 4)})`
+            : periodMode === 'custom'
+              ? `${startDate || 'Start'} to ${endDate || 'Today'}`
+              : 'All Active Records';
 
   return {
     periodLabel,

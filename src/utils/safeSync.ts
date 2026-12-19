@@ -25,6 +25,7 @@ export interface OfflineSyncMutation {
     | 'OPENING_BALANCES'
     | 'DEVICE_REQUEST'
     | 'DEVICE_DECIDE'
+    | 'DELETE_DEVICE'
     | 'PROFILE_PERMISSIONS';
   summary: string;
   payload: Record<string, unknown> | unknown[];
@@ -131,6 +132,7 @@ export const KIND_ENDPOINT_MAP: Record<OfflineSyncMutation['kind'], string> = {
   OPENING_BALANCES: '/api/erp/opening-balances',
   DEVICE_REQUEST: '/api/erp/devices/request',
   DEVICE_DECIDE: '/api/erp/devices/decide',
+  DELETE_DEVICE: '/api/erp/devices/delete',
   PROFILE_PERMISSIONS: '/api/erp/permissions',
 };
 

@@ -7,6 +7,7 @@ import {
   Moon,
   Plus,
   Sun,
+  Tag,
 } from '@phosphor-icons/react';
 
 interface FloatingDockProps {
@@ -17,6 +18,7 @@ interface FloatingDockProps {
   onOpenTransfer: () => void;
   onOpenGodams: () => void;
   onOpenShortcuts: () => void;
+  onOpenBrandCodes: () => void;
 }
 
 export const FloatingDock: React.FC<FloatingDockProps> = ({
@@ -27,6 +29,7 @@ export const FloatingDock: React.FC<FloatingDockProps> = ({
   onOpenTransfer,
   onOpenGodams,
   onOpenShortcuts,
+  onOpenBrandCodes,
 }) => {
   const buttons = [
     {
@@ -58,6 +61,12 @@ export const FloatingDock: React.FC<FloatingDockProps> = ({
       label: 'Warehouses (Alt+5)',
       icon: <Globe size={16} />,
       onClick: onOpenGodams,
+    },
+    {
+      id: 'brand-codes',
+      label: 'Brand Initials & Codes (B)',
+      icon: <Tag size={16} />,
+      onClick: onOpenBrandCodes,
     },
     {
       id: 'keys',

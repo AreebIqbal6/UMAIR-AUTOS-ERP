@@ -1,7 +1,14 @@
 import React, { useRef, useState } from 'react';
-import { Tag, UserPlus, Warehouse as WarehouseIcon, X } from '@phosphor-icons/react';
+import { ImageSquare, Tag, UserPlus, Warehouse as WarehouseIcon, X } from '@phosphor-icons/react';
 import { useErpStore } from '../store/useErpStore';
-import { type Customer, FIN_TYPES, type FinType } from '../schemas/erpSchemas';
+import {
+  type BrandMeta,
+  type Customer,
+  FIN_TYPES,
+  type FinRowRange,
+  type FinType,
+} from '../schemas/erpSchemas';
+import { getBrandInitialCode } from '../data/inventoryCatalog';
 import { useFocusTrap } from '../hooks/useFocusTrap';
 
 export type QuickCreateType = null | 'customer' | 'warehouse' | 'brand';
@@ -38,12 +45,18 @@ export const QuickCreateModals: React.FC<QuickCreateModalsProps> = ({
   const [whBins, setWhBins] = useState('120');
   const [whColor, setWhColor] = useState(COLOR_OPTIONS[0]);
 
-  // Brand fields (Name + ZigZag/Flat Fin 2R-8R + Sizes)
+  // Brand fields (Name + Code + Separate Fin Rows + Sizes + Image Extract)
   const [brandName, setBrandName] = useState('');
+  const [brandCode, setBrandCode] = useState('');
   const [finTypes, setFinTypes] = useState<FinType[]>(['ZigZag', 'Flat Fin']);
-  const [minRows, setMinRows] = useState(2);
-  const [maxRows, setMaxRows] = useState(8);
+  const [finRows, setFinRows] = useState<Record<FinType, FinRowRange>>({
+    ZigZag: { minRows: 2, maxRows: 8 },
+    'Flat Fin': { minRows: 2, maxRows: 8 },
+  });
   const [brandSizes, setBrandSizes] = useState('');
+  const [extractingImage, setExtractingImage] = useState(false);
+  const [imagePreviewUrl, setImagePreviewUrl] = useState<string | null>(null);
+  const brandImageInputRef = useRef<HTMLInputElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
 
   useFocusTrap(Boolean(type), dialogRef, onClose);
@@ -88,25 +101,97 @@ export const QuickCreateModals: React.FC<QuickCreateModalsProps> = ({
   const submitBrand = (e: React.FormEvent) => {
     e.preventDefault();
     const clean = brandName.trim();
+    const activeFins: FinType[] = finTypes.length > 0 ? finTypes : ['ZigZag'];
+    const finRowConfig: BrandMeta['finRowConfig'] = {};
+    let overallMin = 12;
+    let overallMax = 1;
+    for (const ft of activeFins) {
+      const r = finRows[ft];
+      const lo = Math.min(r.minRows, r.maxRows);
+      const hi = Math.max(r.minRows, r.maxRows);
+      finRowConfig[ft] = { minRows: lo, maxRows: hi };
+      overallMin = Math.min(overallMin, lo);
+      overallMax = Math.max(overallMax, hi);
+    }
     const sizes = brandSizes
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean);
     const res = addBrand({
       name: clean,
-      finTypes: finTypes.length > 0 ? finTypes : ['ZigZag'],
-      minRows,
-      maxRows,
+      code: brandCode.trim().toUpperCase() || undefined,
+      finTypes: activeFins,
+      minRows: overallMin,
+      maxRows: overallMax,
+      finRowConfig,
       sizes,
     });
     if (res.ok) {
       onShowToast(res.message);
       onBrandCreated?.(clean);
       setBrandName('');
+      setBrandCode('');
       setBrandSizes('');
+      setImagePreviewUrl(null);
       onClose();
     } else {
       onShowToast(res.error);
+    }
+  };
+
+  const handleBrandImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) {
+      onShowToast('Image must be under 5 MB');
+      return;
+    }
+    setExtractingImage(true);
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('Failed to read image'));
+        reader.readAsDataURL(file);
+      });
+      setImagePreviewUrl(dataUrl);
+      const base64 = dataUrl.split(',')[1] ?? '';
+      const res = await fetch('/api/erp/brands/extract-image', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ imageBase64: base64, mimeType: file.type }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        extracted?: {
+          brandName?: string;
+          code?: string;
+          finTypes?: FinType[];
+          sizes?: string[];
+        };
+        error?: string;
+      };
+      if (json.ok && json.extracted) {
+        if (json.extracted.brandName) {
+          setBrandName(json.extracted.brandName);
+          if (!brandCode) setBrandCode(getBrandInitialCode(json.extracted.brandName));
+        }
+        if (json.extracted.code) setBrandCode(json.extracted.code.toUpperCase().slice(0, 6));
+        if (Array.isArray(json.extracted.finTypes) && json.extracted.finTypes.length > 0) {
+          setFinTypes(json.extracted.finTypes);
+        }
+        if (Array.isArray(json.extracted.sizes) && json.extracted.sizes.length > 0) {
+          setBrandSizes(json.extracted.sizes.join(', '));
+        }
+        onShowToast('Extracted brand details from uploaded image — verify and save!');
+      } else {
+        onShowToast(json.error || 'Image attached — fill brand fields below to save.');
+      }
+    } catch {
+      onShowToast('Could not process uploaded image');
+    } finally {
+      setExtractingImage(false);
     }
   };
 
@@ -332,24 +417,42 @@ export const QuickCreateModals: React.FC<QuickCreateModalsProps> = ({
               </button>
             </div>
             <div className="space-y-3 text-[12px]">
-              <label className="block">
-                <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
-                  Brand Name *
-                </span>
-                <input
-                  type="text"
-                  autoFocus
-                  required
-                  value={brandName}
-                  onChange={(e) => setBrandName(e.target.value)}
-                  placeholder="e.g. Denso Japan, Mehran Cool"
-                  className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
-                />
-              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <label className="block sm:col-span-2">
+                  <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                    1. Brand Name *
+                  </span>
+                  <input
+                    type="text"
+                    autoFocus
+                    required
+                    value={brandName}
+                    onChange={(e) => {
+                      setBrandName(e.target.value);
+                      if (!brandCode) setBrandCode('');
+                    }}
+                    placeholder="e.g. Denso Japan, Mehran Cool"
+                    className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+                  />
+                </label>
+                <label className="block">
+                  <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                    Initial / Code
+                  </span>
+                  <input
+                    type="text"
+                    maxLength={6}
+                    value={brandCode || (brandName.trim() ? getBrandInitialCode(brandName) : '')}
+                    onChange={(e) => setBrandCode(e.target.value.toUpperCase())}
+                    placeholder="Auto"
+                    className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] uppercase font-mono"
+                  />
+                </label>
+              </div>
 
               <div>
                 <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1.5">
-                  Fin Options (2R to 8R)
+                  2. Fin Type (ZigZag, Flat Fin, or Both)
                 </span>
                 <div className="flex flex-wrap gap-2">
                   {FIN_TYPES.map((ft) => {
@@ -369,51 +472,66 @@ export const QuickCreateModals: React.FC<QuickCreateModalsProps> = ({
                             : 'bg-[var(--bg-surface-subtle)] text-[var(--text-secondary)] border-[var(--border-subtle)]'
                         }`}
                       >
-                        {ft} (2R–8R)
+                        {ft}
                       </button>
                     );
                   })}
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-2.5">
-                <label className="block">
-                  <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
-                    Min Rows
-                  </span>
-                  <select
-                    value={minRows}
-                    onChange={(e) => setMinRows(Number(e.target.value))}
-                    className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+              <div className="space-y-2">
+                <span className="block text-[11px] font-medium text-[var(--text-secondary)]">
+                  3. Rows Per Selected Fin Type
+                </span>
+                {(finTypes.length > 0 ? finTypes : (['ZigZag'] as FinType[])).map((ft) => (
+                  <div
+                    key={ft}
+                    className="grid grid-cols-3 gap-2 items-center p-2.5 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
                   >
-                    {[2, 3, 4, 5, 6, 7, 8].map((r) => (
-                      <option key={r} value={r}>
-                        {r}R
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="block">
-                  <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
-                    Max Rows
-                  </span>
-                  <select
-                    value={maxRows}
-                    onChange={(e) => setMaxRows(Number(e.target.value))}
-                    className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
-                  >
-                    {[2, 3, 4, 5, 6, 7, 8].map((r) => (
-                      <option key={r} value={r}>
-                        {r}R
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                    <span className="text-[11.5px] font-semibold text-[var(--text-primary)]">
+                      {ft}
+                    </span>
+                    <select
+                      aria-label={`${ft} Min Rows`}
+                      value={finRows[ft].minRows}
+                      onChange={(e) =>
+                        setFinRows((prev) => ({
+                          ...prev,
+                          [ft]: { ...prev[ft], minRows: Number(e.target.value) },
+                        }))
+                      }
+                      className="px-2.5 py-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)]"
+                    >
+                      {[2, 3, 4, 5, 6, 7, 8].map((r) => (
+                        <option key={r} value={r}>
+                          Min {r}R
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      aria-label={`${ft} Max Rows`}
+                      value={finRows[ft].maxRows}
+                      onChange={(e) =>
+                        setFinRows((prev) => ({
+                          ...prev,
+                          [ft]: { ...prev[ft], maxRows: Number(e.target.value) },
+                        }))
+                      }
+                      className="px-2.5 py-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)]"
+                    >
+                      {[2, 3, 4, 5, 6, 7, 8].map((r) => (
+                        <option key={r} value={r}>
+                          Max {r}R
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                ))}
               </div>
 
               <label className="block">
                 <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
-                  Initial Sizes (comma-separated, optional — more sizes added when orders arrive)
+                  4. Sizes (comma-separated)
                 </span>
                 <input
                   type="text"
@@ -423,6 +541,30 @@ export const QuickCreateModals: React.FC<QuickCreateModalsProps> = ({
                   className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
                 />
               </label>
+
+              <div className="p-2.5 rounded-xl bg-[var(--bg-surface-subtle)] border border-dashed border-[var(--border-subtle)] flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <ImageSquare size={16} className="text-[var(--brand-navy)] shrink-0" />
+                  <span className="text-[11px] text-[var(--text-secondary)] truncate">
+                    {imagePreviewUrl ? 'Product list image attached' : 'Or upload brand / product list image'}
+                  </span>
+                </div>
+                <input
+                  ref={brandImageInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  onChange={handleBrandImageUpload}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  disabled={extractingImage}
+                  onClick={() => brandImageInputRef.current?.click()}
+                  className="px-3 py-1 rounded-full bg-[var(--brand-navy)] text-white text-[11px] font-semibold cursor-pointer shrink-0 disabled:opacity-50"
+                >
+                  {extractingImage ? 'Reading...' : 'Upload Image'}
+                </button>
+              </div>
             </div>
             <div className="flex justify-end gap-2 pt-1">
               <button

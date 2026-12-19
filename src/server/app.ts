@@ -23,7 +23,7 @@ import {
   warehouses,
 } from '../db/schema.js';
 import { computeCashDrawerSummary } from '../engine/ledger.js';
-import { generateSmartSku } from '../data/inventoryCatalog.js';
+import { generateSmartSku, getBrandInitialCode } from '../data/inventoryCatalog.js';
 import {
   BulkUpdatePricingSchema,
   CreateApprovalSchema,
@@ -541,19 +541,105 @@ export function createErpApp() {
     const db = getDb();
     if (!db) return c.json({ ok: false, error: 'Database unavailable' }, 503);
 
+    const existingBrands = await db.select({ code: brands.code }).from(brands);
+    const usedCodes = new Set(existingBrands.map((b) => b.code.toUpperCase()).filter(Boolean));
+    const code = parsed.data.code?.trim().toUpperCase() || getBrandInitialCode(parsed.data.name, usedCodes);
+    const finRowConfigJson = JSON.stringify(parsed.data.finRowConfig ?? {});
     const id = `br-${parsed.data.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
     await db
       .insert(brands)
       .values({
         id,
         name: parsed.data.name,
+        code,
         finTypes: JSON.stringify(parsed.data.finTypes ?? ['ZigZag']),
         minRows: parsed.data.minRows ?? 2,
         maxRows: parsed.data.maxRows ?? 8,
+        finRowConfig: finRowConfigJson,
         sizes: JSON.stringify(parsed.data.sizes ?? []),
       })
-      .onConflictDoNothing();
-    return c.json({ ok: true, id, name: parsed.data.name }, 201);
+      .onConflictDoUpdate({
+        target: brands.id,
+        set: {
+          code,
+          finTypes: JSON.stringify(parsed.data.finTypes ?? ['ZigZag']),
+          minRows: parsed.data.minRows ?? 2,
+          maxRows: parsed.data.maxRows ?? 8,
+          finRowConfig: finRowConfigJson,
+          sizes: JSON.stringify(parsed.data.sizes ?? []),
+        },
+      });
+    return c.json({ ok: true, id, name: parsed.data.name, code }, 201);
+  });
+
+  erp.post('/brands/extract-image', requireRoles('admin_1', 'admin_2', 'accountant'), async (c) => {
+    const body = (await c.req.json().catch(() => null)) as {
+      imageBase64?: string;
+      mimeType?: string;
+    } | null;
+    if (!body?.imageBase64 || !body?.mimeType) {
+      return c.json({ ok: false, error: 'Upload a valid PNG, JPEG, or WebP image.' }, 400);
+    }
+    const allowed = new Set(['image/png', 'image/jpeg', 'image/webp']);
+    if (!allowed.has(body.mimeType)) {
+      return c.json({ ok: false, error: 'Only PNG, JPEG, or WebP images are supported.' }, 400);
+    }
+    const bytes = Buffer.from(body.imageBase64, 'base64');
+    if (bytes.length === 0 || bytes.length > 5 * 1024 * 1024) {
+      return c.json({ ok: false, error: 'Image must be under 5 MB.' }, 400);
+    }
+    const isPng = bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47;
+    const isJpg = bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+    const isWebp =
+      bytes.subarray(0, 4).toString('ascii') === 'RIFF' &&
+      bytes.subarray(8, 12).toString('ascii') === 'WEBP';
+    if (!isPng && !isJpg && !isWebp) {
+      return c.json({ ok: false, error: 'Invalid image file signature (magic bytes).' }, 400);
+    }
+
+    const geminiKey = process.env.GEMINI_API_KEY;
+    if (!geminiKey) {
+      return c.json({
+        ok: false,
+        fallback: true,
+        error:
+          'Server AI vision key is not configured. Enter or paste the brand sizes/items below to auto-extract.',
+      });
+    }
+
+    const resp = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(geminiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [
+            {
+              parts: [
+                {
+                  text: 'Extract radiator brand and product list from this image as strict JSON: {"brandName": string, "code": string, "finTypes": ("ZigZag"|"Flat Fin")[], "sizes": string[], "products": [{"name": string, "size": string, "rows": string, "category": string}]}. Return JSON only.',
+                },
+                { inline_data: { mime_type: body.mimeType, data: body.imageBase64 } },
+              ],
+            },
+          ],
+          generationConfig: { responseMimeType: 'application/json' },
+        }),
+      }
+    );
+    if (!resp.ok) {
+      return c.json({ ok: false, error: 'Image extraction service unavailable.' }, 502);
+    }
+    const payload = (await resp.json()) as {
+      candidates?: { content?: { parts?: { text?: string }[] } }[];
+    };
+    const rawText = payload.candidates?.[0]?.content?.parts?.[0]?.text ?? '{}';
+    try {
+      const extracted = JSON.parse(rawText) as Record<string, unknown>;
+      return c.json({ ok: true, extracted });
+    } catch {
+      return c.json({ ok: false, error: 'Could not parse structured brand data from image.' }, 422);
+    }
   });
 
   erp.post('/customers', requireRoles('admin_1', 'admin_2', 'accountant'), async (c) => {
@@ -815,6 +901,7 @@ export function createErpApp() {
     const result = await txProcessReturn(db, {
       invoiceId: parsed.data.invoiceId,
       customerId: parsed.data.customerId,
+      walkInName: parsed.data.walkInName,
       productId: parsed.data.productId,
       godam: parsed.data.godam,
       qty: parsed.data.qty,
@@ -835,7 +922,22 @@ export function createErpApp() {
     const db = getDb();
     if (!db) return c.json({ ok: false, error: 'Database unavailable' }, 503);
     const rows = await db.select().from(deviceTerminals);
-    return c.json({ ok: true, devices: rows });
+    return c.json({
+      ok: true,
+      devices: rows.map((d) => ({
+        id: d.id,
+        deviceName: d.deviceName,
+        fingerprint: d.fingerprint ?? d.id,
+        browserInfo: d.browserInfo ?? 'Web Terminal',
+        requestedRole: d.assignedRole,
+        requestedBy: d.requestedBy ?? d.lastActorName,
+        requestedAt: d.lastSeenAt.toISOString(),
+        lastSeenAt: d.lastSeenAt.toISOString(),
+        status: d.status,
+        approvedBy: d.approvedBy ?? undefined,
+        approvedAt: d.approvedAt ? d.approvedAt.toISOString().slice(0, 10) : undefined,
+      })),
+    });
   });
 
   erp.post('/devices/request', async (c) => {
@@ -895,6 +997,44 @@ export function createErpApp() {
       return c.json({ ok: false, error: 'Invalid device decision payload' }, 400);
     }
     return handleDeviceDecision(c, raw.deviceId, parsed.data.status);
+  });
+
+  const handleDeleteDevice = async (
+    c: Parameters<Next> extends never ? never : import('hono').Context,
+    deviceId: string
+  ) => {
+    const db = getDb();
+    if (!db) return c.json({ ok: false, error: 'Database unavailable' }, 503);
+    const [existing] = await db
+      .select()
+      .from(deviceTerminals)
+      .where(eq(deviceTerminals.id, deviceId));
+    if (!existing) return c.json({ ok: false, error: 'Device not found' }, 404);
+    const actor = c.get('actor');
+    await db.transaction(async (tx) => {
+      await tx.delete(deviceTerminals).where(eq(deviceTerminals.id, deviceId));
+      await emitOwnerAlert(tx, {
+        category: 'approval',
+        severity: 'warning',
+        deviceName: actor.deviceName,
+        actorRole: actor.role,
+        actorName: actor.userName,
+        title: `Device removed · ${existing.deviceName}`,
+        detail: `Deleted permanently by ADMIN 1`,
+        refId: deviceId,
+      });
+    });
+    return c.json({ ok: true, deletedId: deviceId });
+  };
+
+  erp.delete('/devices/:id', requireRoles('admin_1'), async (c) => {
+    return handleDeleteDevice(c, c.req.param('id') ?? '');
+  });
+
+  erp.post('/devices/delete', requireRoles('admin_1'), async (c) => {
+    const raw = (await c.req.json().catch(() => null)) as { deviceId?: string } | null;
+    if (!raw?.deviceId) return c.json({ ok: false, error: 'Missing deviceId' }, 400);
+    return handleDeleteDevice(c, raw.deviceId);
   });
 
   const handlePermissionsUpdate = async (

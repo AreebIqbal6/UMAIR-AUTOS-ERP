@@ -15,9 +15,13 @@ import {
   computeBrandProfitAnalysis,
   computeCustomerProfitAnalysis,
   computeMonthlySummary,
+  computePeriodProfitSeries,
   computeProductForecasting,
   computeProfitAndLossStatement,
+  PeriodGranularity,
+  ProfitPeriodMode,
 } from '../engine/analytics';
+import { DatePickerInput } from '../components/DatePickerInput';
 import { MarginGauge, RevenueCostSpline, SplinePoint } from '../components/Charts';
 import { DispatchActivityHeatmap } from '../components/ActivityDotMatrix';
 import { SlidingTabs } from '../components/SlidingTabs';
@@ -32,18 +36,17 @@ export const ReportingView: React.FC<{ onShowToast: (msg: string) => void }> = (
     warehouses,
     products,
     customers,
-    suppliers,
     invoices,
     ledgerEntries,
     expenses,
-    openingPayable,
     operatorRole,
     profileVisibility,
   } = useErpStore();
   const todayIso = useMemo(() => getKarachiTodayIso(), []);
   const showProfit = canSeeProfit(operatorRole, profileVisibility);
-  const [subTab, setSubTab] = useState<'overview' | 'forecast' | 'customers'>('overview');
-  const [plMode, setPlMode] = useState<'day' | 'month' | 'year' | 'custom' | 'all'>('month');
+  const [subTab, setSubTab] = useState<'profit' | 'pl' | 'forecast' | 'customers'>('profit');
+  const [granularity, setGranularity] = useState<PeriodGranularity>('daily');
+  const [plMode, setPlMode] = useState<ProfitPeriodMode>('month');
   const [plDate, setPlDate] = useState(() => todayIso);
   const [plMonth, setPlMonth] = useState(() => todayIso.slice(0, 7));
   const [plYear, setPlYear] = useState(() => todayIso.slice(0, 4));
@@ -59,16 +62,27 @@ export const ReportingView: React.FC<{ onShowToast: (msg: string) => void }> = (
         expenses,
         ledgerEntries,
         periodMode: plMode,
-        periodValue: plMode === 'day' ? plDate : plMode === 'month' ? plMonth : plYear,
+        periodValue:
+          plMode === 'day' || plMode === 'week'
+            ? plDate
+            : plMode === 'month'
+              ? plMonth
+              : plYear,
         startDate,
         endDate,
       }),
     [invoices, expenses, ledgerEntries, plMode, plDate, plMonth, plYear, startDate, endDate]
   );
 
-  const vendorPayable = useMemo(
-    () => suppliers.reduce((s, v) => s + Math.max(0, v.totalBilled - v.totalPaid), 0),
-    [suppliers]
+  const periodSeries = useMemo(
+    () =>
+      computePeriodProfitSeries({
+        invoices,
+        expenses,
+        ledgerEntries,
+        granularity,
+      }),
+    [invoices, expenses, ledgerEntries, granularity]
   );
 
   const summary = useMemo(
@@ -79,9 +93,9 @@ export const ReportingView: React.FC<{ onShowToast: (msg: string) => void }> = (
         customers,
         ledgerEntries,
         expenses,
-        openingPayable: openingPayable + vendorPayable,
+        openingPayable: 0,
       }),
-    [invoices, products, customers, ledgerEntries, expenses, openingPayable, vendorPayable]
+    [invoices, products, customers, ledgerEntries, expenses]
   );
 
   const customerProfits = useMemo(
@@ -140,13 +154,13 @@ export const ReportingView: React.FC<{ onShowToast: (msg: string) => void }> = (
     const rows: [string, unknown][] = [
       ['Period', plReport.periodLabel],
       ['Sales Revenue', plReport.revenue],
+      ['Returns Deducted', plReport.returnsAmount],
       ['Cost of Goods Sold', plReport.cogs],
       ['Gross Profit', plReport.grossProfit],
       ['Expenses', plReport.totalExpenses],
       ['Net Profit', plReport.netProfit],
       ['Stock Evaluation', summary.stockEvaluation],
       ['Total Receivables', summary.totalReceivables],
-      ['Total Payables', summary.totalPayables],
     ];
     const csv = rows.map(([k, v]) => `${escapeCsvField(k)},${escapeCsvField(v)}`).join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
@@ -154,25 +168,29 @@ export const ReportingView: React.FC<{ onShowToast: (msg: string) => void }> = (
     onShowToast('Exported umair-autos-karachi-monthly-summary.csv');
   };
 
-  const handleExportProfitPdf = () => {
+  const handleExportProfitPdf = async () => {
     if (!showProfit) {
       onShowToast('Profit PDF report is hidden for this profile by ADMIN 1 (Main)');
       return;
     }
-    exportProfitReportPdf({
-      periodLabel: plReport.periodLabel,
-      summary: {
-        ...summary,
-        revenue: plReport.revenue,
-        grossProfit: plReport.grossProfit,
-        expenses: plReport.totalExpenses,
-        netProfit: plReport.netProfit,
-      },
-      expenses,
-      customerProfits,
-      brandProfits,
-    });
-    onShowToast(`Downloaded Umair-Autos-Profit-Report-${new Date().toISOString().slice(0, 10)}.pdf`);
+    try {
+      await exportProfitReportPdf({
+        periodLabel: plReport.periodLabel,
+        summary: {
+          ...summary,
+          revenue: plReport.revenue,
+          grossProfit: plReport.grossProfit,
+          expenses: plReport.totalExpenses,
+          netProfit: plReport.netProfit,
+        },
+        expenses,
+        customerProfits,
+        brandProfits,
+      });
+      onShowToast(`Downloaded Umair-Autos-Profit-Report-${new Date().toISOString().slice(0, 10)}.pdf`);
+    } catch {
+      onShowToast('Profit PDF export failed — please retry');
+    }
   };
 
   const handleExportExcel = async () => {
@@ -183,13 +201,12 @@ export const ReportingView: React.FC<{ onShowToast: (msg: string) => void }> = (
         warehouses,
         products,
         customers,
-        suppliers,
         invoices,
         ledgerEntries,
         expenses,
-        openingPayable,
+        openingPayable: 0,
       });
-      onShowToast('Exported formatted 4-sheet Excel workbook (.xlsx)');
+      onShowToast('Exported formatted Excel workbook (.xlsx)');
     } catch {
       onShowToast('Excel export failed — try CSV export');
     } finally {
@@ -205,9 +222,10 @@ export const ReportingView: React.FC<{ onShowToast: (msg: string) => void }> = (
           activeId={subTab}
           onChange={setSubTab}
           items={[
-            { id: 'overview', label: 'Monthly Summary' },
+            { id: 'profit', label: 'Profit Analysis' },
+            { id: 'pl', label: 'P&L Statement' },
             { id: 'forecast', label: 'Product Forecasting' },
-            { id: 'customers', label: 'Customer-Wise Profit' },
+            { id: 'customers', label: 'Customer Profit' },
           ]}
         />
 
@@ -217,7 +235,7 @@ export const ReportingView: React.FC<{ onShowToast: (msg: string) => void }> = (
           </span>
           <button
             type="button"
-            onClick={handleExportProfitPdf}
+            onClick={() => void handleExportProfitPdf()}
             disabled={!showProfit}
             title={
               !showProfit
@@ -306,19 +324,163 @@ export const ReportingView: React.FC<{ onShowToast: (msg: string) => void }> = (
         <article className="cadra-card p-5 flex flex-col justify-between min-h-[120px]">
           <div className="flex items-center gap-2 text-[12px] text-[var(--text-secondary)]">
             <Users size={14} weight="bold" />
-            <span>Receivable vs Payable</span>
+            <span>Customer Receivables</span>
           </div>
           <div className="text-[22px] font-semibold tracking-[-0.03em] text-[var(--accent-emerald)] tabular-nums my-2">
             Rs {summary.totalReceivables.toLocaleString()}
           </div>
-          <div className="text-[11px] text-[var(--accent-coral)] font-semibold tabular-nums">
-            Payables: Rs {summary.totalPayables.toLocaleString()}
+          <div className="text-[11px] text-[var(--text-muted)] font-medium tabular-nums">
+            {customers.filter((c) => !c.isWalking).length} active parties · No supplier khata
           </div>
         </article>
       </div>
 
-      {subTab === 'overview' && (
+      {subTab === 'profit' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          <section className="lg:col-span-12 cadra-card p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-[14.5px] font-bold maxim-bar text-[var(--text-primary)] m-0">
+                  Profit Analysis — Daily, Weekly, Monthly &amp; Yearly
+                </h3>
+                <p className="text-[11.5px] text-[var(--text-muted)] m-0 mt-0.5">
+                  Cost, Sales, Gross Profit, Expenses, Net Profit &amp; Period Averages calculated live from Neon records
+                </p>
+              </div>
+              <SlidingTabs
+                variant="segment"
+                activeId={granularity}
+                onChange={setGranularity}
+                items={[
+                  { id: 'daily', label: 'Daily' },
+                  { id: 'weekly', label: 'Weekly' },
+                  { id: 'monthly', label: 'Monthly' },
+                  { id: 'yearly', label: 'Yearly' },
+                ]}
+              />
+            </div>
+
+            {!showProfit ? (
+              <div className="py-10 text-center text-[12px] text-[var(--text-muted)]">
+                Period Profit Analysis is hidden for {ROLE_LABELS[operatorRole]}.
+              </div>
+            ) : (
+              <>
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+                  {[
+                    { label: `Avg Sales / ${granularity.slice(0, -2) || 'Period'}`, val: periodSeries.averages.avgSales, cls: 'text-[var(--text-primary)]' },
+                    { label: 'Avg Cost (COGS)', val: periodSeries.averages.avgCost, cls: 'text-[var(--text-secondary)]' },
+                    { label: 'Avg Gross Profit', val: periodSeries.averages.avgGrossProfit, cls: 'text-[var(--accent-emerald)]' },
+                    { label: 'Avg Expenses', val: periodSeries.averages.avgExpenses, cls: 'text-[var(--brand-crimson)]' },
+                    { label: 'Avg Net Profit', val: periodSeries.averages.avgNetProfit, cls: 'text-[var(--brand-navy)]' },
+                  ].map((avg) => (
+                    <div
+                      key={avg.label}
+                      className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] px-3 py-2.5"
+                    >
+                      <div className="text-[10px] font-semibold uppercase tracking-[0.04em] text-[var(--text-muted)]">
+                        {avg.label}
+                      </div>
+                      <div className={`text-[14px] font-bold tabular-nums mt-0.5 ${avg.cls}`}>
+                        Rs {avg.val.toLocaleString()}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-[12px]">
+                    <thead>
+                      <tr className="border-b border-[var(--border-subtle)] text-[10px] font-semibold uppercase tracking-[0.05em] text-[var(--text-muted)]">
+                        <th className="py-2 pr-3">Period</th>
+                        <th className="py-2 pr-3 text-right">Bills</th>
+                        <th className="py-2 pr-3 text-right">Total Cost</th>
+                        <th className="py-2 pr-3 text-right">Total Sales</th>
+                        <th className="py-2 pr-3 text-right">Gross Profit</th>
+                        <th className="py-2 pr-3 text-right">Expenses</th>
+                        <th className="py-2 pr-3 text-right">Net Profit</th>
+                        <th className="py-2 text-right">Margin</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[var(--border-subtle)] tabular-nums">
+                      {periodSeries.rows.map((row) => (
+                        <tr key={row.periodKey} className="hover:bg-[var(--bg-surface-subtle)]/70">
+                          <td className="py-2.5 pr-3 font-semibold text-[var(--text-primary)]">
+                            {row.periodLabel}
+                          </td>
+                          <td className="py-2.5 pr-3 text-right text-[var(--text-muted)]">
+                            {row.invoiceCount} ({row.unitsSold} pcs)
+                          </td>
+                          <td className="py-2.5 pr-3 text-right text-[var(--text-secondary)]">
+                            Rs {row.totalCost.toLocaleString()}
+                          </td>
+                          <td className="py-2.5 pr-3 text-right font-medium text-[var(--text-primary)]">
+                            Rs {row.totalSales.toLocaleString()}
+                          </td>
+                          <td className="py-2.5 pr-3 text-right font-semibold text-[var(--accent-emerald)]">
+                            Rs {row.grossProfit.toLocaleString()}
+                          </td>
+                          <td className="py-2.5 pr-3 text-right text-[var(--brand-crimson)]">
+                            Rs {row.expenses.toLocaleString()}
+                          </td>
+                          <td
+                            className={`py-2.5 pr-3 text-right font-bold ${
+                              row.netProfit >= 0
+                                ? 'text-[var(--text-primary)]'
+                                : 'text-[var(--brand-crimson)]'
+                            }`}
+                          >
+                            Rs {row.netProfit.toLocaleString()}
+                          </td>
+                          <td className="py-2.5 text-right font-semibold text-[var(--text-secondary)]">
+                            {row.marginPct.toFixed(1)}%
+                          </td>
+                        </tr>
+                      ))}
+                      {periodSeries.rows.length === 0 && (
+                        <tr>
+                          <td colSpan={8} className="py-8 text-center text-[var(--text-muted)]">
+                            No sales or expense activity recorded yet.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                    {periodSeries.rows.length > 0 && (
+                      <tfoot>
+                        <tr className="border-t-2 border-[var(--border-strong)] bg-[var(--bg-surface-subtle)] font-bold tabular-nums">
+                          <td className="py-2.5 pr-3 text-[var(--text-primary)]">
+                            Total ({periodSeries.rows.length} periods)
+                          </td>
+                          <td className="py-2.5 pr-3 text-right text-[var(--text-muted)]">
+                            {periodSeries.totals.invoiceCount} ({periodSeries.totals.unitsSold} pcs)
+                          </td>
+                          <td className="py-2.5 pr-3 text-right">
+                            Rs {periodSeries.totals.totalCost.toLocaleString()}
+                          </td>
+                          <td className="py-2.5 pr-3 text-right">
+                            Rs {periodSeries.totals.totalSales.toLocaleString()}
+                          </td>
+                          <td className="py-2.5 pr-3 text-right text-[var(--accent-emerald)]">
+                            Rs {periodSeries.totals.grossProfit.toLocaleString()}
+                          </td>
+                          <td className="py-2.5 pr-3 text-right text-[var(--brand-crimson)]">
+                            Rs {periodSeries.totals.expenses.toLocaleString()}
+                          </td>
+                          <td className="py-2.5 pr-3 text-right text-[var(--brand-navy)]">
+                            Rs {periodSeries.totals.netProfit.toLocaleString()}
+                          </td>
+                          <td className="py-2.5 text-right">
+                            {periodSeries.totals.marginPct.toFixed(1)}%
+                          </td>
+                        </tr>
+                      </tfoot>
+                    )}
+                  </table>
+                </div>
+              </>
+            )}
+          </section>
+
           <section className="lg:col-span-8 cadra-card p-5">
             <div className="flex items-center justify-between mb-3">
               <div className="inline-flex items-center gap-2 text-[13px] font-semibold text-[var(--text-primary)]">
@@ -357,99 +519,109 @@ export const ReportingView: React.FC<{ onShowToast: (msg: string) => void }> = (
               sub={`Expenses Rs ${summary.expenses.toLocaleString()} · ${summary.hotProducts.length} active SKUs`}
             />
           </section>
+        </div>
+      )}
 
-          {/* Formal Profit & Loss Statement (P&L) — Per Day / Month / Year / Custom */}
-          <section className="lg:col-span-12 cadra-card p-5 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h3 className="text-[14.5px] font-bold maxim-bar text-[var(--text-primary)] m-0">
-                  Profit &amp; Loss Statement (P&amp;L) — {plReport.periodLabel}
-                </h3>
-                <p className="text-[11.5px] text-[var(--text-muted)] m-0 mt-0.5">
-                  Switch between Per Day, Per Month, Per Year, Custom Date Range, or All Time
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-1.5 text-[11.5px]">
-                {(
-                  [
-                    { id: 'day', label: 'Per Day' },
-                    { id: 'month', label: 'Per Month' },
-                    { id: 'year', label: 'Per Year' },
-                    { id: 'custom', label: 'Custom' },
-                    { id: 'all', label: 'All Time' },
-                  ] as const
-                ).map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => setPlMode(m.id)}
-                    className={`px-3 py-1.5 rounded-full font-semibold cursor-pointer transition-colors ${
-                      plMode === m.id
-                        ? 'bg-[var(--brand-navy)] text-white'
-                        : 'bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[var(--text-secondary)]'
-                    }`}
-                  >
-                    {m.label}
-                  </button>
-                ))}
-                {plMode === 'day' && (
-                  <input
-                    type="date"
-                    value={plDate}
-                    onChange={(e) => setPlDate(e.target.value)}
-                    aria-label="P&L day"
-                    className="px-2.5 py-1 rounded-lg bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
-                  />
-                )}
-                {plMode === 'month' && (
-                  <input
-                    type="month"
-                    value={plMonth}
-                    onChange={(e) => setPlMonth(e.target.value)}
-                    aria-label="P&L month"
-                    className="px-2.5 py-1 rounded-lg bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
-                  />
-                )}
-                {plMode === 'year' && (
-                  <input
-                    type="number"
-                    min={2020}
-                    max={2035}
-                    value={plYear}
-                    onChange={(e) => setPlYear(e.target.value)}
-                    aria-label="P&L year"
-                    className="w-24 px-2.5 py-1 rounded-lg bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] tabular-nums"
-                  />
-                )}
-                {plMode === 'custom' && (
-                  <div className="flex items-center gap-1.5">
-                    <input
-                      type="date"
-                      value={startDate}
-                      onChange={(e) => setStartDate(e.target.value)}
-                      aria-label="P&L start date"
-                      className="px-2.5 py-1 rounded-lg bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
-                    />
-                    <span>to</span>
-                    <input
-                      type="date"
-                      value={endDate}
-                      onChange={(e) => setEndDate(e.target.value)}
-                      aria-label="P&L end date"
-                      className="px-2.5 py-1 rounded-lg bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
-                    />
-                  </div>
-                )}
-              </div>
+      {subTab === 'pl' && (
+        <section className="cadra-card p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-[14.5px] font-bold maxim-bar text-[var(--text-primary)] m-0">
+                Profit &amp; Loss Statement (P&amp;L) — {plReport.periodLabel}
+              </h3>
+              <p className="text-[11.5px] text-[var(--text-muted)] m-0 mt-0.5">
+                Switch between Per Day, Per Week, Per Month, Per Year, Custom Date Range, or All Time
+              </p>
             </div>
+            <div className="flex flex-wrap items-center gap-1.5 text-[11.5px]">
+              {(
+                [
+                  { id: 'day', label: 'Per Day' },
+                  { id: 'week', label: 'Per Week' },
+                  { id: 'month', label: 'Per Month' },
+                  { id: 'year', label: 'Per Year' },
+                  { id: 'custom', label: 'Custom' },
+                  { id: 'all', label: 'All Time' },
+                ] as const
+              ).map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => setPlMode(m.id)}
+                  className={`px-3 py-1.5 rounded-full font-semibold cursor-pointer transition-colors ${
+                    plMode === m.id
+                      ? 'bg-[var(--brand-navy)] text-white'
+                      : 'bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                  }`}
+                >
+                  {m.label}
+                </button>
+              ))}
+              {(plMode === 'day' || plMode === 'week') && (
+                <DatePickerInput
+                  value={plDate}
+                  onChange={setPlDate}
+                  ariaLabel={plMode === 'week' ? 'P&L week date' : 'P&L day'}
+                />
+              )}
+              {plMode === 'month' && (
+                <input
+                  type="month"
+                  value={plMonth}
+                  onChange={(e) => setPlMonth(e.target.value)}
+                  aria-label="P&L month"
+                  className="px-2.5 py-1.5 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+                />
+              )}
+              {plMode === 'year' && (
+                <input
+                  type="number"
+                  min={2020}
+                  max={2035}
+                  value={plYear}
+                  onChange={(e) => setPlYear(e.target.value)}
+                  aria-label="P&L year"
+                  className="w-24 px-2.5 py-1.5 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] tabular-nums"
+                />
+              )}
+              {plMode === 'custom' && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <DatePickerInput
+                    value={startDate}
+                    onChange={setStartDate}
+                    ariaLabel="P&L start date"
+                  />
+                  <span>to</span>
+                  <DatePickerInput
+                    value={endDate}
+                    onChange={setEndDate}
+                    ariaLabel="P&L end date"
+                  />
+                </div>
+              )}
+            </div>
+          </div>
 
-            {showProfit ? (
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-                <div className="lg:col-span-5 rounded-xl border border-[var(--border-subtle)] overflow-hidden text-[12px] tabular-nums">
+          {showProfit ? (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+              <div className="lg:col-span-5 space-y-3">
+                <div className="rounded-xl border border-[var(--border-subtle)] overflow-hidden text-[12px] tabular-nums">
                   <div className="divide-y divide-[var(--border-subtle)]">
                     <div className="px-4 py-2.5 flex justify-between">
-                      <span className="text-[var(--text-secondary)]">Gross Sales Revenue ({plReport.invoiceCount} bills · {plReport.unitsSold} pcs)</span>
+                      <span className="text-[var(--text-secondary)]">
+                        Gross Sales Revenue ({plReport.invoiceCount} bills · {plReport.unitsSold} pcs)
+                      </span>
                       <strong className="text-[var(--text-primary)]">Rs {plReport.revenue.toLocaleString()}</strong>
+                    </div>
+                    <div className="px-4 py-2.5 flex justify-between">
+                      <span className="text-[var(--text-secondary)]">Less: Customer Returns</span>
+                      <span className="text-[var(--brand-crimson)] font-medium">
+                        −Rs {plReport.returnsAmount.toLocaleString()}
+                      </span>
+                    </div>
+                    <div className="px-4 py-2.5 flex justify-between bg-[var(--bg-surface-subtle)]/70 font-semibold">
+                      <span>Net Sales Revenue</span>
+                      <span>Rs {(plReport.revenue - plReport.returnsAmount).toLocaleString()}</span>
                     </div>
                     <div className="px-4 py-2.5 flex justify-between">
                       <span className="text-[var(--text-secondary)]">Less: Cost of Goods Sold (COGS)</span>
@@ -467,60 +639,74 @@ export const ReportingView: React.FC<{ onShowToast: (msg: string) => void }> = (
                       <span>Net Profit ({plReport.netMarginPct.toFixed(1)}% net margin)</span>
                       <span>Rs {plReport.netProfit.toLocaleString()}</span>
                     </div>
-                    <div className="px-4 py-2 flex justify-between text-[11px] text-[var(--text-muted)]">
-                      <span>Period Net Margin</span>
-                      <span>{plReport.netMarginPct.toFixed(1)}%</span>
-                    </div>
                   </div>
                 </div>
 
-                <div className="lg:col-span-7 overflow-x-auto">
-                  <table className="w-full text-left border-collapse text-[11.5px]">
-                    <thead>
-                      <tr className="border-b border-[var(--border-subtle)] text-[10px] font-semibold uppercase tracking-[0.05em] text-[var(--text-muted)]">
-                        <th className="py-2 pr-3">Period / Invoice</th>
-                        <th className="py-2 pr-3 text-right">Bills</th>
-                        <th className="py-2 pr-3 text-right">Revenue</th>
-                        <th className="py-2 pr-3 text-right">Gross Profit</th>
-                        <th className="py-2 pr-3 text-right">Expenses</th>
-                        <th className="py-2 text-right">Net Profit</th>
+                {plReport.expensesByCategory.length > 0 && (
+                  <div className="rounded-xl border border-[var(--border-subtle)] p-3 text-[11.5px] space-y-1.5">
+                    <div className="text-[10.5px] font-semibold uppercase tracking-[0.05em] text-[var(--text-muted)]">
+                      Operating Expenses Breakdown
+                    </div>
+                    {plReport.expensesByCategory.map((ex) => (
+                      <div key={ex.category} className="flex justify-between tabular-nums">
+                        <span className="text-[var(--text-secondary)]">{ex.category}</span>
+                        <span className="font-semibold text-[var(--brand-crimson)]">
+                          Rs {ex.amount.toLocaleString()}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="lg:col-span-7 overflow-x-auto">
+                <table className="w-full text-left border-collapse text-[11.5px]">
+                  <thead>
+                    <tr className="border-b border-[var(--border-subtle)] text-[10px] font-semibold uppercase tracking-[0.05em] text-[var(--text-muted)]">
+                      <th className="py-2 pr-3">Period / Date</th>
+                      <th className="py-2 pr-3 text-right">Bills</th>
+                      <th className="py-2 pr-3 text-right">Revenue</th>
+                      <th className="py-2 pr-3 text-right">COGS</th>
+                      <th className="py-2 pr-3 text-right">Gross Profit</th>
+                      <th className="py-2 pr-3 text-right">Expenses</th>
+                      <th className="py-2 text-right">Net Profit</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--border-subtle)] tabular-nums">
+                    {plReport.breakdown.map((b) => (
+                      <tr key={b.periodKey}>
+                        <td className="py-2 pr-3 font-semibold text-[var(--text-primary)]">{b.periodKey}</td>
+                        <td className="py-2 pr-3 text-right text-[var(--text-muted)]">{b.invoiceCount}</td>
+                        <td className="py-2 pr-3 text-right">Rs {b.revenue.toLocaleString()}</td>
+                        <td className="py-2 pr-3 text-right text-[var(--text-secondary)]">Rs {b.cogs.toLocaleString()}</td>
+                        <td className="py-2 pr-3 text-right text-[var(--accent-emerald)]">
+                          Rs {b.grossProfit.toLocaleString()}
+                        </td>
+                        <td className="py-2 pr-3 text-right text-[var(--brand-crimson)]">
+                          Rs {b.expenses.toLocaleString()}
+                        </td>
+                        <td className="py-2 text-right font-bold text-[var(--text-primary)]">
+                          Rs {b.netProfit.toLocaleString()}
+                        </td>
                       </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[var(--border-subtle)] tabular-nums">
-                      {plReport.breakdown.map((b) => (
-                        <tr key={b.periodKey}>
-                          <td className="py-2 pr-3 font-semibold text-[var(--text-primary)]">{b.periodKey}</td>
-                          <td className="py-2 pr-3 text-right text-[var(--text-muted)]">{b.invoiceCount}</td>
-                          <td className="py-2 pr-3 text-right">Rs {b.revenue.toLocaleString()}</td>
-                          <td className="py-2 pr-3 text-right text-[var(--accent-emerald)]">
-                            Rs {b.grossProfit.toLocaleString()}
-                          </td>
-                          <td className="py-2 pr-3 text-right text-[var(--brand-crimson)]">
-                            Rs {b.expenses.toLocaleString()}
-                          </td>
-                          <td className="py-2 text-right font-bold text-[var(--text-primary)]">
-                            Rs {b.netProfit.toLocaleString()}
-                          </td>
-                        </tr>
-                      ))}
-                      {plReport.breakdown.length === 0 && (
-                        <tr>
-                          <td colSpan={6} className="py-6 text-center text-[var(--text-muted)]">
-                            No sales or expense records in {plReport.periodLabel}.
-                          </td>
-                        </tr>
-                      )}
-                    </tbody>
-                  </table>
-                </div>
+                    ))}
+                    {plReport.breakdown.length === 0 && (
+                      <tr>
+                        <td colSpan={7} className="py-6 text-center text-[var(--text-muted)]">
+                          No sales or expense records in {plReport.periodLabel}.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
               </div>
-            ) : (
-              <div className="py-8 text-center text-[12px] text-[var(--text-muted)]">
-                Profit &amp; Loss figures are hidden for {ROLE_LABELS[operatorRole]}.
-              </div>
-            )}
-          </section>
-        </div>
+            </div>
+          ) : (
+            <div className="py-8 text-center text-[12px] text-[var(--text-muted)]">
+              Profit &amp; Loss figures are hidden for {ROLE_LABELS[operatorRole]}.
+            </div>
+          )}
+        </section>
       )}
 
       {subTab === 'forecast' && (
@@ -547,21 +733,17 @@ export const ReportingView: React.FC<{ onShowToast: (msg: string) => void }> = (
                 ]}
               />
               {rangeMode === 'custom' && (
-                <div className="flex items-center gap-1.5 text-[11.5px]">
-                  <input
-                    type="date"
+                <div className="flex flex-wrap items-center gap-1.5 text-[11.5px]">
+                  <DatePickerInput
                     value={startDate}
-                    onChange={(e) => setStartDate(e.target.value)}
-                    aria-label="Forecast start date"
-                    className="px-2.5 py-1 rounded-lg bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+                    onChange={setStartDate}
+                    ariaLabel="Forecast start date"
                   />
                   <span>to</span>
-                  <input
-                    type="date"
+                  <DatePickerInput
                     value={endDate}
-                    onChange={(e) => setEndDate(e.target.value)}
-                    aria-label="Forecast end date"
-                    className="px-2.5 py-1 rounded-lg bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+                    onChange={setEndDate}
+                    ariaLabel="Forecast end date"
                   />
                 </div>
               )}

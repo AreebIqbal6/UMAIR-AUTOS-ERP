@@ -31,6 +31,7 @@ import { GodamsView } from './GodamsView';
 import { GodamFiveDotStrip } from '../components/ActivityDotMatrix';
 import { DataTable, ErpColumnDef } from '../components/DataTable';
 import { ProductSearchCombobox } from '../components/ProductSearchCombobox';
+import { DatePickerInput } from '../components/DatePickerInput';
 import { QuickCreateType } from '../components/QuickCreateModals';
 import { ReceivingBatchModal } from '../components/ReceivingBatchModal';
 import { SlidingTabs } from '../components/SlidingTabs';
@@ -62,7 +63,6 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     brands: storeBrands,
     brandConfigs,
     products,
-    suppliers,
     receivingBatches,
     operatorRole,
     profileVisibility,
@@ -94,7 +94,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   const [prodRows, setProdRows] = useState('5 Row');
   const [prodUnit, setProdUnit] = useState<UnitMode>('pc');
   const [prodCost, setProdCost] = useState('46000');
-  const [prodSell, setProdSell] = useState('53000');
+  const [prodSell, setProdSell] = useState('0');
   const [prodKgPerPc, setProdKgPerPc] = useState('15');
   const [prodGodam, setProdGodam] = useState<GodamId>(warehouses[0]?.id ?? '1FA');
   const [prodQty, setProdQty] = useState('5');
@@ -121,14 +121,11 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   }, [effectiveSubTab]);
   const [brandFilter, setBrandFilter] = useState('All');
   const [categoryFilter, setCategoryFilter] = useState<ProductCategory | 'All'>('All');
-  const [sizeFilter, setSizeFilter] = useState('All');
+  const [sizeFilter, setSizeFilter] = useState('');
   const [godamFilter, setGodamFilter] = useState<GodamId | 'All'>('All');
 
   // Multi-line Receiving Batch Invoice form state
-  const [batchSupplierId, setBatchSupplierId] = useState(suppliers[0]?.id ?? '');
-  const [batchSupplierName, setBatchSupplierName] = useState(
-    suppliers[0]?.vendorName ?? 'Mill Direct Supply'
-  );
+  const [batchSupplierName, setBatchSupplierName] = useState('Factory Direct Supply');
   const [batchGodam, setBatchGodam] = useState<GodamId>(warehouses[0]?.id ?? '1FA');
   const [batchDate, setBatchDate] = useState(() => getKarachiTodayIso());
   const [batchRefNo, setBatchRefNo] = useState('');
@@ -157,7 +154,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   );
   const brands = useMemo(() => ['All', ...catalogBrands], [catalogBrands]);
   const sizes = useMemo(
-    () => ['All', ...[...new Set(products.map((p) => p.size))].sort()],
+    () => [...new Set(products.map((p) => p.size))].sort(),
     [products]
   );
 
@@ -175,8 +172,9 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
         size: sizeFilter,
         godam: godamFilter,
         warehouses,
+        brandConfigs,
       }),
-    [products, warehouses, search, brandFilter, categoryFilter, sizeFilter, godamFilter]
+    [products, warehouses, brandConfigs, search, brandFilter, categoryFilter, sizeFilter, godamFilter]
   );
 
   const mobilePageSize = 25;
@@ -238,15 +236,6 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     }
 
     baseCols.push(
-      {
-        accessorKey: 'sellPrice',
-        header: 'Sell Rate',
-        cell: ({ row }) => (
-          <div className="text-right font-semibold text-[var(--accent-emerald)]">
-            Rs {row.original.sellPrice.toLocaleString()}
-          </div>
-        ),
-      },
       {
         id: 'godams',
         header: 'Godown Stock',
@@ -359,8 +348,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     }
 
     const res = receiveBatchInvoice({
-      supplierId: batchSupplierId || undefined,
-      supplierName: batchSupplierName.trim() || 'Supplier Intake',
+      supplierName: batchSupplierName.trim() || 'Factory Direct Supply',
       godam: batchGodam,
       date: batchDate,
       referenceNo: batchRefNo.trim() || undefined,
@@ -444,7 +432,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     !showAllSkusFlat &&
     brandFilter === 'All' &&
     categoryFilter === 'All' &&
-    sizeFilter === 'All' &&
+    sizeFilter.trim() === '' &&
     godamFilter === 'All' &&
     search.trim() === '';
 
@@ -724,42 +712,17 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-[12.5px]">
               <label className="block">
                 <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
-                  Supplier / Mill
+                  Source / Factory Name
                 </span>
-                <select
-                  value={batchSupplierId}
-                  onChange={(e) => {
-                    const sid = e.target.value;
-                    setBatchSupplierId(sid);
-                    const found = suppliers.find((s) => s.id === sid);
-                    if (found) setBatchSupplierName(found.vendorName);
-                  }}
+                <input
+                  type="text"
+                  required
+                  value={batchSupplierName}
+                  onChange={(e) => setBatchSupplierName(e.target.value)}
+                  placeholder="e.g. Factory Direct Supply"
                   className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
-                >
-                  {suppliers.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.vendorName}
-                    </option>
-                  ))}
-                  <option value="">Other / Direct Mill</option>
-                </select>
+                />
               </label>
-
-              {batchSupplierId === '' && (
-                <label className="block">
-                  <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
-                    Custom Supplier Name
-                  </span>
-                  <input
-                    type="text"
-                    required
-                    value={batchSupplierName}
-                    onChange={(e) => setBatchSupplierName(e.target.value)}
-                    placeholder="Supplier or factory name"
-                    className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
-                  />
-                </label>
-              )}
 
               <label className="block">
                 <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
@@ -778,21 +741,20 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                 </select>
               </label>
 
-              <label className="block">
+              <div className="block">
                 <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
                   Batch Date
                 </span>
-                <input
-                  type="date"
+                <DatePickerInput
                   value={batchDate}
-                  onChange={(e) => setBatchDate(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
+                  onChange={setBatchDate}
+                  ariaLabel="Batch Date"
                 />
-              </label>
+              </div>
 
               <label className="block">
                 <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
-                  Supplier Challan / Ref #
+                  Challan / Bilty #
                 </span>
                 <input
                   type="text"
@@ -843,6 +805,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                       <ProductSearchCombobox
                         products={products}
                         warehouses={warehouses}
+                        brandConfigs={brandConfigs}
                         value={line.productId}
                         showCostHint
                         onSelect={(selected) =>
@@ -1095,18 +1058,35 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                 ))}
               </select>
 
-              <select
-                aria-label="Filter by size"
-                value={sizeFilter}
-                onChange={(e) => setSizeFilter(e.target.value)}
-                className="px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
-              >
-                {sizes.map((s) => (
-                  <option key={s} value={s}>
-                    Size: {s}
-                  </option>
-                ))}
-              </select>
+              <div className="relative">
+                <input
+                  type="text"
+                  list="inventory-size-suggestions"
+                  aria-label="Filter by size"
+                  value={sizeFilter}
+                  onChange={(e) => {
+                    setSizeFilter(e.target.value);
+                    setMobilePage(0);
+                  }}
+                  placeholder="Type size (e.g. 26*25)..."
+                  className="w-full sm:w-44 px-3 py-2 pr-7 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+                />
+                {sizeFilter && (
+                  <button
+                    type="button"
+                    onClick={() => setSizeFilter('')}
+                    aria-label="Clear size filter"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                  >
+                    <X size={12} />
+                  </button>
+                )}
+                <datalist id="inventory-size-suggestions">
+                  {sizes.map((s) => (
+                    <option key={s} value={s} />
+                  ))}
+                </datalist>
+              </div>
 
               <select
                 aria-label="Filter by warehouse"
@@ -1213,16 +1193,14 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                             {total} pcs
                           </span>
                         </div>
-                        <div className="flex items-center justify-between text-[11px] tabular-nums">
-                          {showProfit && (
-                            <span className="text-[var(--text-muted)]">
-                              Avg Rs <strong className="text-[var(--text-primary)]">{p.avgCost.toLocaleString()}</strong>
-                            </span>
-                          )}
-                          <span className="font-semibold text-[var(--accent-emerald)]">
-                            Sell Rs {p.sellPrice.toLocaleString()}/{p.unitMode}
-                          </span>
-                        </div>
+                        {showProfit && (
+                          <div className="text-[11px] tabular-nums text-[var(--text-muted)]">
+                            Avg Cost: Rs{' '}
+                            <strong className="text-[var(--text-primary)]">
+                              {p.avgCost.toLocaleString()}
+                            </strong>
+                          </div>
+                        )}
                         <GodamFiveDotStrip product={p} warehouses={warehouses} />
                         <div className="flex items-center gap-2 pt-2 border-t border-[var(--border-subtle)]">
                           <button

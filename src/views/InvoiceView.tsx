@@ -28,6 +28,7 @@ export const InvoiceView: React.FC<{
 }> = ({ initialTab = 'desk', initialInvoiceId, onShowToast }) => {
   const {
     warehouses,
+    brandConfigs,
     products,
     customers,
     suppliers,
@@ -51,9 +52,7 @@ export const InvoiceView: React.FC<{
   const [deskSearch, setDeskSearch] = useState('');
   const [deskDateFrom, setDeskDateFrom] = useState('');
   const [deskDateTo, setDeskDateTo] = useState('');
-  const [selectedInvoiceId, setSelectedInvoiceId] = useState<string>(
-    initialInvoiceId || invoices[0]?.id || ''
-  );
+  const [selectedInvoiceId, setSelectedInvoiceId] = useState<string>(initialInvoiceId || '');
   const [activeReceipt, setActiveReceipt] = useState<Invoice | null>(null);
   const [payingInvoiceId, setPayingInvoiceId] = useState<string | null>(null);
   const [quickPayAmount, setQuickPayAmount] = useState('');
@@ -107,12 +106,11 @@ export const InvoiceView: React.FC<{
     });
   }, [invoices, aging.invoiceStatuses, deskFilter, deskSearch, deskDateFrom, deskDateTo]);
 
-  const selectedInvoice =
-    filteredDeskInvoices.find((i) => i.id === selectedInvoiceId) ??
-    invoices.find((i) => i.id === selectedInvoiceId) ??
-    filteredDeskInvoices[0] ??
-    invoices[0] ??
-    null;
+  const selectedInvoice = selectedInvoiceId
+    ? (filteredDeskInvoices.find((i) => i.id === selectedInvoiceId) ??
+      invoices.find((i) => i.id === selectedInvoiceId) ??
+      null)
+    : null;
 
   const selectedStatusMeta = selectedInvoice ? aging.invoiceStatuses[selectedInvoice.id] : undefined;
   const selectedCustomerObj = selectedInvoice
@@ -583,6 +581,7 @@ export const InvoiceView: React.FC<{
           deskSearchRef={deskSearchRef}
           selectedInvoice={selectedInvoice}
           onSelectInvoiceId={setSelectedInvoiceId}
+          onCloseInvoice={() => setSelectedInvoiceId('')}
           invoiceStatuses={aging.invoiceStatuses}
           selectedStatusMeta={selectedStatusMeta}
           selectedCustomerObj={selectedCustomerObj}
@@ -609,6 +608,7 @@ export const InvoiceView: React.FC<{
           builderFormRef={builderFormRef}
           builderCustomerRef={builderCustomerRef}
           warehouses={warehouses}
+          brandConfigs={brandConfigs}
           products={products}
           customers={customers}
           invoices={invoices}
@@ -629,6 +629,11 @@ export const InvoiceView: React.FC<{
           onChangeDate={setDate}
           isAdmin1={isAdmin1}
           dateUnlocked={dateUnlocked}
+          onLockDate={() => {
+            setDateUnlocked(false);
+            setDate(getKarachiTodayIso());
+            onShowToast('Invoice date locked to today');
+          }}
           onUnlockDateWithPassword={async (pwd) => {
             const ok = await verifyAdmin1Password(pwd);
             if (ok) {

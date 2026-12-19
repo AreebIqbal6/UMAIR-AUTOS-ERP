@@ -65,14 +65,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     warehouses,
     products,
     customers,
-    suppliers,
     invoices,
     ledgerEntries,
     expenses,
     registeredDevices,
     openingCash,
     openingBank,
-    openingPayable,
     operatorRole,
     profileVisibility,
   } = useErpStore();
@@ -109,11 +107,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     [openPartyBalances]
   );
 
-  const vendorPayable = useMemo(
-    () => suppliers.reduce((s, v) => s + Math.max(0, v.totalBilled - v.totalPaid), 0),
-    [suppliers]
-  );
-
   const summary = useMemo(
     () =>
       computeMonthlySummary({
@@ -122,9 +115,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         customers,
         ledgerEntries,
         expenses,
-        openingPayable: openingPayable + vendorPayable,
+        openingPayable: 0,
       }),
-    [invoices, products, customers, ledgerEntries, expenses, openingPayable, vendorPayable]
+    [invoices, products, customers, ledgerEntries, expenses]
   );
 
   const health = useMemo(
@@ -421,7 +414,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             Rs {totalReceivable.toLocaleString()}
           </div>
           <div className="text-[11px] text-[var(--text-muted)] tabular-nums">
-            Payables to Suppliers: Rs {summary.totalPayables.toLocaleString()}
+            Across {openPartyBalances.length} open party khata{openPartyBalances.length === 1 ? '' : 's'}
           </div>
         </article>
 

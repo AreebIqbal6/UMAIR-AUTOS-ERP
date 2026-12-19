@@ -2,8 +2,75 @@ import { toPng } from 'html-to-image';
 import { jsPDF } from 'jspdf';
 import type { Customer, ExpenseRecord, Invoice, ReceivingBatch } from '../schemas/erpSchemas';
 import type { BrandProfitRow, CustomerProfitRow, MonthlySummaryReport } from '../engine/analytics';
-import type { PartyRunningStatement } from '../engine/ledger';
+import type { CashFlowTransaction, PartyRunningStatement } from '../engine/ledger';
 import { amountToWordsPkr } from './currency';
+
+let cachedLogoDataUrl: string | null | undefined;
+
+export async function loadUmairLogoDataUrl(): Promise<string | null> {
+  if (cachedLogoDataUrl !== undefined) return cachedLogoDataUrl;
+  if (typeof window === 'undefined' || typeof fetch === 'undefined') {
+    cachedLogoDataUrl = null;
+    return null;
+  }
+  try {
+    const res = await fetch('/brand/umair-autos-logo.png');
+    if (!res.ok) {
+      cachedLogoDataUrl = null;
+      return null;
+    }
+    const blob = await res.blob();
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error('logo read failed'));
+      reader.readAsDataURL(blob);
+    });
+    cachedLogoDataUrl = dataUrl;
+    return dataUrl;
+  } catch {
+    cachedLogoDataUrl = null;
+    return null;
+  }
+}
+
+function drawBrandedPdfHeader(
+  pdf: jsPDF,
+  title: string,
+  subtitle: string,
+  logoDataUrl?: string | null
+): number {
+  if (logoDataUrl) {
+    try {
+      pdf.addImage(logoDataUrl, 'PNG', 14, 9, 44, 7.2);
+    } catch {
+      // ignore image placement error in non-DOM envs
+    }
+  }
+  pdf.setFont('helvetica', 'bold');
+  pdf.setFontSize(13.5);
+  pdf.setTextColor(15, 42, 77);
+  pdf.text(title, logoDataUrl ? 196 : 105, 14, { align: logoDataUrl ? 'right' : 'center' });
+
+  pdf.setFont('helvetica', 'normal');
+  pdf.setFontSize(8.5);
+  pdf.setTextColor(80, 88, 102);
+  pdf.text(
+    'Madina Plaza, Shop # G-11, M.A. Jinnah Rd, Karachi · S.M. Waleed: 0333-3018956 · M. Umair: 0334-3978359',
+    logoDataUrl ? 196 : 105,
+    19.5,
+    { align: logoDataUrl ? 'right' : 'center' }
+  );
+
+  pdf.setFontSize(8.5);
+  pdf.setTextColor(33, 37, 41);
+  pdf.text(subtitle, 14, 25);
+
+  pdf.setDrawColor(184, 137, 45);
+  pdf.setLineWidth(0.7);
+  pdf.line(14, 27.5, 196, 27.5);
+  return 34;
+}
 
 /**
  * Generates and downloads a crisp A4 PDF from the mounted invoice receipt element.
@@ -250,27 +317,15 @@ export function buildProfitReportPdfBytes(input: {
   expenses: ExpenseRecord[];
   customerProfits: CustomerProfitRow[];
   brandProfits?: BrandProfitRow[];
+  logoDataUrl?: string | null;
 }): Uint8Array {
   const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
-
-  pdf.setFont('helvetica', 'bold');
-  pdf.setFontSize(15);
-  pdf.setTextColor(24, 27, 32);
-  pdf.text('UMAIR AUTOS — PROFIT & LOSS REPORT', 105, 16, { align: 'center' });
-
-  pdf.setFont('helvetica', 'normal');
-  pdf.setFontSize(9);
-  pdf.setTextColor(80, 88, 102);
-  pdf.text(
-    `Period: ${input.periodLabel} · Madina Plaza, M.A. Jinnah Road, Karachi`,
-    105,
-    22,
-    { align: 'center' }
+  let y = drawBrandedPdfHeader(
+    pdf,
+    'UMAIR AUTOS — PROFIT & LOSS REPORT',
+    `Period: ${input.periodLabel} · Generated: ${new Date().toISOString().slice(0, 10)}`,
+    input.logoDataUrl
   );
-
-  pdf.setDrawColor(184, 137, 45);
-  pdf.setLineWidth(0.7);
-  pdf.line(14, 26, 196, 26);
 
   const marginPct =
     input.summary.revenue > 0
@@ -286,10 +341,8 @@ export function buildProfitReportPdfBytes(input: {
     ['Net Profit (After Expenses)', `Rs ${input.summary.netProfit.toLocaleString()}`],
     ['Inventory Valuation on Hand', `Rs ${input.summary.stockEvaluation.toLocaleString()}`],
     ['Customer Receivables', `Rs ${input.summary.totalReceivables.toLocaleString()}`],
-    ['Supplier Payables', `Rs ${input.summary.totalPayables.toLocaleString()}`],
   ];
 
-  let y = 34;
   pdf.setFillColor(249, 245, 235);
   pdf.rect(14, y - 4.5, 182, 7, 'F');
   pdf.setFont('helvetica', 'bold');
@@ -393,14 +446,15 @@ export function buildProfitReportPdfBytes(input: {
   return new Uint8Array(pdf.output('arraybuffer'));
 }
 
-export function exportProfitReportPdf(input: {
+export async function exportProfitReportPdf(input: {
   periodLabel: string;
   summary: MonthlySummaryReport;
   expenses: ExpenseRecord[];
   customerProfits: CustomerProfitRow[];
   brandProfits?: BrandProfitRow[];
-}): void {
-  const bytes = buildProfitReportPdfBytes(input);
+}): Promise<void> {
+  const logoDataUrl = await loadUmairLogoDataUrl();
+  const bytes = buildProfitReportPdfBytes({ ...input, logoDataUrl });
   const blob = new Blob([bytes.buffer as ArrayBuffer], { type: 'application/pdf' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -420,46 +474,34 @@ export function buildPartyLedgerPdfBytes(input: {
   statement: PartyRunningStatement;
   startDate?: string;
   endDate?: string;
+  logoDataUrl?: string | null;
 }): Uint8Array {
   const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
-
-  pdf.setFont('helvetica', 'bold');
-  pdf.setFontSize(14);
-  pdf.setTextColor(24, 27, 32);
-  pdf.text('UMAIR AUTOS — PARTY LEDGER STATEMENT', 105, 15, { align: 'center' });
-
-  pdf.setFont('helvetica', 'normal');
-  pdf.setFontSize(9);
-  pdf.setTextColor(80, 88, 102);
-  pdf.text(
+  let y = drawBrandedPdfHeader(
+    pdf,
+    'UMAIR AUTOS — PARTY LEDGER STATEMENT',
     `Party: ${input.customer.name} (${input.customer.city}) · Range: ${input.startDate || 'Start'} to ${input.endDate || 'Today'}`,
-    105,
-    21,
-    { align: 'center' }
+    input.logoDataUrl
   );
 
-  pdf.setDrawColor(184, 137, 45);
-  pdf.line(12, 24, 198, 24);
-
-  let y = 31;
   pdf.setFont('helvetica', 'bold');
   pdf.setFontSize(9);
-  pdf.text(`Opening Balance: Rs ${input.statement.openingBeforeRange.toLocaleString()}`, 12, y);
-  pdf.text(`Closing Balance Due: Rs ${input.statement.closingBalance.toLocaleString()}`, 198, y, {
+  pdf.text(`Opening Balance: Rs ${input.statement.openingBeforeRange.toLocaleString()}`, 14, y);
+  pdf.text(`Closing Balance Due: Rs ${input.statement.closingBalance.toLocaleString()}`, 196, y, {
     align: 'right',
   });
 
   y += 7;
   pdf.setFillColor(249, 245, 235);
-  pdf.rect(12, y - 4.5, 186, 6.5, 'F');
+  pdf.rect(14, y - 4.5, 182, 6.5, 'F');
   pdf.setFontSize(8.2);
-  pdf.text('Date', 13, y);
-  pdf.text('Details', 33, y);
-  pdf.text('Ref No.', 96, y);
+  pdf.text('Date', 15, y);
+  pdf.text('Details', 35, y);
+  pdf.text('Ref No.', 98, y);
   pdf.text('V. No.', 120, y);
   pdf.text('Debit', 148, y, { align: 'right' });
   pdf.text('Credit', 172, y, { align: 'right' });
-  pdf.text('Balance', 197, y, { align: 'right' });
+  pdf.text('Balance', 195, y, { align: 'right' });
 
   y += 6;
   pdf.setFont('helvetica', 'normal');
@@ -468,41 +510,110 @@ export function buildPartyLedgerPdfBytes(input: {
       pdf.addPage();
       y = 18;
     }
-    pdf.text(row.entry.date, 13, y);
-    pdf.text((row.entry.note || row.entry.entryType).slice(0, 34), 33, y);
-    pdf.text(row.refNo.slice(0, 12), 96, y);
+    pdf.text(row.entry.date, 15, y);
+    pdf.text((row.entry.note || row.entry.entryType).slice(0, 32), 35, y);
+    pdf.text(row.refNo.slice(0, 11), 98, y);
     pdf.text(row.voucherNo.slice(0, 10), 120, y);
     pdf.text(row.entry.debit > 0 ? row.entry.debit.toLocaleString() : '-', 148, y, { align: 'right' });
     pdf.text(row.entry.credit > 0 ? row.entry.credit.toLocaleString() : '-', 172, y, { align: 'right' });
-    pdf.text(row.runningBalance.toLocaleString(), 197, y, { align: 'right' });
-    y += 5.2;
+    pdf.text(row.runningBalance.toLocaleString(), 195, y, { align: 'right' });
+    y += 5.4;
   }
 
   y += 3;
-  pdf.line(12, y, 198, y);
+  pdf.line(14, y, 196, y);
   y += 6;
   pdf.setFont('helvetica', 'bold');
   pdf.text(
     `Totals — Debit: Rs ${input.statement.totalDebit.toLocaleString()} · Credit: Rs ${input.statement.totalCredit.toLocaleString()} · Balance Due: Rs ${input.statement.closingBalance.toLocaleString()}`,
-    12,
+    14,
     y
   );
 
   return new Uint8Array(pdf.output('arraybuffer'));
 }
 
-export function exportPartyLedgerPdf(input: {
+export async function exportPartyLedgerPdf(input: {
   customer: Customer;
   statement: PartyRunningStatement;
   startDate?: string;
   endDate?: string;
-}): void {
-  const bytes = buildPartyLedgerPdfBytes(input);
+}): Promise<void> {
+  const logoDataUrl = await loadUmairLogoDataUrl();
+  const bytes = buildPartyLedgerPdfBytes({ ...input, logoDataUrl });
   const blob = new Blob([bytes.buffer as ArrayBuffer], { type: 'application/pdf' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
   a.download = `Umair-Autos-Khata-${input.customer.name.replace(/[^a-zA-Z0-9]+/g, '-')}.pdf`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+export function buildCashFlowPdfBytes(input: {
+  transactions: readonly CashFlowTransaction[];
+  cashInHand: number;
+  bankBalance: number;
+  rangeLabel: string;
+  logoDataUrl?: string | null;
+}): Uint8Array {
+  const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  let y = drawBrandedPdfHeader(
+    pdf,
+    'UMAIR AUTOS — CASH FLOW STATEMENT',
+    `Range: ${input.rangeLabel} · Cash in Hand: Rs ${input.cashInHand.toLocaleString()} · Bank: Rs ${input.bankBalance.toLocaleString()}`,
+    input.logoDataUrl
+  );
+
+  pdf.setFillColor(249, 245, 235);
+  pdf.rect(14, y - 4.5, 182, 6.5, 'F');
+  pdf.setFont('helvetica', 'bold');
+  pdf.setFontSize(8);
+  pdf.text('Date', 15, y);
+  pdf.text('Particulars', 35, y);
+  pdf.text('Channel', 98, y);
+  pdf.text('Inflow', 124, y, { align: 'right' });
+  pdf.text('Outflow', 148, y, { align: 'right' });
+  pdf.text('Cash Bal', 172, y, { align: 'right' });
+  pdf.text('Bank Bal', 195, y, { align: 'right' });
+
+  y += 6;
+  pdf.setFont('helvetica', 'normal');
+  for (const tx of input.transactions) {
+    if (y > 274) {
+      pdf.addPage();
+      y = 18;
+    }
+    const inflow = tx.cashIn + tx.bankIn;
+    const outflow = tx.cashOut + tx.bankOut;
+    pdf.text(tx.date, 15, y);
+    pdf.text(`${tx.partyOrTitle}`.slice(0, 32), 35, y);
+    pdf.text(tx.method, 98, y);
+    pdf.text(inflow > 0 ? `+${inflow.toLocaleString()}` : '-', 124, y, { align: 'right' });
+    pdf.text(outflow > 0 ? `-${outflow.toLocaleString()}` : '-', 148, y, { align: 'right' });
+    pdf.text(tx.runningCash.toLocaleString(), 172, y, { align: 'right' });
+    pdf.text(tx.runningBank.toLocaleString(), 195, y, { align: 'right' });
+    y += 5.4;
+  }
+
+  return new Uint8Array(pdf.output('arraybuffer'));
+}
+
+export async function exportCashFlowPdf(input: {
+  transactions: readonly CashFlowTransaction[];
+  cashInHand: number;
+  bankBalance: number;
+  rangeLabel: string;
+}): Promise<void> {
+  const logoDataUrl = await loadUmairLogoDataUrl();
+  const bytes = buildCashFlowPdfBytes({ ...input, logoDataUrl });
+  const blob = new Blob([bytes.buffer as ArrayBuffer], { type: 'application/pdf' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `Umair-Autos-Cash-Flow-${new Date().toISOString().slice(0, 10)}.pdf`;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);

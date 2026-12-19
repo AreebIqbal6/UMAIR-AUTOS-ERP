@@ -85,7 +85,9 @@ export function App() {
     authenticatedLocally,
     authenticateLocalProfile,
     ensureCurrentDeviceRegistered,
+    requestNewDeviceAccess,
     decideDeviceAccess,
+    deleteDevice,
     hydrateFromCloud,
     refreshSyncCount,
     runSyncFlush,
@@ -95,7 +97,10 @@ export function App() {
   const [gateRole, setGateRole] = useState<OperatorRole>('admin_1');
   const [gatePassword, setGatePassword] = useState('');
   const [gateBusy, setGateBusy] = useState(false);
-  const [deviceUnlockPw, setDeviceUnlockPw] = useState('');
+  const [reqDevName, setReqDevName] = useState(() => useErpStore.getState().deviceName);
+  const [reqOpName, setReqOpName] = useState('');
+  const [reqDevRole, setReqDevRole] = useState<OperatorRole>('admin_2');
+  const [dismissedPendingIds, setDismissedPendingIds] = useState<string[]>([]);
 
   useEffect(() => {
     ensureCurrentDeviceRegistered();
@@ -134,6 +139,29 @@ export function App() {
       hydrateFromCloud(cloudSnapshot as Partial<FullErpBackupPayload>);
     }
   }, [cloudSnapshot, hydrateFromCloud]);
+
+  // Live 12s poll for device registration/approvals across terminals
+  const { data: liveDevices } = useQuery({
+    queryKey: ['live-devices'],
+    queryFn: async () => {
+      const res = await fetch('/api/erp/devices', { cache: 'no-store', credentials: 'include' });
+      if (!res.ok) return null;
+      const json = (await res.json()) as {
+        ok?: boolean;
+        devices?: import('./schemas/erpSchemas').RegisteredDevice[];
+      };
+      return json.ok && Array.isArray(json.devices) ? json.devices : null;
+    },
+    enabled: isCloudMode && Boolean(authSession?.email),
+    refetchInterval: 12_000,
+    refetchIntervalInBackground: false,
+  });
+
+  useEffect(() => {
+    if (liveDevices && useErpStore.getState().pendingSyncCount === 0) {
+      useErpStore.setState({ registeredDevices: liveDevices });
+    }
+  }, [liveDevices]);
 
   // Enforce server-authenticated role when signed into Neon Auth so UI cannot self-escalate
   useEffect(() => {
@@ -288,6 +316,9 @@ export function App() {
       if (e.key === '?' || (e.shiftKey && e.key === '/')) {
         e.preventDefault();
         setModal('shortcuts');
+      } else if (e.key.toLowerCase() === 'b' && !e.altKey && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        setModal('brand-codes');
       } else if (e.key === '/' && routeState !== 'stock' && routeState !== 'invoices') {
         e.preventDefault();
         e.stopPropagation();
@@ -563,38 +594,70 @@ export function App() {
           <h1 className="text-[18px] font-bold text-[var(--brand-crimson)]">
             {currentDevice.status === 'revoked'
               ? 'Device Access Revoked'
-              : 'New Device Approval Required'}
+              : 'Waiting for ADMIN 1 Approval'}
           </h1>
           <p className="text-[12.5px] text-[var(--text-secondary)] m-0">
-            Terminal <strong>{currentDevice.deviceName}</strong> ({currentDevice.browserInfo}) cannot
-            access Umair Autos ERP until <strong>ADMIN 1 (Main)</strong> approves it with the
-            ADMIN 1 password.
+            Terminal <strong>{currentDevice.deviceName}</strong> ({currentDevice.browserInfo}) is
+            currently <strong>{currentDevice.status.toUpperCase()}</strong>. Only{' '}
+            <strong>ADMIN 1 (Main)</strong> can approve this terminal from their own device.
           </p>
-          <form
-            onSubmit={async (e) => {
-              e.preventDefault();
-              useErpStore.setState({ operatorRole: 'admin_1' });
-              const res = await decideDeviceAccess(currentDevice.id, 'active', deviceUnlockPw);
-              toast(res.ok ? res.message : res.error);
-              setDeviceUnlockPw('');
-            }}
-            className="space-y-3"
-          >
-            <input
-              type="password"
-              required
-              value={deviceUnlockPw}
-              onChange={(e) => setDeviceUnlockPw(e.target.value)}
-              placeholder="ADMIN 1 Password to Authorize This Device"
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[13px]"
-            />
-            <button
-              type="submit"
-              className="w-full py-2.5 rounded-full bg-[var(--brand-navy)] text-white text-[13px] font-semibold cursor-pointer"
+          {currentDevice.status === 'pending' && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const res = requestNewDeviceAccess({
+                  deviceName: reqDevName,
+                  requestedBy: reqOpName || 'Counter Operator',
+                  requestedRole: reqDevRole,
+                });
+                toast(res.ok ? res.message : res.error);
+              }}
+              className="space-y-2.5 text-[12px]"
             >
-              Approve &amp; Unlock Device
-            </button>
-          </form>
+              <input
+                type="text"
+                required
+                value={reqDevName}
+                onChange={(e) => setReqDevName(e.target.value)}
+                placeholder="Device / Counter Name (e.g. Korangi Counter 2)"
+                className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="text"
+                  required
+                  value={reqOpName}
+                  onChange={(e) => setReqOpName(e.target.value)}
+                  placeholder="Your Name"
+                  className="px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+                />
+                <select
+                  value={reqDevRole}
+                  onChange={(e) => setReqDevRole(e.target.value as OperatorRole)}
+                  className="px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+                >
+                  {OPERATOR_ROLES.filter((r) => r !== 'admin_1').map((r) => (
+                    <option key={r} value={r}>
+                      {ROLE_LABELS[r]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <button
+                type="submit"
+                className="w-full py-2.5 rounded-full bg-[var(--brand-navy)] text-white text-[12.5px] font-semibold cursor-pointer btn-press"
+              >
+                Send Access Request to ADMIN 1
+              </button>
+            </form>
+          )}
+          <button
+            type="button"
+            onClick={() => void queryClient.invalidateQueries({ queryKey: ['live-devices'] })}
+            className="w-full py-2 rounded-full border border-[var(--border-subtle)] text-[12px] font-semibold text-[var(--text-secondary)] cursor-pointer"
+          >
+            Check Approval Status
+          </button>
           <Toaster position="bottom-right" theme={theme} richColors closeButton />
         </div>
       </div>
@@ -655,6 +718,7 @@ export function App() {
         onQuickInvoice={openInvoiceBuilder}
         onOpenTransfer={() => openTransferModal()}
         onOpenGodams={() => navigate('stock', 'godams')}
+        onOpenBrandCodes={() => setModal('brand-codes')}
         onOpenShortcuts={() => setModal('shortcuts')}
       />
 
@@ -789,6 +853,71 @@ export function App() {
         }}
         onShowToast={showToast}
       />
+
+      {operatorRole === 'admin_1' &&
+        (() => {
+          const pendingPopup = registeredDevices.find(
+            (d) => d.status === 'pending' && !dismissedPendingIds.includes(d.id)
+          );
+          if (!pendingPopup) return null;
+          return (
+            <div className="fixed bottom-5 right-5 z-50 w-full max-w-sm cadra-card p-4 border-2 border-[var(--brand-crimson)] shadow-[var(--shadow-dock)] space-y-2.5 animate-[modalIn_180ms_ease-out] no-print">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--brand-crimson)]">
+                    New Device Access Request
+                  </div>
+                  <div className="text-[14px] font-bold text-[var(--text-primary)]">
+                    {pendingPopup.deviceName}
+                  </div>
+                  <div className="text-[11.5px] text-[var(--text-secondary)]">
+                    User: <strong>{pendingPopup.requestedBy}</strong> ·{' '}
+                    {ROLE_LABELS[pendingPopup.requestedRole]}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDismissedPendingIds((prev) => [...prev, pendingPopup.id])}
+                  className="text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                >
+                  Later
+                </button>
+              </div>
+              <div className="flex items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const res = await decideDeviceAccess(pendingPopup.id, 'active');
+                    toast(res.ok ? res.message : res.error);
+                  }}
+                  className="flex-1 py-1.5 rounded-full bg-[var(--accent-emerald)] text-white text-[11.5px] font-semibold cursor-pointer"
+                >
+                  Approve
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const res = await decideDeviceAccess(pendingPopup.id, 'revoked');
+                    toast(res.ok ? res.message : res.error);
+                  }}
+                  className="px-3 py-1.5 rounded-full border border-[var(--brand-crimson)]/40 text-[var(--brand-crimson)] text-[11.5px] font-semibold cursor-pointer"
+                >
+                  Reject
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const res = deleteDevice(pendingPopup.id);
+                    toast(res.ok ? res.message : res.error);
+                  }}
+                  className="px-3 py-1.5 rounded-full border border-[var(--border-subtle)] text-[var(--text-secondary)] text-[11.5px] font-semibold cursor-pointer"
+                >
+                  Delete
+                </button>
+              </div>
+            </div>
+          );
+        })()}
 
       <Toaster position="bottom-right" theme={theme} richColors closeButton />
     </div>

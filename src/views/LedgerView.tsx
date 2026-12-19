@@ -18,10 +18,11 @@ import {
   computeCustomerBalance,
   computePartyRunningStatement,
 } from '../engine/ledger';
-import { exportPartyLedgerPdf } from '../utils/exportPdf';
+import { exportCashFlowPdf, exportPartyLedgerPdf } from '../utils/exportPdf';
 import { buildWhatsAppUrl, generateLedgerWhatsAppText } from '../utils/whatsapp';
 import { PartyPaymentDots } from '../components/ActivityDotMatrix';
 import { DataTable, ErpColumnDef } from '../components/DataTable';
+import { DatePickerInput } from '../components/DatePickerInput';
 import { ProductSearchCombobox } from '../components/ProductSearchCombobox';
 import { QuickCreateType } from '../components/QuickCreateModals';
 import { SlidingTabs } from '../components/SlidingTabs';
@@ -34,23 +35,22 @@ export const LedgerView: React.FC<{
 }> = ({ initialPartyId = 'ALL', onOpenQuickModal, onShowToast }) => {
   const {
     warehouses,
+    brandConfigs,
     products,
     customers,
-    suppliers,
     invoices,
     ledgerEntries,
     expenses,
     openingCash,
     openingBank,
     recordPayment,
-    recordSupplierPayment,
     recordExpense,
     recordLedgerAdjustment,
     processInvoiceReturn,
     addCustomer,
   } = useErpStore();
 
-  const [ledgerTab, setLedgerTab] = useState<'flow' | 'receivables' | 'payables'>(
+  const [ledgerTab, setLedgerTab] = useState<'flow' | 'receivables'>(
     initialPartyId !== 'ALL' ? 'receivables' : 'flow'
   );
   const [selectedPartyId, setSelectedPartyId] = useState<string>(initialPartyId);
@@ -60,24 +60,25 @@ export const LedgerView: React.FC<{
   const [khataFromDate, setKhataFromDate] = useState<string>('');
   const [khataToDate, setKhataToDate] = useState<string>('');
   const [expMethod, setExpMethod] = useState<'Cash' | 'Bank'>('Bank');
-  const [adjType, setAdjType] = useState<'Loan' | 'Cash Reversal'>('Loan');
-  const [adjMethod, setAdjMethod] = useState<'Cash' | 'Bank'>('Cash');
+  const [adjType, setAdjType] = useState<'' | 'Loan' | 'Cash Reversal'>('');
+  const [adjMethod, setAdjMethod] = useState<'' | 'Cash' | 'Bank'>('');
   const [adjAmount, setAdjAmount] = useState<string>('');
   const [adjNotes, setAdjNotes] = useState<string>('');
   const [khataActionMode, setKhataActionMode] = useState<'payment' | 'return' | 'adjustment'>('payment');
-  const [retProductId, setRetProductId] = useState<string>(products[0]?.id ?? '');
-  const [retGodam, setRetGodam] = useState<GodamId>(warehouses[0]?.id ?? '1FA');
-  const [retQty, setRetQty] = useState<string>('1');
-  const [retUnitAmount, setRetUnitAmount] = useState<string>(String(products[0]?.sellPrice ?? ''));
-  const [retRefundMethod, setRetRefundMethod] = useState<'Ledger' | 'Cash' | 'Bank'>('Ledger');
+  const [retWalkInName, setRetWalkInName] = useState<string>('');
+  const [retProductId, setRetProductId] = useState<string>('');
+  const [retGodam, setRetGodam] = useState<GodamId>('');
+  const [retQty, setRetQty] = useState<string>('');
+  const [retUnitAmount, setRetUnitAmount] = useState<string>('');
+  const [retRefundMethod, setRetRefundMethod] = useState<'' | 'Ledger' | 'Cash' | 'Bank'>('');
   const [retIsLeak, setRetIsLeak] = useState<boolean>(true);
-  const [retReason, setRetReason] = useState<string>('Customer return');
+  const [retReason, setRetReason] = useState<string>('');
   const [payCustomerId, setPayCustomerId] = useState(
-    initialPartyId !== 'ALL' ? initialPartyId : (customers[1]?.id ?? customers[0]?.id ?? '')
+    initialPartyId !== 'ALL' ? initialPartyId : ''
   );
-  const [payAmount, setPayAmount] = useState('50000');
-  const [payMethod, setPayMethod] = useState<'Cash' | 'Bank'>('Cash');
-  const [payType, setPayType] = useState<'Payment' | 'Advance'>('Payment');
+  const [payAmount, setPayAmount] = useState('');
+  const [payMethod, setPayMethod] = useState<'' | 'Cash' | 'Bank'>('');
+  const [payType, setPayType] = useState<'' | 'Payment' | 'Advance'>('');
   const [payDate, setPayDate] = useState(() => getKarachiTodayIso());
   const [payNote, setPayNote] = useState('');
 
@@ -86,11 +87,6 @@ export const LedgerView: React.FC<{
     useState<ExpenseRecord['category']>('Rent & Overhead');
   const [bankExpAmount, setBankExpAmount] = useState('');
   const [bankExpDate, setBankExpDate] = useState(() => getKarachiTodayIso());
-
-  const [supId, setSupId] = useState(suppliers[0]?.id ?? '');
-  const [supAmount, setSupAmount] = useState('25000');
-  const [supMethod, setSupMethod] = useState<'Cash' | 'Bank'>('Bank');
-  const [supNote, setSupNote] = useState('');
 
   const [newCustName, setNewCustName] = useState('');
   const [newCustCity, setNewCustCity] = useState('');
@@ -156,19 +152,12 @@ export const LedgerView: React.FC<{
 
   const totalReceivable = balances.reduce((s, b) => s + b.netReceivable, 0);
   const totalAdvance = balances.reduce((s, b) => s + b.advanceCredit, 0);
-  const totalPayables = suppliers.reduce(
-    (s, sup) => s + Math.max(0, sup.totalBilled - sup.totalPaid),
-    0
-  );
 
   const visibleEntries = useMemo(() => {
-    if (ledgerTab === 'payables') {
-      return ledgerEntries.filter((e) => e.partyType === 'Supplier');
-    }
     return selectedPartyId === 'ALL'
       ? ledgerEntries.filter((e) => e.partyType !== 'Supplier')
       : ledgerEntries.filter((e) => e.partyId === selectedPartyId);
-  }, [ledgerEntries, selectedPartyId, ledgerTab]);
+  }, [ledgerEntries, selectedPartyId]);
 
   const ledgerColumns = useMemo<ErpColumnDef<LedgerEntry>[]>(
     () => [
@@ -220,6 +209,10 @@ export const LedgerView: React.FC<{
 
   const handlePayment = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!payCustomerId || !payMethod || !payType || !payAmount) {
+      onShowToast('Select customer, method, entry type, and amount first.');
+      return;
+    }
     const res = recordPayment({
       customerId: payCustomerId,
       amount: Number(payAmount),
@@ -230,24 +223,8 @@ export const LedgerView: React.FC<{
     });
     if (res.ok) {
       onShowToast(res.message);
+      setPayAmount('');
       setPayNote('');
-    } else {
-      onShowToast(res.error);
-    }
-  };
-
-  const handleSupplierSettlement = (e: React.FormEvent) => {
-    e.preventDefault();
-    const res = recordSupplierPayment({
-      supplierId: supId,
-      amount: Number(supAmount),
-      method: supMethod,
-      date: payDate,
-      note: supNote,
-    });
-    if (res.ok) {
-      onShowToast(res.message);
-      setSupNote('');
     } else {
       onShowToast(res.error);
     }
@@ -287,6 +264,10 @@ export const LedgerView: React.FC<{
 
   const handleLedgerAdjustment = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!payCustomerId || !adjType || !adjMethod || !adjAmount) {
+      onShowToast('Select customer, adjustment type, channel, and amount first.');
+      return;
+    }
     const res = recordLedgerAdjustment({
       customerId: payCustomerId,
       entryType: adjType,
@@ -304,19 +285,35 @@ export const LedgerView: React.FC<{
     }
   };
 
+  const selectedReturnCustomer = customers.find((c) => c.id === payCustomerId);
   const selectedReturnProd = products.find((p) => p.id === retProductId);
   const selectedReturnMaxSold = selectedReturnProd
     ? getProductMaxSellingPrice(invoices, selectedReturnProd)
     : 0;
+  const parsedRetRate = Number(retUnitAmount) || 0;
+  const returnRateMismatch =
+    Boolean(selectedReturnProd) &&
+    retUnitAmount.trim() !== '' &&
+    selectedReturnMaxSold > 0 &&
+    parsedRetRate !== selectedReturnMaxSold;
 
   const handleStandaloneReturn = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!payCustomerId || !retProductId || !retGodam || !retQty || !retUnitAmount || !retRefundMethod) {
+      onShowToast('Select party, product, godown, qty, return rate, and refund mode first.');
+      return;
+    }
+    if (selectedReturnCustomer?.isWalking && !retWalkInName.trim()) {
+      onShowToast('Enter Walk-In customer name for return tracking.');
+      return;
+    }
     const res = processInvoiceReturn({
       customerId: payCustomerId,
+      walkInName: selectedReturnCustomer?.isWalking ? retWalkInName.trim() : undefined,
       productId: retProductId,
       godam: retGodam,
       qty: Math.max(1, Number(retQty) || 1),
-      returnUnitAmount: Number(retUnitAmount) || 0,
+      returnUnitAmount: parsedRetRate,
       refundMethod: retRefundMethod,
       date: payDate,
       reason: retReason.trim() || 'Customer return',
@@ -324,8 +321,13 @@ export const LedgerView: React.FC<{
     });
     if (res.ok) {
       onShowToast(res.message);
-      setRetQty('1');
-      setRetReason('Customer return');
+      setRetProductId('');
+      setRetGodam('');
+      setRetQty('');
+      setRetUnitAmount('');
+      setRetRefundMethod('');
+      setRetReason('');
+      setRetWalkInName('');
     } else {
       onShowToast(res.error);
     }
@@ -339,9 +341,8 @@ export const LedgerView: React.FC<{
           activeId={ledgerTab}
           onChange={setLedgerTab}
           items={[
-            { id: 'flow', label: 'Cash Flow & Bank Sheet' },
+            { id: 'flow', label: 'Cash Flow Statement' },
             { id: 'receivables', label: 'Customer Khata', badge: customers.length },
-            { id: 'payables', label: 'Supplier Khata', badge: suppliers.length },
           ]}
         />
 
@@ -357,8 +358,8 @@ export const LedgerView: React.FC<{
         )}
       </div>
 
-      {/* 4 Unambiguous Financial Clarity Cards ("what u have and what u dont") */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      {/* 3 Unambiguous Financial Clarity Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <article className="cadra-kpi-hero p-5">
           <div className="inline-flex items-center gap-1.5 text-[12px] text-[var(--text-kpi-hero-muted)]">
             <Coins size={14} /> Cash in Drawer Now
@@ -380,7 +381,7 @@ export const LedgerView: React.FC<{
           </div>
           <div className="text-[11px] text-[var(--text-kpi-accent-muted)] mt-1 tabular-nums">
             In Rs {drawer.bankInflows.toLocaleString()} − Out Rs{' '}
-            {(drawer.bankExpenses + drawer.supplierBankOutflows).toLocaleString()}
+            {(drawer.bankExpenses + drawer.customerBankOutflows).toLocaleString()}
           </div>
         </article>
 
@@ -393,14 +394,6 @@ export const LedgerView: React.FC<{
             Advances held: Rs {totalAdvance.toLocaleString()}
           </div>
         </article>
-
-        <article className="cadra-card p-5">
-          <div className="text-[12px] text-[var(--text-secondary)]">Payable to Suppliers</div>
-          <div className="text-[26px] font-semibold tracking-[-0.03em] text-[var(--brand-crimson)] tabular-nums mt-1.5">
-            Rs {totalPayables.toLocaleString()}
-          </div>
-          <div className="text-[11px] text-[var(--text-muted)] mt-1">{suppliers.length} raw material mills</div>
-        </article>
       </div>
 
       {ledgerTab === 'flow' && (
@@ -410,15 +403,36 @@ export const LedgerView: React.FC<{
               <div>
                 <h2 className="inline-flex items-center gap-2 text-[14.5px] font-bold maxim-bar text-[var(--text-primary)] m-0">
                   <CalendarBlank size={16} />
-                  <span>Bank-Statement Cash Flow Filter</span>
+                  <span>Cash Flow Statement Filter</span>
                 </h2>
                 <p className="text-[11.5px] text-[var(--text-muted)] m-0 mt-0.5">
-                  Every Cash &amp; Bank transaction shown individually (never summed by day)
+                  Every Cash &amp; Bank inflow, outflow, and expense listed individually by date
                 </p>
               </div>
-              <span className="text-[11px] text-[var(--text-secondary)] tabular-nums">
-                Total Liquid: <strong>Rs {drawer.totalLiquid.toLocaleString()}</strong>
-              </span>
+              <div className="flex items-center gap-2.5">
+                <span className="text-[11px] text-[var(--text-secondary)] tabular-nums">
+                  Total Liquid: <strong>Rs {drawer.totalLiquid.toLocaleString()}</strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void exportCashFlowPdf({
+                      transactions: filteredCashFlowTx,
+                      cashInHand: drawer.cashInDrawer,
+                      bankBalance: drawer.bankBalance,
+                      rangeLabel:
+                        flowPreset === 'custom'
+                          ? `${flowFromDate || 'Start'} to ${flowToDate || 'Today'}`
+                          : flowPreset.toUpperCase(),
+                    });
+                    onShowToast('Downloaded Cash Flow Statement PDF');
+                  }}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[var(--brand-crimson)] text-white text-[11px] font-semibold cursor-pointer btn-press"
+                >
+                  <FilePdf size={13} weight="bold" />
+                  <span>Cash Flow PDF</span>
+                </button>
+              </div>
             </div>
 
             <div className="flex flex-wrap items-center gap-2 text-[11.5px]">
@@ -447,33 +461,23 @@ export const LedgerView: React.FC<{
 
               {flowPreset === 'custom' && (
                 <div className="flex flex-wrap items-center gap-1.5 ml-auto">
-                  <input
-                    type="date"
+                  <DatePickerInput
                     value={flowFromDate}
-                    onChange={(e) => setFlowFromDate(e.target.value)}
-                    aria-label="Cash flow from date"
-                    className="px-2.5 py-1 rounded-lg bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+                    onChange={setFlowFromDate}
+                    placeholder="From YYYY-MM-DD"
+                    allowClear
+                    ariaLabel="Cash flow from date"
+                    className="w-36"
                   />
                   <span className="text-[var(--text-muted)]">to</span>
-                  <input
-                    type="date"
+                  <DatePickerInput
                     value={flowToDate}
-                    onChange={(e) => setFlowToDate(e.target.value)}
-                    aria-label="Cash flow to date"
-                    className="px-2.5 py-1 rounded-lg bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+                    onChange={setFlowToDate}
+                    placeholder="To YYYY-MM-DD"
+                    allowClear
+                    ariaLabel="Cash flow to date"
+                    className="w-36"
                   />
-                  {(flowFromDate || flowToDate) && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setFlowFromDate('');
-                        setFlowToDate('');
-                      }}
-                      className="px-2.5 py-1 rounded-lg text-[11px] font-semibold text-[var(--brand-crimson)] hover:underline cursor-pointer"
-                    >
-                      Clear
-                    </button>
-                  )}
                 </div>
               )}
             </div>
@@ -613,17 +617,16 @@ export const LedgerView: React.FC<{
                     className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] tabular-nums"
                   />
                 </label>
-                <label className="block">
+                <div className="block">
                   <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
                     Date
                   </span>
-                  <input
-                    type="date"
+                  <DatePickerInput
                     value={bankExpDate}
-                    onChange={(e) => setBankExpDate(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+                    onChange={setBankExpDate}
+                    ariaLabel="Expense date"
                   />
-                </label>
+                </div>
               </div>
               <button
                 type="submit"
@@ -639,7 +642,7 @@ export const LedgerView: React.FC<{
       {ledgerTab !== 'flow' && (
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         {/* Left: Balances & Entry Forms */}
-        <div className="lg:col-span-5 space-y-4">
+        <div className="lg:col-span-5 min-w-0 space-y-4">
           {ledgerTab === 'receivables' ? (
             <>
               <section className="cadra-card p-5">
@@ -667,8 +670,7 @@ export const LedgerView: React.FC<{
                         totalPaid: b.totalPaid,
                         netReceivable: b.netReceivable,
                         advanceCredit: b.advanceCredit,
-                      }),
-                      cust?.phone
+                      })
                     );
                     return (
                       <div
@@ -809,11 +811,13 @@ export const LedgerView: React.FC<{
                 })()}
                 <div className="grid grid-cols-2 gap-2.5">
                   <select
+                    required
                     value={payCustomerId}
                     onChange={(e) => setPayCustomerId(e.target.value)}
                     aria-label="Payment customer"
-                    className="col-span-2 px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
+                    className="col-span-2 w-full min-w-0 px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
                   >
+                    <option value="">-- Select Customer --</option>
                     {customers.filter((c) => !c.isWalking).map((c) => (
                       <option key={c.id} value={c.id}>
                         {c.name} ({c.city})
@@ -823,36 +827,39 @@ export const LedgerView: React.FC<{
                   <input
                     type="number"
                     min={1}
+                    required
                     value={payAmount}
                     onChange={(e) => setPayAmount(e.target.value)}
                     placeholder="Amount (Rs)"
                     aria-label="Payment amount"
-                    className="px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] tabular-nums"
+                    className="w-full min-w-0 px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] tabular-nums"
                   />
                   <select
+                    required
                     value={payMethod}
-                    onChange={(e) => setPayMethod(e.target.value as 'Cash' | 'Bank')}
+                    onChange={(e) => setPayMethod(e.target.value as '' | 'Cash' | 'Bank')}
                     aria-label="Payment method"
-                    className="px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+                    className="w-full min-w-0 px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
                   >
+                    <option value="">-- Channel --</option>
                     <option value="Cash">Cash (Drawer)</option>
                     <option value="Bank">Bank Transfer</option>
                   </select>
                   <select
+                    required
                     value={payType}
-                    onChange={(e) => setPayType(e.target.value as 'Payment' | 'Advance')}
+                    onChange={(e) => setPayType(e.target.value as '' | 'Payment' | 'Advance')}
                     aria-label="Entry type"
-                    className="px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+                    className="w-full min-w-0 px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
                   >
+                    <option value="">-- Type --</option>
                     <option value="Payment">Payment</option>
                     <option value="Advance">Advance</option>
                   </select>
-                  <input
-                    type="date"
+                  <DatePickerInput
                     value={payDate}
-                    onChange={(e) => setPayDate(e.target.value)}
-                    aria-label="Payment date"
-                    className="px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+                    onChange={setPayDate}
+                    ariaLabel="Payment date"
                   />
                   <input
                     type="text"
@@ -860,7 +867,7 @@ export const LedgerView: React.FC<{
                     onChange={(e) => setPayNote(e.target.value)}
                     placeholder="Note (e.g. Meezan Bank slip #)"
                     aria-label="Payment note"
-                    className="col-span-2 px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+                    className="col-span-2 w-full min-w-0 px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
                   />
                 </div>
                   <button
@@ -874,35 +881,50 @@ export const LedgerView: React.FC<{
                   <form onSubmit={handleStandaloneReturn} className="space-y-2.5">
                     <div className="grid grid-cols-2 gap-2">
                       <select
+                        required
                         value={payCustomerId}
                         onChange={(e) => setPayCustomerId(e.target.value)}
                         aria-label="Return customer"
-                        className="col-span-2 px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
+                        className="col-span-2 w-full min-w-0 px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
                       >
+                        <option value="">-- Select Party or Walk-In Customer --</option>
                         {customers.map((c) => (
                           <option key={c.id} value={c.id}>
                             {c.name} ({c.city})
                           </option>
                         ))}
                       </select>
-                      <div className="col-span-2">
+                      {selectedReturnCustomer?.isWalking && (
+                        <input
+                          type="text"
+                          required
+                          value={retWalkInName}
+                          onChange={(e) => setRetWalkInName(e.target.value)}
+                          placeholder="Walk-In Customer / Shop Name *"
+                          aria-label="Walk-in customer name"
+                          className="col-span-2 w-full min-w-0 px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-strong)]"
+                        />
+                      )}
+                      <div className="col-span-2 min-w-0">
                         <ProductSearchCombobox
                           products={products}
                           warehouses={warehouses}
+                          brandConfigs={brandConfigs}
                           value={retProductId}
                           onSelect={(prod) => {
                             setRetProductId(prod.id);
-                            setRetUnitAmount(String(prod.sellPrice));
                           }}
-                          placeholder="Search returned SKU, Brand, 26*25..."
+                          placeholder="Search returned SKU, Brand, Code (AC, KI), 26*25..."
                         />
                       </div>
                       <select
+                        required
                         value={retGodam}
                         onChange={(e) => setRetGodam(e.target.value as GodamId)}
                         aria-label="Return godown"
-                        className="px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+                        className="w-full min-w-0 px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
                       >
+                        <option value="">-- Select Godown --</option>
                         {warehouses.map((w) => (
                           <option key={w.id} value={w.id}>
                             Into {w.code} · {w.name}
@@ -917,9 +939,9 @@ export const LedgerView: React.FC<{
                         onChange={(e) => setRetQty(e.target.value)}
                         placeholder="Qty (pcs)"
                         aria-label="Return quantity"
-                        className="px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] tabular-nums"
+                        className="w-full min-w-0 px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] tabular-nums"
                       />
-                      <div>
+                      <div className="min-w-0">
                         <input
                           type="number"
                           min={1}
@@ -928,20 +950,36 @@ export const LedgerView: React.FC<{
                           onChange={(e) => setRetUnitAmount(e.target.value)}
                           placeholder="Return Price (Rs)"
                           aria-label="Return unit amount"
-                          className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] tabular-nums"
+                          className={`w-full min-w-0 px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border tabular-nums ${
+                            returnRateMismatch
+                              ? 'border-red-500 text-red-600 font-semibold ring-1 ring-red-500/30'
+                              : 'border-[var(--border-subtle)]'
+                          }`}
                         />
                         {selectedReturnMaxSold > 0 && (
-                          <div className="text-[10px] text-[var(--text-muted)] mt-0.5 tabular-nums">
-                            Max Sold Cap: Rs {selectedReturnMaxSold.toLocaleString()}
+                          <div
+                            className={`text-[10px] mt-0.5 tabular-nums ${
+                              returnRateMismatch
+                                ? 'text-red-600 font-semibold'
+                                : 'text-[var(--text-muted)]'
+                            }`}
+                          >
+                            {returnRateMismatch
+                              ? `Check rate! Max Sold Cap: Rs ${selectedReturnMaxSold.toLocaleString()}`
+                              : `Max Sold Cap: Rs ${selectedReturnMaxSold.toLocaleString()}`}
                           </div>
                         )}
                       </div>
                       <select
+                        required
                         value={retRefundMethod}
-                        onChange={(e) => setRetRefundMethod(e.target.value as 'Ledger' | 'Cash' | 'Bank')}
+                        onChange={(e) =>
+                          setRetRefundMethod(e.target.value as '' | 'Ledger' | 'Cash' | 'Bank')
+                        }
                         aria-label="Return refund mode"
-                        className="px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] self-start"
+                        className="w-full min-w-0 px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] self-start"
                       >
+                        <option value="">-- Refund Mode --</option>
                         <option value="Ledger">Minus from Khata</option>
                         <option value="Cash">Refund Cash Drawer</option>
                         <option value="Bank">Refund Bank Transfer</option>
@@ -954,38 +992,39 @@ export const LedgerView: React.FC<{
                         />
                         <span>Defective / Warranty Claim (routes to Scrap; uncheck for Fresh stock)</span>
                       </label>
-                      <input
-                        type="date"
+                      <DatePickerInput
                         value={payDate}
-                        onChange={(e) => setPayDate(e.target.value)}
-                        aria-label="Return date"
-                        className="px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+                        onChange={setPayDate}
+                        ariaLabel="Return date"
                       />
                       <input
                         type="text"
+                        required
                         value={retReason}
                         onChange={(e) => setRetReason(e.target.value)}
                         placeholder="Reason (e.g. Leak core / party returned)"
                         aria-label="Return reason"
-                        className="px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+                        className="w-full min-w-0 px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
                       />
                     </div>
                     <button
                       type="submit"
                       className="w-full py-2 rounded-full bg-[var(--brand-navy)] text-white text-[12px] font-semibold cursor-pointer btn-press shadow-xs"
                     >
-                      Post Return Goods ({retRefundMethod})
+                      Post Return Goods{retRefundMethod ? ` (${retRefundMethod})` : ''}
                     </button>
                   </form>
                 ) : (
                   <form onSubmit={handleLedgerAdjustment} className="space-y-3">
                     <div className="grid grid-cols-2 gap-2.5">
                       <select
+                        required
                         value={payCustomerId}
                         onChange={(e) => setPayCustomerId(e.target.value)}
                         aria-label="Adjustment customer"
-                        className="col-span-2 px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
+                        className="col-span-2 w-full min-w-0 px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
                       >
+                        <option value="">-- Select Customer --</option>
                         {customers.filter((c) => !c.isWalking).map((c) => (
                           <option key={c.id} value={c.id}>
                             {c.name} ({c.city})
@@ -993,20 +1032,24 @@ export const LedgerView: React.FC<{
                         ))}
                       </select>
                       <select
+                        required
                         value={adjType}
-                        onChange={(e) => setAdjType(e.target.value as 'Loan' | 'Cash Reversal')}
+                        onChange={(e) => setAdjType(e.target.value as '' | 'Loan' | 'Cash Reversal')}
                         aria-label="Adjustment type"
-                        className="px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+                        className="w-full min-w-0 px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
                       >
+                        <option value="">-- Adjustment Type --</option>
                         <option value="Loan">Misc Loan (Add to Khata)</option>
                         <option value="Cash Reversal">Cash Reversal (Refund)</option>
                       </select>
                       <select
+                        required
                         value={adjMethod}
-                        onChange={(e) => setAdjMethod(e.target.value as 'Cash' | 'Bank')}
+                        onChange={(e) => setAdjMethod(e.target.value as '' | 'Cash' | 'Bank')}
                         aria-label="Adjustment method"
-                        className="px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+                        className="w-full min-w-0 px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
                       >
+                        <option value="">-- Channel --</option>
                         <option value="Cash">Cash Drawer</option>
                         <option value="Bank">Bank Transfer</option>
                       </select>
@@ -1018,29 +1061,28 @@ export const LedgerView: React.FC<{
                         onChange={(e) => setAdjAmount(e.target.value)}
                         placeholder="Amount (Rs)"
                         aria-label="Adjustment amount"
-                        className="px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] tabular-nums"
+                        className="w-full min-w-0 px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] tabular-nums"
                       />
-                      <input
-                        type="date"
+                      <DatePickerInput
                         value={payDate}
-                        onChange={(e) => setPayDate(e.target.value)}
-                        aria-label="Adjustment date"
-                        className="px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+                        onChange={setPayDate}
+                        ariaLabel="Adjustment date"
                       />
                       <input
                         type="text"
+                        required
                         value={adjNotes}
                         onChange={(e) => setAdjNotes(e.target.value)}
                         placeholder="Reason (e.g. Misc loan / cash return without goods)"
                         aria-label="Adjustment note"
-                        className="col-span-2 px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+                        className="col-span-2 w-full min-w-0 px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
                       />
                     </div>
                     <button
                       type="submit"
                       className="w-full py-2 rounded-full bg-[var(--brand-navy)] text-white text-[12px] font-semibold cursor-pointer btn-press shadow-xs"
                     >
-                      Post {adjType} to Khata &amp; {adjMethod}
+                      Post {adjType || 'Adjustment'} to Khata{adjMethod ? ` & ${adjMethod}` : ''}
                     </button>
                   </form>
                 )}
@@ -1094,102 +1136,16 @@ export const LedgerView: React.FC<{
                 </button>
               </form>
             </>
-          ) : (
-            <>
-              <section className="cadra-card p-5 space-y-3">
-                <h3 className="maxim-bar text-[14px] font-bold text-[var(--text-primary)]">
-                  Supplier &amp; Raw Material Mills
-                </h3>
-                <div className="divide-y divide-[var(--border-subtle)] text-[12px]">
-                  {suppliers.map((sup) => {
-                    const due = Math.max(0, sup.totalBilled - sup.totalPaid);
-                    return (
-                      <div key={sup.id} className="py-2.5 flex items-center justify-between gap-2">
-                        <div>
-                          <div className="font-semibold text-[var(--text-primary)]">{sup.vendorName}</div>
-                          <div className="text-[11px] text-[var(--text-muted)]">
-                            {sup.city} · {sup.note}
-                          </div>
-                        </div>
-                        <div className="text-right tabular-nums">
-                          <div className="font-bold text-[var(--brand-crimson)]">
-                            Rs {due.toLocaleString()}
-                          </div>
-                          <div className="text-[10.5px] text-[var(--text-muted)]">
-                            Paid Rs {sup.totalPaid.toLocaleString()}
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </section>
-
-              <form onSubmit={handleSupplierSettlement} className="cadra-card p-5 space-y-3 text-[12px]">
-                <div className="inline-flex items-center gap-2 text-[13.5px] font-bold maxim-bar text-[var(--text-primary)]">
-                  <Plus size={15} />
-                  <span>Pay Supplier / Mill</span>
-                </div>
-                <div className="grid grid-cols-2 gap-2.5">
-                  <select
-                    value={supId}
-                    onChange={(e) => setSupId(e.target.value)}
-                    aria-label="Supplier"
-                    className="col-span-2 px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
-                  >
-                    {suppliers.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.vendorName} ({s.city})
-                      </option>
-                    ))}
-                  </select>
-                  <input
-                    type="number"
-                    min={1}
-                    value={supAmount}
-                    onChange={(e) => setSupAmount(e.target.value)}
-                    placeholder="Amount (Rs)"
-                    aria-label="Supplier payment amount"
-                    className="px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] tabular-nums"
-                  />
-                  <select
-                    value={supMethod}
-                    onChange={(e) => setSupMethod(e.target.value as 'Cash' | 'Bank')}
-                    aria-label="Supplier payment method"
-                    className="px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
-                  >
-                    <option value="Bank">Bank Transfer</option>
-                    <option value="Cash">Cash Drawer</option>
-                  </select>
-                  <input
-                    type="text"
-                    value={supNote}
-                    onChange={(e) => setSupNote(e.target.value)}
-                    placeholder="Challan / IBFT slip reference"
-                    aria-label="Supplier payment note"
-                    className="col-span-2 px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  className="w-full py-2 rounded-full bg-[var(--brand-crimson)] hover:bg-[var(--brand-crimson-hover)] text-white text-[12px] font-semibold cursor-pointer btn-press"
-                >
-                  Settle Supplier Payable
-                </button>
-              </form>
-            </>
-          )}
+          ) : null}
         </div>
 
         {/* Right: Ledger Journal / Party Running Statement */}
-        <section className="lg:col-span-7 cadra-card p-5 space-y-3">
+        <section className="lg:col-span-7 min-w-0 cadra-card p-5 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="inline-flex items-center gap-2 text-[14px] font-bold maxim-bar text-[var(--text-primary)]">
               <BookOpen size={16} />
               <span>
-                {ledgerTab === 'payables'
-                  ? 'Supplier Settlement Ledger'
-                  : selectedCustomer
+                {selectedCustomer
                   ? `${selectedCustomer.name} — Party Khata Statement`
                   : 'Auto-Ledger Statement'}{' '}
                 ({partyStatement ? partyStatement.rows.length : visibleEntries.length} entries)
@@ -1200,7 +1156,7 @@ export const LedgerView: React.FC<{
               <button
                 type="button"
                 onClick={() => {
-                  exportPartyLedgerPdf({
+                  void exportPartyLedgerPdf({
                     customer: selectedCustomer,
                     statement: partyStatement,
                     startDate: khataFromDate || undefined,
@@ -1220,20 +1176,22 @@ export const LedgerView: React.FC<{
             <div className="space-y-3">
               <div className="flex flex-wrap items-center gap-2 text-[11.5px]">
                 <span className="text-[var(--text-muted)] font-medium">Filter Range:</span>
-                <input
-                  type="date"
+                <DatePickerInput
                   value={khataFromDate}
-                  onChange={(e) => setKhataFromDate(e.target.value)}
-                  aria-label="Khata from date"
-                  className="px-2.5 py-1 rounded-lg bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+                  onChange={setKhataFromDate}
+                  placeholder="From YYYY-MM-DD"
+                  allowClear
+                  ariaLabel="Khata from date"
+                  className="w-36"
                 />
                 <span className="text-[var(--text-muted)]">to</span>
-                <input
-                  type="date"
+                <DatePickerInput
                   value={khataToDate}
-                  onChange={(e) => setKhataToDate(e.target.value)}
-                  aria-label="Khata to date"
-                  className="px-2.5 py-1 rounded-lg bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+                  onChange={setKhataToDate}
+                  placeholder="To YYYY-MM-DD"
+                  allowClear
+                  ariaLabel="Khata to date"
+                  className="w-36"
                 />
                 {(khataFromDate || khataToDate) && (
                   <button

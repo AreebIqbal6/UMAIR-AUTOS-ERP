@@ -8,6 +8,7 @@ import {
   MagnifyingGlass,
   Package,
   WhatsappLogo,
+  X,
 } from '@phosphor-icons/react';
 import type { Customer, GodamId, Invoice, Warehouse } from '../../schemas/erpSchemas';
 import type { InvoiceAgingDetail } from '../../engine/analytics';
@@ -16,6 +17,7 @@ import {
   generateInvoiceWhatsAppText,
   generatePickingSlipText,
 } from '../../utils/whatsapp';
+import { DatePickerInput } from '../../components/DatePickerInput';
 import { addDaysToIso, getKarachiTodayIso } from '../../utils/date';
 
 export type DeskFilter = 'all' | 'overdue' | 'partial' | 'paid';
@@ -35,6 +37,7 @@ interface InvoiceDeskTabProps {
   deskSearchRef: React.RefObject<HTMLInputElement | null>;
   selectedInvoice: Invoice | null;
   onSelectInvoiceId: (id: string) => void;
+  onCloseInvoice: () => void;
   invoiceStatuses: Record<string, InvoiceAgingDetail>;
   selectedStatusMeta?: InvoiceAgingDetail;
   selectedCustomerObj?: Customer;
@@ -76,6 +79,7 @@ export const InvoiceDeskTab: React.FC<InvoiceDeskTabProps> = ({
   deskSearchRef,
   selectedInvoice,
   onSelectInvoiceId,
+  onCloseInvoice,
   invoiceStatuses,
   selectedStatusMeta,
   selectedCustomerObj,
@@ -208,34 +212,20 @@ export const InvoiceDeskTab: React.FC<InvoiceDeskTabProps> = ({
             </button>
           </div>
           <div className="grid grid-cols-2 gap-2 text-[11px]">
-            <input
-              type="date"
-              aria-label="Filter invoices from date"
+            <DatePickerInput
               value={deskDateFrom}
-              onChange={(e) => onChangeDeskDateFrom(e.target.value)}
-              className="px-2.5 py-1.5 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
+              onChange={onChangeDeskDateFrom}
+              placeholder="From YYYY-MM-DD"
+              allowClear
+              ariaLabel="Filter invoices from date"
             />
-            <div className="flex items-center gap-1">
-              <input
-                type="date"
-                aria-label="Filter invoices to date"
-                value={deskDateTo}
-                onChange={(e) => onChangeDeskDateTo(e.target.value)}
-                className="flex-1 min-w-0 px-2.5 py-1.5 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
-              />
-              {(deskDateFrom || deskDateTo) && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onChangeDeskDateFrom('');
-                    onChangeDeskDateTo('');
-                  }}
-                  className="px-2 py-1.5 rounded-lg text-[10.5px] font-semibold text-[var(--brand-crimson)] cursor-pointer"
-                >
-                  Clear
-                </button>
-              )}
-            </div>
+            <DatePickerInput
+              value={deskDateTo}
+              onChange={onChangeDeskDateTo}
+              placeholder="To YYYY-MM-DD"
+              allowClear
+              ariaLabel="Filter invoices to date"
+            />
           </div>
           <div className="px-3 py-1.5 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2 text-[11px] tabular-nums">
             <span className="font-semibold text-[var(--text-primary)]">
@@ -324,8 +314,13 @@ export const InvoiceDeskTab: React.FC<InvoiceDeskTabProps> = ({
       {/* Right Live Detail Sheet (no Order Status stepper) */}
       <section className="lg:col-span-7 cadra-card p-5 space-y-5">
         {!selectedInvoice ? (
-          <div className="py-12 text-center text-[13px] text-[var(--text-muted)]">
-            Select a bill from the left queue or create a new bill.
+          <div className="py-20 text-center space-y-1.5">
+            <div className="text-[14px] font-bold text-[var(--text-primary)]">
+              Selected invoice will show here
+            </div>
+            <p className="text-[12px] text-[var(--text-muted)] m-0">
+              Click any bill from the left list to inspect details, record payment, or print.
+            </p>
           </div>
         ) : (
           <>
@@ -382,6 +377,15 @@ export const InvoiceDeskTab: React.FC<InvoiceDeskTabProps> = ({
                     {selectedInvoice.date} · {totalPieces} pcs
                   </div>
                 </div>
+                <button
+                  type="button"
+                  onClick={onCloseInvoice}
+                  title="Close invoice preview"
+                  aria-label="Close invoice preview"
+                  className="w-8 h-8 rounded-full bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                >
+                  <X size={15} weight="bold" />
+                </button>
               </div>
             </div>
 
@@ -663,10 +667,7 @@ export const InvoiceDeskTab: React.FC<InvoiceDeskTabProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-[var(--border-subtle)] no-print">
               <div className="flex flex-wrap items-center gap-2">
                 <a
-                  href={buildWhatsAppUrl(
-                    generateInvoiceWhatsAppText(selectedInvoice),
-                    selectedCustomerObj?.phone
-                  )}
+                  href={buildWhatsAppUrl(generateInvoiceWhatsAppText(selectedInvoice))}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1.5 px-3 py-2 rounded-full bg-[var(--brand-whatsapp)]/15 border border-[var(--brand-whatsapp)]/40 text-[11.5px] font-semibold text-[var(--accent-emerald)] hover:bg-[var(--brand-whatsapp)]/25 cursor-pointer btn-press"

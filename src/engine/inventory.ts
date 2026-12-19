@@ -1,4 +1,5 @@
 import {
+  BrandMeta,
   DEFAULT_GODAM_IDS,
   GodamId,
   Invoice,
@@ -7,6 +8,7 @@ import {
   ProductCategory,
   Warehouse,
 } from '../schemas/erpSchemas.js';
+import { getBrandInitialCode } from '../data/inventoryCatalog.js';
 
 export function getTotalStock(product: Product): number {
   return Object.values(product.stockByGodam).reduce((sum, q) => sum + (Number(q) || 0), 0);
@@ -260,12 +262,23 @@ export function normalizeSearchText(raw: string): string {
 export function matchesProductQuery(
   product: Product,
   rawQuery: string,
-  warehouses?: readonly Warehouse[]
+  warehouses?: readonly Warehouse[],
+  brandConfigs?: Record<string, BrandMeta>
 ): boolean {
   const q = rawQuery.trim();
   if (!q) return true;
 
   const qLower = q.toLowerCase();
+  const brandCode = (
+    brandConfigs?.[product.brand]?.code || getBrandInitialCode(product.brand)
+  ).toLowerCase();
+  const normTokens = normalizeSearchText(q).split(' ').filter(Boolean);
+
+  // Exact brand initial code match (e.g. "AC" -> Allwin Classic only, "AP" -> Allwin Pakistan only)
+  if (normTokens.length === 1 && normTokens[0] === brandCode) {
+    return true;
+  }
+
   const stockedIds = Object.keys(product.stockByGodam).filter(
     (g) => (product.stockByGodam[g] || 0) > 0
   );
@@ -281,7 +294,6 @@ export function matchesProductQuery(
 
   const normHay = normalizeSearchText(rawHay);
   const compactDimHay = normHay.replace(/(\d+)\s+(\d+)/g, '$1$2');
-  const normTokens = normalizeSearchText(q).split(' ').filter(Boolean);
   if (normTokens.length === 0) return true;
 
   // Support shorthand like "26,5" -> size 26 + 5R (or 26x25 / 26 5)
@@ -298,12 +310,16 @@ export function matchesProductQuery(
   }
 
   return normTokens.every((tok) => {
+    if (tok === brandCode) return true;
     if (normHay.includes(tok) || compactDimHay.includes(tok)) return true;
     // Support 1-2 letter brand prefix + 4-digit size shorthand (e.g. "k2625" -> King 26x25)
     const shortMatch = tok.match(/^([a-z]{1,2})(\d{4})$/);
     if (shortMatch) {
       const [, prefix, digits] = shortMatch;
-      return product.brand.toLowerCase().startsWith(prefix) && compactDimHay.includes(digits);
+      return (
+        (brandCode === prefix || product.brand.toLowerCase().startsWith(prefix)) &&
+        compactDimHay.includes(digits)
+      );
     }
     return false;
   });
@@ -364,21 +380,23 @@ export interface ProductFilterCriteria {
   size?: string;
   godam?: GodamId | 'All';
   warehouses?: readonly Warehouse[];
+  brandConfigs?: Record<string, BrandMeta>;
 }
 
 export function filterProducts(products: Product[], criteria: ProductFilterCriteria): Product[] {
   const q = (criteria.search ?? '').trim();
   const brand = criteria.brand ?? 'All';
   const category = criteria.category ?? 'All';
-  const size = criteria.size ?? 'All';
+  const size = (criteria.size ?? '').trim();
+  const normSizeFilter = size && size !== 'All' ? normalizeSearchText(size) : '';
   const godam = criteria.godam ?? 'All';
 
   return products.filter((p) => {
     if (brand !== 'All' && p.brand !== brand) return false;
     if (category !== 'All' && p.category !== category) return false;
-    if (size !== 'All' && p.size !== size) return false;
+    if (normSizeFilter && !normalizeSearchText(p.size).includes(normSizeFilter)) return false;
     if (godam !== 'All' && (p.stockByGodam[godam] || 0) <= 0) return false;
-    if (q && !matchesProductQuery(p, q, criteria.warehouses)) return false;
+    if (q && !matchesProductQuery(p, q, criteria.warehouses, criteria.brandConfigs)) return false;
     return true;
   });
 }

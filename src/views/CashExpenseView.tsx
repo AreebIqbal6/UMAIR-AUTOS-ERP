@@ -4,6 +4,7 @@ import { ExpenseRecord, ShiftClosing } from '../schemas/erpSchemas';
 import { useErpStore } from '../store/useErpStore';
 import { computeCashDrawerSummary } from '../engine/ledger';
 import { ZReportModal } from '../components/ZReportModal';
+import { DatePickerInput } from '../components/DatePickerInput';
 import { getKarachiTodayIso } from '../utils/date';
 
 export const CashExpenseView: React.FC<{ onShowToast: (msg: string) => void }> = ({
@@ -174,17 +175,12 @@ export const CashExpenseView: React.FC<{ onShowToast: (msg: string) => void }> =
                 />
               </label>
 
-              <label className="block">
+              <div className="block">
                 <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
                   Date
                 </span>
-                <input
-                  type="date"
-                  value={date}
-                  onChange={(e) => setDate(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
-                />
-              </label>
+                <DatePickerInput value={date} onChange={setDate} ariaLabel="Cash expense date" />
+              </div>
             </div>
 
             <button

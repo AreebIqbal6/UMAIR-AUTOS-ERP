@@ -140,109 +140,105 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           </button>
         </div>
 
-        <div className="p-3 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[11.5px] space-y-1">
-          <div className="flex justify-between">
-            <span className="text-[var(--text-muted)]">Mode</span>
-            <strong className="text-[var(--text-primary)]">
-              {cloudConnected ? 'Neon Postgres + Better Auth' : 'Local Counter Vault'}
-            </strong>
-          </div>
+        <div className="p-3 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[11.5px] space-y-1.5">
           <div className="flex justify-between">
             <span className="text-[var(--text-muted)]">Active Terminal</span>
-            <strong className="text-[var(--brand-navy)] dark:text-white">{deviceName}</strong>
+            <strong className="text-[var(--text-primary)]">{deviceName}</strong>
           </div>
           <div className="flex justify-between">
-            <span className="text-[var(--text-muted)]">Current Profile</span>
-            <strong>{ROLE_LABELS[operatorRole]}</strong>
+            <span className="text-[var(--text-muted)]">Signed-in Profile</span>
+            <strong className="text-[var(--text-primary)]">{ROLE_LABELS[operatorRole]}</strong>
           </div>
+          {sessionEmail && (
+            <div className="flex justify-between">
+              <span className="text-[var(--text-muted)]">Account</span>
+              <span className="text-[var(--text-secondary)] font-medium">{sessionEmail}</span>
+            </div>
+          )}
         </div>
 
-        {sessionEmail ? (
-          <div className="space-y-3">
-            <div className="p-3 rounded-xl bg-[var(--accent-emerald-soft)] border border-[var(--accent-emerald)]/30 flex items-center gap-2.5 text-[12px]">
+        {sessionEmail && (
+          <div className="p-3 rounded-xl bg-[var(--accent-emerald-soft)] border border-[var(--accent-emerald)]/30 flex items-center justify-between gap-2.5 text-[12px]">
+            <div className="flex items-center gap-2 min-w-0">
               <UserCheck size={18} weight="fill" className="text-[var(--accent-emerald)] shrink-0" />
-              <div>
-                <div className="font-semibold text-[var(--text-primary)]">Authenticated Cloud Operator</div>
-                <div className="text-[11px] text-[var(--text-secondary)]">{sessionEmail}</div>
+              <div className="min-w-0">
+                <div className="font-semibold text-[var(--text-primary)]">Active Session</div>
+                <div className="text-[11px] text-[var(--text-secondary)] truncate">
+                  {ROLE_LABELS[operatorRole]} · {deviceName}
+                </div>
               </div>
             </div>
             <button
               type="button"
               disabled={busy}
               onClick={handleSignOut}
-              className="w-full py-2 rounded-full bg-[var(--brand-crimson)] hover:bg-[var(--brand-crimson-hover)] text-white text-[12.5px] font-semibold inline-flex items-center justify-center gap-2 cursor-pointer btn-press"
+              className="px-3.5 py-1.5 rounded-full bg-[var(--brand-crimson)] hover:bg-[var(--brand-crimson-hover)] text-white text-[11.5px] font-semibold inline-flex items-center gap-1.5 cursor-pointer btn-press shrink-0"
             >
-              <SignOut size={15} />
-              <span>Sign Out All Tabs</span>
+              <SignOut size={14} />
+              <span>Log Out</span>
             </button>
           </div>
-        ) : (
-          <form onSubmit={handleSubmit} className="space-y-3 text-[12px]">
-            <div>
-              <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
-                Select Profile
-              </span>
-              <div className="grid grid-cols-3 gap-1.5">
-                {OPERATOR_ROLES.map((r) => (
-                  <button
-                    key={r}
-                    type="button"
-                    onClick={() => {
-                      setSelectedProfile(r);
-                      setEmail(PROFILE_CLOUD_EMAILS[r]);
-                    }}
-                    className={`py-2 px-2 rounded-xl text-[11px] font-semibold cursor-pointer border transition-colors ${
-                      selectedProfile === r
-                        ? 'bg-[var(--brand-navy)] text-white border-[var(--brand-navy)]'
-                        : 'bg-[var(--bg-surface-subtle)] text-[var(--text-secondary)] border-[var(--border-subtle)]'
-                    }`}
-                  >
-                    {ROLE_LABELS[r]}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {cloudConnected && (
-              <input
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="Cloud Email (optional for local profile switch)"
-                className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
-              />
-            )}
-
-            <input
-              type="password"
-              required
-              minLength={4}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="Enter Profile Password"
-              className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
-            />
-
-            <div className="flex gap-2">
-              <button
-                type="submit"
-                disabled={busy}
-                className="flex-1 py-2.5 rounded-full bg-[var(--brand-crimson)] hover:bg-[var(--brand-crimson-hover)] disabled:opacity-50 text-white text-[12.5px] font-semibold cursor-pointer btn-press"
-              >
-                {busy ? 'Verifying...' : `Sign In as ${ROLE_LABELS[selectedProfile]}`}
-              </button>
-              {authenticatedLocally && (
-                <button
-                  type="button"
-                  onClick={handleSignOut}
-                  className="px-4 py-2.5 rounded-full border border-[var(--border-subtle)] text-[12px] font-semibold text-[var(--text-secondary)] cursor-pointer"
-                >
-                  Lock
-                </button>
-              )}
-            </div>
-          </form>
         )}
+
+        <form onSubmit={handleSubmit} className="space-y-3 text-[12px]">
+          <div>
+            <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+              {sessionEmail ? 'Switch Operator Profile' : 'Select Profile'}
+            </span>
+            <div className="grid grid-cols-3 gap-1.5">
+              {OPERATOR_ROLES.map((r) => (
+                <button
+                  key={r}
+                  type="button"
+                  onClick={() => {
+                    setSelectedProfile(r);
+                    setEmail(PROFILE_CLOUD_EMAILS[r]);
+                  }}
+                  className={`py-2 px-2 rounded-xl text-[11px] font-semibold cursor-pointer border transition-colors ${
+                    selectedProfile === r
+                      ? 'bg-[var(--brand-navy)] text-white border-[var(--brand-navy)]'
+                      : 'bg-[var(--bg-surface-subtle)] text-[var(--text-secondary)] border-[var(--border-subtle)]'
+                  }`}
+                >
+                  {ROLE_LABELS[r]}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <input
+            type="password"
+            required
+            minLength={4}
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            placeholder={`Enter Password for ${ROLE_LABELS[selectedProfile]}`}
+            className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+          />
+
+          <div className="flex gap-2">
+            <button
+              type="submit"
+              disabled={busy}
+              className="flex-1 py-2.5 rounded-full bg-[var(--brand-crimson)] hover:bg-[var(--brand-crimson-hover)] disabled:opacity-50 text-white text-[12.5px] font-semibold cursor-pointer btn-press"
+            >
+              {busy
+                ? 'Verifying...'
+                : sessionEmail
+                  ? `Switch to ${ROLE_LABELS[selectedProfile]}`
+                  : `Sign In as ${ROLE_LABELS[selectedProfile]}`}
+            </button>
+            {authenticatedLocally && !sessionEmail && (
+              <button
+                type="button"
+                onClick={handleSignOut}
+                className="px-4 py-2.5 rounded-full border border-[var(--border-subtle)] text-[12px] font-semibold text-[var(--text-secondary)] cursor-pointer"
+              >
+                Log Out
+              </button>
+            )}
+          </div>
+        </form>
       </div>
     </div>
   );

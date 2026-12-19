@@ -1,12 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Keyboard, MagnifyingGlass, X } from '@phosphor-icons/react';
+import { Keyboard, MagnifyingGlass, Tag, X } from '@phosphor-icons/react';
 import { GodamId } from '../schemas/erpSchemas';
+import { getBrandInitialCode } from '../data/inventoryCatalog';
 import { matchesProductQuery, pickBestGodam } from '../engine/inventory';
 import { useErpStore } from '../store/useErpStore';
 import { KEYBOARD_SHORTCUT_GROUPS } from '../utils/keyboard';
 import { MainNavId } from './TopNav';
 
-export type ModalType = null | 'search' | 'transfer' | 'shortcuts';
+export type ModalType = null | 'search' | 'transfer' | 'shortcuts' | 'brand-codes';
 
 interface AppModalsProps {
   modal: ModalType;
@@ -39,7 +40,9 @@ export const AppModals: React.FC<AppModalsProps> = ({
   onOpenPartyLedger,
   onShowToast,
 }) => {
-  const { warehouses, products, customers, invoices, transferStock } = useErpStore();
+  const { warehouses, brands, brandConfigs, products, customers, invoices, transferStock } =
+    useErpStore();
+  const [brandCodeFilter, setBrandCodeFilter] = useState('');
   const [query, setQuery] = useState('');
   const [activeIdx, setActiveIdx] = useState(0);
   const [selectedProdOverride, setSelectedProdOverride] = useState<string>('');
@@ -156,7 +159,7 @@ export const AppModals: React.FC<AppModalsProps> = ({
 
     if (qLower) {
       products
-        .filter((p) => matchesProductQuery(p, query, warehouses))
+        .filter((p) => matchesProductQuery(p, query, warehouses, brandConfigs))
         .slice(0, 8)
         .forEach((p) =>
           out.push({
@@ -220,7 +223,7 @@ export const AppModals: React.FC<AppModalsProps> = ({
       .forEach((a) => out.push(a));
 
     return out;
-  }, [query, products, customers, invoices, warehouses, onQuickInvoice, onNavigate, onOpenInvoice, onOpenPartyLedger, onClose]);
+  }, [query, products, customers, invoices, warehouses, brandConfigs, onQuickInvoice, onNavigate, onOpenInvoice, onOpenPartyLedger, onClose]);
 
   const clampedIdx =
     commandResults.length === 0 ? 0 : Math.min(activeIdx, commandResults.length - 1);
@@ -522,6 +525,68 @@ export const AppModals: React.FC<AppModalsProps> = ({
               </button>
             </div>
           </form>
+        )}
+
+        {modal === 'brand-codes' && (
+          <div className="cadra-card max-w-2xl w-full p-5 space-y-4 shadow-[var(--shadow-dock)] animate-[modalIn_180ms_cubic-bezier(0.23,1,0.32,1)] max-h-[82vh] flex flex-col">
+            <div className="flex items-center justify-between gap-2 pb-3 border-b border-[var(--border-subtle)]">
+              <div className="inline-flex items-center gap-2 text-[15px] font-bold text-[var(--text-primary)]">
+                <Tag size={18} className="text-[var(--brand-crimson)]" />
+                <span>Brand Initials &amp; Quick Search Codes</span>
+              </div>
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Close brand codes"
+                className="p-1.5 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <p className="text-[12px] text-[var(--text-muted)] m-0">
+              Type any Brand Code (e.g. <strong>AC</strong> for Allwin Classic, <strong>AP</strong>{' '}
+              for Allwin Pakistan, <strong>KI</strong> for King) into search to jump straight to that brand without mixed results.
+            </p>
+            <input
+              type="text"
+              autoFocus
+              value={brandCodeFilter}
+              onChange={(e) => setBrandCodeFilter(e.target.value)}
+              placeholder="Filter by brand name or code (e.g. AC, Alpha, King)..."
+              className="w-full px-3.5 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[12.5px]"
+            />
+            <div className="overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-2 pr-1">
+              {brands
+                .map((b) => {
+                  const meta = brandConfigs[b];
+                  const code = meta?.code || getBrandInitialCode(b);
+                  return { name: b, code, meta };
+                })
+                .filter((row) => {
+                  const q = brandCodeFilter.trim().toLowerCase();
+                  if (!q) return true;
+                  return row.name.toLowerCase().includes(q) || row.code.toLowerCase().includes(q);
+                })
+                .map((row) => (
+                  <div
+                    key={row.name}
+                    className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[12px]"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-semibold text-[var(--text-primary)] truncate">
+                        {row.name}
+                      </div>
+                      <div className="text-[10.5px] text-[var(--text-muted)]">
+                        {(row.meta?.finTypes ?? ['ZigZag']).join(' · ')}
+                      </div>
+                    </div>
+                    <span className="px-2.5 py-1 rounded-lg bg-[var(--brand-navy)] text-white font-mono text-[11.5px] font-bold shrink-0">
+                      {row.code}
+                    </span>
+                  </div>
+                ))}
+            </div>
+          </div>
         )}
       </div>
     </div>

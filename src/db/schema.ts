@@ -137,9 +137,11 @@ export const warehouses = pgTable('warehouses', {
 export const brands = pgTable('brands', {
   id: text('id').primaryKey(),
   name: text('name').notNull().unique(),
+  code: text('code').notNull().default(''),
   finTypes: text('fin_types').notNull().default('["ZigZag"]'),
   minRows: integer('min_rows').notNull().default(2),
   maxRows: integer('max_rows').notNull().default(8),
+  finRowConfig: text('fin_row_config').notNull().default('{}'),
   sizes: text('sizes').notNull().default('[]'),
   createdAt: timestamp('created_at').notNull().defaultNow(),
 });

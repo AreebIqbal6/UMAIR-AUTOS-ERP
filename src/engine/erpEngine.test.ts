@@ -10,7 +10,12 @@ import {
   pickBestGodam,
   planGodamFulfillment,
 } from './inventory';
-import { CATALOG_EXPECTED_TOTALS, generateSmartSku, INITIAL_WAREHOUSES } from '../data/inventoryCatalog';
+import {
+  CATALOG_EXPECTED_TOTALS,
+  generateSmartSku,
+  getBrandInitialCode,
+  INITIAL_WAREHOUSES,
+} from '../data/inventoryCatalog';
 import {
   computeCashDrawerSummary,
   computeCashFlowTimeline,
@@ -24,11 +29,13 @@ import {
   computeCustomerProfitAnalysis,
   computeInvoiceAgingSummary,
   computeMonthlySummary,
+  computePeriodProfitSeries,
   computeProductForecasting,
   computeProfitAndLossStatement,
   computeReceivablesHealth,
 } from './analytics';
 import {
+  BrandMeta,
   canEditRecords,
   canSeeModule,
   canSeeProfit,
@@ -981,7 +988,7 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
     const badPriceRes = useErpStore.getState().updateProductPricing({
       productId: targetSku.id,
       avgCost: 1000,
-      sellPrice: 0,
+      sellPrice: -100,
     });
     expect(badPriceRes.ok).toBe(false);
   });
@@ -1663,7 +1670,7 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
     }
 
     // 2. Every mutation kind maps to an /api/erp/* endpoint
-    expect(Object.keys(KIND_ENDPOINT_MAP).length).toBe(22);
+    expect(Object.keys(KIND_ENDPOINT_MAP).length).toBe(23);
     for (const endpoint of Object.values(KIND_ENDPOINT_MAP)) {
       expect(endpoint.startsWith('/api/erp/')).toBe(true);
     }
@@ -1746,5 +1753,177 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
     useErpStore.getState().hydrateFromCloud({ approvals: [], openingCash: 185000 });
     expect(useErpStore.getState().approvals).toEqual([]);
     expect(useErpStore.getState().openingCash).toBe(185000);
+  });
+
+  it('enforces Dec-18 brand initial codes, profit period reconciliation, cash drawer parity, device deletion, named walk-in returns, and recipientless WhatsApp URLs', async () => {
+    // 1. Brand Initials & Exact Code Search
+    const usedCodes = new Set<string>();
+    const codeAw = getBrandInitialCode('Allwin', usedCodes);
+    usedCodes.add(codeAw);
+    const codeAc = getBrandInitialCode('Allwin Classic', usedCodes);
+    usedCodes.add(codeAc);
+    const codeAp = getBrandInitialCode('Allwin Pakistan', usedCodes);
+    usedCodes.add(codeAp);
+    expect(new Set([codeAw, codeAc, codeAp]).size).toBe(3);
+
+    const brandConfigs: Record<string, BrandMeta> = {
+      Allwin: { name: 'Allwin', code: codeAw, finTypes: ['Flat Fin'], minRows: 3, maxRows: 6, sizes: ['16x23'] },
+      'Allwin Classic': { name: 'Allwin Classic', code: codeAc, finTypes: ['Flat Fin'], minRows: 3, maxRows: 6, sizes: ['26x25'] },
+      'Allwin Pakistan': { name: 'Allwin Pakistan', code: codeAp, finTypes: ['Flat Fin'], minRows: 3, maxRows: 6, sizes: ['26x25'] },
+    };
+    const mkProd = (id: string, brand: string, sku: string, size: string): Product => ({
+      id,
+      sku,
+      brand,
+      name: `${brand} ${size} 5R`,
+      category: 'Radiator',
+      size,
+      unitMode: 'pc',
+      avgCost: 10000,
+      sellPrice: 12000,
+      kgPerPc: 10,
+      reorderPoint: 2,
+      stockByGodam: { '1FA': 5 },
+      batches: [],
+    });
+    const pAw = mkProd('p-aw', 'Allwin', 'AW-1623', '16x23');
+    const pAc = mkProd('p-ac', 'Allwin Classic', 'AC-2625', '26x25');
+    const pAp = mkProd('p-ap', 'Allwin Pakistan', 'AP-2625', '26x25');
+
+    expect(matchesProductQuery(pAc, codeAc, INITIAL_WAREHOUSES, brandConfigs)).toBe(true);
+    expect(matchesProductQuery(pAp, codeAc, INITIAL_WAREHOUSES, brandConfigs)).toBe(false);
+    expect(matchesProductQuery(pAw, codeAc, INITIAL_WAREHOUSES, brandConfigs)).toBe(false);
+
+    const filteredSize = filterProducts([pAw, pAc, pAp], {
+      search: '',
+      brand: 'All',
+      size: '26*25',
+      godam: 'All',
+      warehouses: INITIAL_WAREHOUSES,
+      brandConfigs,
+    });
+    expect(filteredSize.map((p) => p.id)).toEqual(['p-ac', 'p-ap']);
+
+    // 2. Period Profit Series Reconciliation (Daily / Weekly / Monthly / Yearly vs P&L vs Monthly Summary)
+    const store = useErpStore.getState();
+    store.resetDemoData();
+    const s = useErpStore.getState();
+    const daily = computePeriodProfitSeries({
+      invoices: s.invoices,
+      expenses: s.expenses,
+      ledgerEntries: s.ledgerEntries,
+      granularity: 'daily',
+    });
+    const weekly = computePeriodProfitSeries({
+      invoices: s.invoices,
+      expenses: s.expenses,
+      ledgerEntries: s.ledgerEntries,
+      granularity: 'weekly',
+    });
+    const monthly = computePeriodProfitSeries({
+      invoices: s.invoices,
+      expenses: s.expenses,
+      ledgerEntries: s.ledgerEntries,
+      granularity: 'monthly',
+    });
+    const yearly = computePeriodProfitSeries({
+      invoices: s.invoices,
+      expenses: s.expenses,
+      ledgerEntries: s.ledgerEntries,
+      granularity: 'yearly',
+    });
+    const plAll = computeProfitAndLossStatement({
+      invoices: s.invoices,
+      expenses: s.expenses,
+      ledgerEntries: s.ledgerEntries,
+      periodMode: 'all',
+      periodValue: '',
+    });
+    const summaryAll = computeMonthlySummary({
+      invoices: s.invoices,
+      products: s.products,
+      customers: s.customers,
+      ledgerEntries: s.ledgerEntries,
+      expenses: s.expenses,
+      openingPayable: 0,
+    });
+
+    for (const series of [daily, weekly, monthly, yearly]) {
+      expect(series.totals.grossProfit).toBe(plAll.grossProfit);
+      expect(series.totals.expenses).toBe(plAll.totalExpenses);
+      expect(series.totals.netProfit).toBe(plAll.netProfit);
+      expect(series.totals.netProfit).toBe(summaryAll.netProfit);
+    }
+    if (weekly.rows.length > 0) {
+      expect(weekly.rows[weekly.rows.length - 1].periodLabel.startsWith('Week 1 (')).toBe(true);
+    }
+
+    // 3. Cash Drawer & Cash Flow Parity
+    const drawer = computeCashDrawerSummary(s.openingCash, s.openingBank, s.ledgerEntries, s.expenses);
+    const cashTxns = computeCashFlowTransactions(
+      s.openingCash,
+      s.openingBank,
+      s.ledgerEntries,
+      s.expenses
+    );
+    const latestCashBal =
+      cashTxns.length > 0 ? cashTxns[cashTxns.length - 1].runningCash : s.openingCash;
+    const latestBankBal =
+      cashTxns.length > 0 ? cashTxns[cashTxns.length - 1].runningBank : s.openingBank;
+    expect(drawer.cashInDrawer).toBe(latestCashBal);
+    expect(drawer.bankBalance).toBe(latestBankBal);
+
+    // 4. Device Delete & Passwordless ADMIN 1 Approval
+    useErpStore.getState().setOperatorRole('admin_1');
+    const reqDev = useErpStore.getState().requestNewDeviceAccess({
+      deviceName: 'Test Counter PC',
+      requestedRole: 'admin_2',
+      requestedBy: 'Saad',
+    });
+    expect(reqDev.ok).toBe(true);
+    const createdDev = useErpStore
+      .getState()
+      .registeredDevices.find((d) => d.deviceName === 'Test Counter PC')!;
+    expect(createdDev).toBeDefined();
+    const appDev = await useErpStore.getState().decideDeviceAccess(createdDev.id, 'active');
+    expect(appDev.ok).toBe(true);
+    const currentDevId = useErpStore.getState().currentDeviceId;
+    const blockSelf = useErpStore.getState().deleteDevice(currentDevId);
+    expect(blockSelf.ok).toBe(false);
+    const otherDev = useErpStore
+      .getState()
+      .registeredDevices.find((d) => d.id !== currentDevId)!;
+    expect(otherDev).toBeDefined();
+    const delDev = useErpStore.getState().deleteDevice(otherDev.id);
+    expect(delDev.ok).toBe(true);
+    expect(useErpStore.getState().registeredDevices.some((d) => d.id === otherDev.id)).toBe(false);
+
+    // 5. Named Walk-In Return & Recipientless WhatsApp URL
+    const walkInCust = useErpStore.getState().customers.find((c) => c.isWalking)!;
+    expect(walkInCust).toBeDefined();
+    const sellProd = useErpStore
+      .getState()
+      .products.find((p) => Object.values(p.stockByGodam).some((q) => q >= 1))!;
+    const availWh = pickBestGodam(sellProd, useErpStore.getState().warehouses);
+    const walkInRet = useErpStore.getState().processInvoiceReturn({
+      customerId: walkInCust.id,
+      walkInName: 'Bilal Radiator Works',
+      productId: sellProd.id,
+      godam: availWh,
+      qty: 1,
+      returnUnitAmount: Math.max(100, sellProd.sellPrice - 200),
+      refundMethod: 'Cash',
+      reason: 'Size exchange',
+      isLeak: false,
+    });
+    expect(walkInRet.ok).toBe(true);
+    const retEntry = useErpStore
+      .getState()
+      .ledgerEntries.find((l) => l.entryType === 'Return' && l.partyName.includes('Bilal Radiator Works'));
+    expect(retEntry).toBeDefined();
+
+    const waUrl = buildWhatsAppUrl('Hello Umair Autos');
+    expect(waUrl.startsWith('https://api.whatsapp.com/send?text=')).toBe(true);
+    expect(waUrl).not.toContain('phone=');
   });
 });

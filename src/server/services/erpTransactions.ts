@@ -22,7 +22,7 @@ import {
   suppliers,
   warehouses,
 } from '../../db/schema.js';
-import { generateSmartSku, INITIAL_WAREHOUSES } from '../../data/inventoryCatalog.js';
+import { generateSmartSku, getBrandInitialCode, INITIAL_WAREHOUSES } from '../../data/inventoryCatalog.js';
 import { computeLineAmounts, computeWeightedAverageCost } from '../../engine/costing.js';
 import { getProductMaxSellingPrice } from '../../engine/inventory.js';
 import { computeInvoiceAgingSummary } from '../../engine/analytics.js';
@@ -231,17 +231,21 @@ export async function fetchBootstrapSnapshot(
     try {
       brandConfigs[b.name] = {
         name: b.name,
+        code: b.code || getBrandInitialCode(b.name),
         finTypes: JSON.parse(b.finTypes) as BrandMeta['finTypes'],
         minRows: b.minRows,
         maxRows: b.maxRows,
+        finRowConfig: b.finRowConfig ? (JSON.parse(b.finRowConfig) as BrandMeta['finRowConfig']) : {},
         sizes: JSON.parse(b.sizes) as string[],
       };
     } catch {
       brandConfigs[b.name] = {
         name: b.name,
+        code: b.code || getBrandInitialCode(b.name),
         finTypes: ['ZigZag'],
         minRows: 2,
         maxRows: 8,
+        finRowConfig: {},
         sizes: [],
       };
     }
@@ -956,6 +960,7 @@ export async function txProcessReturn(
   input: {
     invoiceId?: string;
     customerId?: string;
+    walkInName?: string;
     productId: string;
     godam: GodamId;
     qty: number;
@@ -1097,11 +1102,16 @@ export async function txProcessReturn(
 
     const refundMethod = input.refundMethod ?? 'Ledger';
     const ledId = makeServerId('RET');
+    const resolvedPartyName =
+      inv?.customerName ??
+      (cust.isWalking && input.walkInName?.trim()
+        ? `${cust.name} — ${input.walkInName.trim()}`
+        : cust.name);
     await tx.insert(ledgerEntries).values({
       id: ledId,
       date: input.date,
       partyId: cust.id,
-      partyName: inv?.customerName ?? cust.name,
+      partyName: resolvedPartyName,
       partyType: cust.isWalking ? 'Walking' : 'Customer',
       entryType: 'Return',
       method: refundMethod,

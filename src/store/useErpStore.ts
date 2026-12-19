@@ -46,7 +46,7 @@ import {
   UpdateProductPricingSchema,
   Warehouse,
 } from '../schemas/erpSchemas';
-import { generateSmartSku, INITIAL_BRAND_CONFIGS } from '../data/inventoryCatalog';
+import { generateSmartSku, getBrandInitialCode, INITIAL_BRAND_CONFIGS } from '../data/inventoryCatalog';
 import {
   INITIAL_APPROVALS,
   INITIAL_BRANDS,
@@ -158,8 +158,9 @@ interface ErpState {
   decideDeviceAccess: (
     deviceId: string,
     status: 'active' | 'revoked',
-    admin1Password: string
+    admin1Password?: string
   ) => Promise<ActionResult>;
+  deleteDevice: (deviceId: string) => ActionResult;
   markAlertRead: (id: string) => void;
   markAllAlertsRead: () => void;
   refreshSyncCount: () => Promise<void>;
@@ -178,9 +179,11 @@ interface ErpState {
       | string
       | {
           name: string;
+          code?: string;
           finTypes?: BrandMeta['finTypes'];
           minRows?: number;
           maxRows?: number;
+          finRowConfig?: BrandMeta['finRowConfig'];
           sizes?: string[];
         }
   ) => ActionResult;
@@ -248,6 +251,7 @@ interface ErpState {
   processInvoiceReturn: (input: {
     invoiceId?: string;
     customerId?: string;
+    walkInName?: string;
     productId: string;
     godam: GodamId;
     qty: number;
@@ -519,21 +523,27 @@ export const useErpStore = create<ErpState>()(
           });
           return;
         }
-        const pendingDevice: RegisteredDevice = {
+        const isAdmin1Terminal = s.operatorRole === 'admin_1';
+        const newDevice: RegisteredDevice = {
           id: currentFp.id,
           deviceName: s.deviceName,
           fingerprint: currentFp.fingerprint,
           browserInfo: currentFp.browserInfo,
           requestedRole: s.operatorRole,
-          requestedBy: 'New System Terminal',
+          requestedBy: isAdmin1Terminal ? 'ADMIN 1 (Main)' : 'New System Terminal',
           requestedAt: nowIso,
           lastSeenAt: nowIso,
-          status: 'pending',
+          status: isAdmin1Terminal ? 'active' : 'pending',
         };
         set({
-          currentDeviceId: pendingDevice.id,
-          registeredDevices: [pendingDevice, ...s.registeredDevices],
+          currentDeviceId: newDevice.id,
+          registeredDevices: [newDevice, ...s.registeredDevices],
         });
+        if (!isAdmin1Terminal) {
+          void enqueueSyncMutation('DEVICE_REQUEST', `Device request ${newDevice.deviceName}`, {
+            ...newDevice,
+          }).then((count) => set({ pendingSyncCount: count }));
+        }
       },
 
       requestNewDeviceAccess: (raw) => {
@@ -587,13 +597,18 @@ export const useErpStore = create<ErpState>()(
         if (!canApproveDevices(get().operatorRole)) {
           return { ok: false, error: ADMIN1_EDIT_ONLY_ERR };
         }
-        const parsed = DecideDeviceSchema.safeParse({ status, adminPassword: admin1Password });
+        const parsed = DecideDeviceSchema.safeParse({
+          status,
+          ...(admin1Password ? { adminPassword: admin1Password } : {}),
+        });
         if (!parsed.success) {
           return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid approval input' };
         }
-        const valid = await get().verifyAdmin1Password(admin1Password);
-        if (!valid) {
-          return { ok: false, error: 'Incorrect ADMIN 1 password — device decision blocked.' };
+        if (admin1Password) {
+          const valid = await get().verifyAdmin1Password(admin1Password);
+          if (!valid) {
+            return { ok: false, error: 'Incorrect ADMIN 1 password — device decision blocked.' };
+          }
         }
         const target = get().registeredDevices.find((d) => d.id === deviceId);
         if (!target) return { ok: false, error: 'Device not found' };
@@ -636,6 +651,39 @@ export const useErpStore = create<ErpState>()(
               ? `Approved device "${target.deviceName}"`
               : `Revoked access for "${target.deviceName}"`,
         };
+      },
+
+      deleteDevice: (deviceId) => {
+        if (!canApproveDevices(get().operatorRole)) {
+          return { ok: false, error: ADMIN1_EDIT_ONLY_ERR };
+        }
+        const s = get();
+        if (deviceId === s.currentDeviceId) {
+          return { ok: false, error: 'Cannot delete the currently active ADMIN 1 terminal.' };
+        }
+        const target = s.registeredDevices.find((d) => d.id === deviceId);
+        if (!target) return { ok: false, error: 'Device not found' };
+
+        set((cur) => ({
+          registeredDevices: cur.registeredDevices.filter((d) => d.id !== deviceId),
+          ownerAlerts: [
+            createAlertEntry({
+              deviceName: cur.deviceName,
+              actorRole: cur.operatorRole,
+              severity: 'warning',
+              category: 'approval',
+              title: `Device deleted · ${target.deviceName}`,
+              detail: `Removed permanently by ADMIN 1`,
+              refId: deviceId,
+            }),
+            ...cur.ownerAlerts,
+          ].slice(0, 60),
+        }));
+        void enqueueSyncMutation('DELETE_DEVICE', `Delete device ${target.deviceName}`, {
+          deviceId,
+        }).then((count) => set({ pendingSyncCount: count }));
+
+        return { ok: true, message: `Deleted device "${target.deviceName}"` };
       },
 
       markAlertRead: (id) =>
@@ -722,23 +770,32 @@ export const useErpStore = create<ErpState>()(
         if (get().brands.some((b) => b.toLowerCase() === clean.toLowerCase())) {
           return { ok: false, error: `Brand "${clean}" already exists` };
         }
+        const usedCodes = new Set(
+          Object.values(get().brandConfigs)
+            .map((c) => c.code?.toUpperCase())
+            .filter((c): c is string => Boolean(c))
+        );
+        const code =
+          parsed.data.code?.trim().toUpperCase() || getBrandInitialCode(clean, usedCodes);
         const minRows = Math.min(parsed.data.minRows, parsed.data.maxRows);
         const maxRows = Math.max(parsed.data.minRows, parsed.data.maxRows);
         const brandMeta: BrandMeta = {
           name: clean,
+          code,
           finTypes: parsed.data.finTypes,
           minRows,
           maxRows,
+          finRowConfig: parsed.data.finRowConfig,
           sizes: parsed.data.sizes,
         };
         set((s) => ({
           brands: [...s.brands, clean].sort(),
           brandConfigs: { ...s.brandConfigs, [clean]: brandMeta },
         }));
-        void enqueueSyncMutation('ADD_BRAND', `Add brand ${clean}`, { ...brandMeta }).then(
+        void enqueueSyncMutation('ADD_BRAND', `Add brand ${clean} (${code})`, { ...brandMeta }).then(
           (count) => set({ pendingSyncCount: count })
         );
-        return { ok: true, message: `Added brand "${clean}"` };
+        return { ok: true, message: `Added brand "${clean}" (${code})` };
       },
 
       updateProductPricing: (raw) => {
@@ -1108,6 +1165,7 @@ export const useErpStore = create<ErpState>()(
         const {
           invoiceId,
           customerId,
+          walkInName,
           productId,
           godam,
           qty,
@@ -1212,11 +1270,16 @@ export const useErpStore = create<ErpState>()(
           : origProd
           ? `${origProd.brand} ${origProd.name}`
           : productId;
+        const resolvedPartyName =
+          inv?.customerName ??
+          (resolvedCustomer.isWalking && walkInName?.trim()
+            ? `${resolvedCustomer.name} — ${walkInName.trim()}`
+            : resolvedCustomer.name);
         const creditEntry: LedgerEntry = {
           id: makeUniqueId('lg-ret'),
           date: returnDate,
           partyId: resolvedCustomer.id,
-          partyName: inv?.customerName ?? resolvedCustomer.name,
+          partyName: resolvedPartyName,
           partyType: resolvedCustomer.isWalking ? 'Walking' : 'Customer',
           entryType: 'Return',
           method: refundMethod,

@@ -858,12 +858,42 @@ const BRAND_SKU_CODES: Record<string, string> = {
   Others: 'OT',
 };
 
-function getBrandCode(brand: string): string {
+export function getBrandInitialCode(brand: string, usedCodes?: Set<string>): string {
   const mapped = BRAND_SKU_CODES[brand];
-  if (mapped) return mapped;
+  let base = mapped ?? '';
+  if (!base) {
+    const words = brand.trim().split(/\s+/).filter(Boolean);
+    if (words.length >= 2) {
+      base = words
+        .slice(0, 3)
+        .map((w) => w.replace(/[^A-Za-z0-9]/g, '')[0] ?? '')
+        .join('')
+        .toUpperCase();
+    } else {
+      const cleaned = brand.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+      base = cleaned.length >= 2 ? cleaned.slice(0, 2) : cleaned.padEnd(2, 'X');
+    }
+  }
+  if (!base) base = 'BR';
+  if (!usedCodes || !usedCodes.has(base)) {
+    usedCodes?.add(base);
+    return base;
+  }
   const cleaned = brand.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
-  if (cleaned.length >= 2) return cleaned.slice(0, 2);
-  return cleaned.padEnd(2, 'X');
+  if (cleaned.length >= 3 && !usedCodes.has(cleaned.slice(0, 3))) {
+    const three = cleaned.slice(0, 3);
+    usedCodes.add(three);
+    return three;
+  }
+  let seq = 2;
+  while (usedCodes.has(`${base}${seq}`)) seq += 1;
+  const unique = `${base}${seq}`;
+  usedCodes.add(unique);
+  return unique;
+}
+
+function getBrandCode(brand: string): string {
+  return getBrandInitialCode(brand);
 }
 
 export function generateSmartSku(brand: string, itemName: string, usedSkus: Set<string>): string {
@@ -1023,24 +1053,34 @@ export const INITIAL_PRODUCTS: Product[] = COMPILED_CATALOG.products;
 export const CATALOG_EXPECTED_TOTALS: Record<GodamId, number> = COMPILED_CATALOG.totalsByWarehouse;
 export const INITIAL_BRANDS: string[] = [...new Set(INITIAL_PRODUCTS.map((p) => p.brand))].sort();
 
-export const INITIAL_BRAND_CONFIGS: Record<string, BrandMeta> = Object.fromEntries(
-  INITIAL_BRANDS.map((brandName) => {
-    const brandProducts = INITIAL_PRODUCTS.filter((p) => p.brand === brandName);
-    const sizes = [...new Set(brandProducts.map((p) => p.size).filter(Boolean))].slice(0, 24);
-    const finTypes: BrandMeta['finTypes'] = brandProducts.some((p) =>
-      /\b(ff|flat)\b/i.test(p.name)
-    )
-      ? ['ZigZag', 'Flat Fin']
-      : ['ZigZag'];
-    return [
-      brandName,
-      {
-        name: brandName,
-        finTypes,
-        minRows: 2,
-        maxRows: 8,
-        sizes,
-      },
-    ];
-  })
-);
+export const INITIAL_BRAND_CONFIGS: Record<string, BrandMeta> = (() => {
+  const used = new Set<string>();
+  return Object.fromEntries(
+    INITIAL_BRANDS.map((brandName) => {
+      const brandProducts = INITIAL_PRODUCTS.filter((p) => p.brand === brandName);
+      const sizes = [...new Set(brandProducts.map((p) => p.size).filter(Boolean))].slice(0, 24);
+      const finTypes: BrandMeta['finTypes'] = brandProducts.some((p) =>
+        /\b(ff|flat)\b/i.test(p.name)
+      )
+        ? ['ZigZag', 'Flat Fin']
+        : ['ZigZag'];
+      const code = getBrandInitialCode(brandName, used);
+      const finRowConfig: BrandMeta['finRowConfig'] = {};
+      for (const ft of finTypes) {
+        finRowConfig[ft] = { minRows: 2, maxRows: 8 };
+      }
+      return [
+        brandName,
+        {
+          name: brandName,
+          code,
+          finTypes,
+          minRows: 2,
+          maxRows: 8,
+          finRowConfig,
+          sizes,
+        },
+      ];
+    })
+  );
+})();

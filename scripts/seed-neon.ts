@@ -1,6 +1,6 @@
 import { betterAuth } from 'better-auth';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { closeDb, getDb, isDatabaseConfigured, type ErpDatabase } from '../src/db/index';
 import * as schema from '../src/db/schema';
 import {
@@ -142,13 +142,25 @@ async function main() {
       return {
         id: `br-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
         name,
+        code: cfg?.code ?? '',
         finTypes: JSON.stringify(cfg?.finTypes ?? ['ZigZag']),
         minRows: cfg?.minRows ?? 2,
         maxRows: cfg?.maxRows ?? 8,
+        finRowConfig: JSON.stringify(cfg?.finRowConfig ?? {}),
         sizes: JSON.stringify(cfg?.sizes ?? []),
       };
     }),
-    (chunk) => db.insert(brands).values(chunk).onConflictDoNothing()
+    (chunk) =>
+      db
+        .insert(brands)
+        .values(chunk)
+        .onConflictDoUpdate({
+          target: brands.id,
+          set: {
+            code: sql`excluded.code`,
+            finRowConfig: sql`excluded.fin_row_config`,
+          },
+        })
   );
 
   await db

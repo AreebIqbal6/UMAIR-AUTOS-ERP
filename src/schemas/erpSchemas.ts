@@ -164,11 +164,18 @@ export const DecideDeviceSchema = z.object({
 export const FIN_TYPES = ['ZigZag', 'Flat Fin'] as const;
 export type FinType = (typeof FIN_TYPES)[number];
 
+export interface FinRowRange {
+  minRows: number;
+  maxRows: number;
+}
+
 export interface BrandMeta {
   name: string;
+  code?: string;
   finTypes: FinType[];
   minRows: number;
   maxRows: number;
+  finRowConfig?: Partial<Record<FinType, FinRowRange>>;
   sizes: string[];
 }
 
@@ -210,7 +217,7 @@ export interface Warehouse {
 export const UpdateProductPricingSchema = z.object({
   productId: z.string().min(1, 'Select a product'),
   avgCost: z.number().nonnegative('Cost cannot be negative').max(10000000),
-  sellPrice: z.number().positive('Sell rate must be positive').max(10000000),
+  sellPrice: z.number().nonnegative('Sell rate cannot be negative').max(10000000),
 });
 
 export const CreateProductSchema = z.object({
@@ -223,18 +230,36 @@ export const CreateProductSchema = z.object({
   rows: z.string().trim().max(24).optional(),
   unitMode: UnitModeSchema,
   avgCost: z.number().nonnegative().max(10000000),
-  sellPrice: z.number().positive('Sell rate must be positive').max(10000000),
+  sellPrice: z.number().nonnegative('Sell rate cannot be negative').max(10000000).default(0),
   kgPerPc: z.number().positive().max(5000),
   reorderPoint: z.number().int().nonnegative().max(10000),
   initialGodam: GodamIdSchema,
   initialQty: z.number().int().nonnegative().max(100000),
 });
 
+const FinRowRangeSchema = z.object({
+  minRows: z.number().int().min(1).max(12),
+  maxRows: z.number().int().min(1).max(12),
+});
+
 export const CreateBrandSchema = z.object({
   name: z.string().trim().min(2, 'Enter brand name').max(40),
+  code: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .max(6)
+    .regex(/^[A-Z0-9]*$/, 'Use letters or numbers only for brand code')
+    .optional(),
   finTypes: z.array(z.enum(FIN_TYPES)).min(1).default(['ZigZag', 'Flat Fin']),
-  minRows: z.number().int().min(2).max(8).default(2),
-  maxRows: z.number().int().min(2).max(8).default(8),
+  minRows: z.number().int().min(1).max(12).default(2),
+  maxRows: z.number().int().min(1).max(12).default(8),
+  finRowConfig: z
+    .object({
+      ZigZag: FinRowRangeSchema.optional(),
+      'Flat Fin': FinRowRangeSchema.optional(),
+    })
+    .optional(),
   sizes: z.array(z.string().trim().min(1).max(32)).default([]),
 });
 
@@ -275,6 +300,7 @@ export const ProcessReturnSchema = z
   .object({
     invoiceId: z.string().min(1).optional(),
     customerId: z.string().min(1).optional(),
+    walkInName: z.string().trim().max(80).optional(),
     productId: z.string().min(1),
     godam: GodamIdSchema,
     qty: z.number().int().positive('Return qty must be >= 1').max(1000),

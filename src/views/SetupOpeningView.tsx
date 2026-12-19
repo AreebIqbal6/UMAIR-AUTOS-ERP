@@ -14,6 +14,7 @@ import {
 import { canEditRecords, GodamId, OPERATOR_ROLES, OperatorRole, ROLE_LABELS } from '../schemas/erpSchemas';
 import { useErpStore } from '../store/useErpStore';
 import { fetchApiHealth } from '../lib/apiClient';
+import { DatePickerInput } from '../components/DatePickerInput';
 import { clearSyncQueue } from '../utils/safeSync';
 import {
   BackupSnapshotRecord,
@@ -41,7 +42,6 @@ export const SetupOpeningView: React.FC<{
     shifts,
     openingCash,
     openingBank,
-    openingPayable,
     startDate,
     operatorRole,
     deviceName,
@@ -67,7 +67,6 @@ export const SetupOpeningView: React.FC<{
 
   const [cash, setCash] = useState(String(openingCash));
   const [bank, setBank] = useState(String(openingBank));
-  const [payable, setPayable] = useState(String(openingPayable));
   const [date, setDate] = useState(startDate);
   const [terminalInput, setTerminalInput] = useState(deviceName);
   const defaultWh = warehouses[0]?.id ?? '1FA';
@@ -97,7 +96,7 @@ export const SetupOpeningView: React.FC<{
     const res = updateOpeningBalances({
       openingCash: Number(cash),
       openingBank: Number(bank),
-      openingPayable: Number(payable),
+      openingPayable: 0,
       startDate: date,
     });
     onShowToast(res.ok ? res.message : res.error);
@@ -119,7 +118,7 @@ export const SetupOpeningView: React.FC<{
           <span>Start Software · Opening Balances &amp; Initial Entry Setup</span>
         </div>
         <p className="text-[12.5px] text-[var(--text-muted)] m-0">
-          Configure opening Cash Drawer, Bank Balance, Supplier Payables, and Fiscal Start Date.
+          Configure opening Cash Drawer, Bank Balance, and Fiscal Start Date.
         </p>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[12.5px]">
@@ -147,29 +146,12 @@ export const SetupOpeningView: React.FC<{
               className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] tabular-nums"
             />
           </label>
-          <label className="block">
-            <span className="block text-[11.5px] font-medium text-[var(--text-secondary)] mb-1">
-              Opening Supplier Payables (Rs)
-            </span>
-            <input
-              type="number"
-              min={0}
-              value={payable}
-              onChange={(e) => setPayable(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] tabular-nums"
-            />
-          </label>
-          <label className="block">
+          <div className="block sm:col-span-2">
             <span className="block text-[11.5px] font-medium text-[var(--text-secondary)] mb-1">
               Books Start Date
             </span>
-            <input
-              type="date"
-              value={date}
-              onChange={(e) => setDate(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
-            />
-          </label>
+            <DatePickerInput value={date} onChange={setDate} ariaLabel="Books Start Date" />
+          </div>
         </div>
 
         <button
@@ -439,7 +421,7 @@ export const SetupOpeningView: React.FC<{
                   shifts,
                   openingCash,
                   openingBank,
-                  openingPayable,
+                  openingPayable: 0,
                   startDate,
                 });
                 onShowToast('Downloaded full Umair Autos backup file (.json)');
