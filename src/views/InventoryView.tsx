@@ -1129,7 +1129,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                         setBrandFilter(bc.name);
                         setMobilePage(0);
                       }}
-                      className="text-left p-3.5 rounded-2xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] hover:border-[var(--brand-navy)] hover:bg-[var(--bg-surface)] transition-all cursor-pointer group"
+                      className="text-left p-3.5 rounded-2xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] hover:border-[var(--brand-navy)] hover:bg-[var(--bg-surface)] transition-[border-color,background-color] cursor-pointer group"
                     >
                       <div className="font-bold text-[13.5px] text-[var(--text-primary)] group-hover:text-[var(--brand-crimson)] truncate">
                         {bc.name}

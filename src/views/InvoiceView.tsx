@@ -31,11 +31,9 @@ export const InvoiceView: React.FC<{
     brandConfigs,
     products,
     customers,
-    suppliers,
     invoices,
     ledgerEntries,
     expenses,
-    openingPayable,
     operatorRole,
     profileVisibility,
     createInvoice,
@@ -411,11 +409,10 @@ export const InvoiceView: React.FC<{
       warehouses,
       products,
       customers,
-      suppliers,
       invoices,
       ledgerEntries,
       expenses,
-      openingPayable,
+      openingPayable: 0,
     });
     onShowToast('Exported Umair Autos Bills & Stock Workbook (.xlsx)');
   };

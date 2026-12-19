@@ -22,7 +22,9 @@ export class ErrorBoundary extends Component<Props, State> {
   }
 
   public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
-    console.error('Unhandled ERP runtime error:', error, errorInfo);
+    if (import.meta.env.DEV) {
+      console.error('Unhandled ERP runtime error:', error, errorInfo);
+    }
   }
 
   private handleEmergencyBackup = async () => {

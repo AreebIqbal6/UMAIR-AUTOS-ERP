@@ -52,8 +52,7 @@ function createAuthInstance() {
       'http://localhost:5173',
       'http://localhost:4173',
       'https://umairautoserp.vercel.app',
-      'https://maximerp.vercel.app',
-      'https://radiatorfactoryerp.vercel.app',
+      ...(process.env.VERCEL_URL ? [`https://${process.env.VERCEL_URL}`] : []),
     ],
   });
 }

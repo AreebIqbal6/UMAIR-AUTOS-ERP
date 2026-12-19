@@ -1,10 +1,10 @@
 import { randomUUID, timingSafeEqual } from 'node:crypto';
-import { Hono, type Next } from 'hono';
+import { type Context, Hono, type Next } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { cors } from 'hono/cors';
-import { eq, sql } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import type { z } from 'zod';
-import { getDb, isDatabaseConfigured } from '../db/index.js';
+import { type ErpDatabase, getDb, isDatabaseConfigured } from '../db/index.js';
 import { getAuth } from '../db/auth.js';
 import {
   approvals,
@@ -19,7 +19,6 @@ import {
   products,
   profilePermissions,
   shifts,
-  suppliers,
   warehouses,
 } from '../db/schema.js';
 import { computeCashDrawerSummary } from '../engine/ledger.js';
@@ -44,7 +43,6 @@ import {
   RequestDeviceAccessSchema,
   ShiftClosingSchema,
   StockIntakeSchema,
-  SupplierPaymentSchema,
   TransferStockSchema,
   UpdateProfilePermissionsSchema,
 } from '../schemas/erpSchemas.js';
@@ -68,12 +66,65 @@ import {
 
 type AppVariables = {
   actor: RequestActorContext;
+  db: ErpDatabase;
 };
 
+type AppContext = Context<{ Variables: AppVariables }>;
+
 const RATE_BUCKETS = new Map<string, { count: number; resetAt: number }>();
+const STATE_CHANGING_METHODS = new Set(['POST', 'PATCH', 'PUT', 'DELETE']);
+
+function getAllowedOrigins(): string[] {
+  return [
+    'http://localhost:5173',
+    'http://localhost:4173',
+    'https://umairautoserp.vercel.app',
+    ...(process.env.VERCEL_URL ? [`https://${process.env.VERCEL_URL}`] : []),
+  ];
+}
+
+export function isTrustedRequestOrigin(
+  method: string,
+  headers: { origin?: string; referer?: string; secFetchSite?: string }
+): { ok: true } | { ok: false; error: string } {
+  if (!STATE_CHANGING_METHODS.has(method)) return { ok: true };
+  if (headers.secFetchSite === 'cross-site') {
+    return { ok: false, error: 'Cross-site request blocked' };
+  }
+  const allowed = getAllowedOrigins();
+  if (headers.origin) {
+    return allowed.includes(headers.origin)
+      ? { ok: true }
+      : { ok: false, error: 'Untrusted request origin' };
+  }
+  if (headers.referer) {
+    try {
+      return allowed.includes(new URL(headers.referer).origin)
+        ? { ok: true }
+        : { ok: false, error: 'Untrusted request referer' };
+    } catch {
+      return { ok: false, error: 'Invalid request referer' };
+    }
+  }
+  return { ok: true };
+}
+
+function requireTrustedOrigin() {
+  return async (c: AppContext, next: Next) => {
+    const check = isTrustedRequestOrigin(c.req.method, {
+      origin: c.req.header('origin'),
+      referer: c.req.header('referer'),
+      secFetchSite: c.req.header('sec-fetch-site'),
+    });
+    if (!check.ok) {
+      return c.json({ ok: false, error: check.error }, 403);
+    }
+    return next();
+  };
+}
 
 function rateLimit(maxRequests: number, windowMs: number) {
-  return async (c: Parameters<Next> extends never ? never : import('hono').Context, next: Next) => {
+  return async (c: AppContext, next: Next) => {
     // Prefer Vercel/reverse-proxy trusted rightmost IP headers (avoid spoofable leftmost XFF);
     // pair with Upstash Redis / Postgres store when scaling across serverless instances.
     const vercelIp = c.req.header('x-vercel-forwarded-for')?.split(',').pop()?.trim();
@@ -140,28 +191,34 @@ export function createErpApp() {
     return c.json({ ok: false, error: 'Internal server error' }, 500);
   });
 
-  app.use(
-    '/*',
-    bodyLimit({
-      maxSize: 1024 * 1024,
-      onError: (c) => c.json({ ok: false, error: 'Request payload too large (1 MB max)' }, 413),
-    })
-  );
+  const standardBodyLimit = bodyLimit({
+    maxSize: 1024 * 1024,
+    onError: (c) => c.json({ ok: false, error: 'Request payload too large (1 MB max)' }, 413),
+  });
+  const imageUploadBodyLimit = bodyLimit({
+    maxSize: 7 * 1024 * 1024,
+    onError: (c) => c.json({ ok: false, error: 'Image upload too large (5 MB max)' }, 413),
+  });
+
+  app.use('/*', async (c, next) => {
+    await next();
+    c.header('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    c.header('Pragma', 'no-cache');
+  });
+
+  app.use('/*', async (c, next) => {
+    if (c.req.path === '/api/erp/brands/extract-image') {
+      return imageUploadBodyLimit(c, next);
+    }
+    return standardBodyLimit(c, next);
+  });
 
   app.use(
     '/*',
     cors({
       origin: (origin) => {
-        if (!origin) return 'https://umairautoserp.vercel.app';
-        const allowed = [
-          'http://localhost:5173',
-          'http://localhost:4173',
-          'https://umairautoserp.vercel.app',
-          'https://maximerp.vercel.app',
-          'https://radiatorfactoryerp.vercel.app',
-          ...(process.env.VERCEL_URL ? [`https://${process.env.VERCEL_URL}`] : []),
-        ];
-        return allowed.includes(origin) ? origin : '';
+        if (!origin) return '';
+        return getAllowedOrigins().includes(origin) ? origin : '';
       },
       allowMethods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
       allowHeaders: ['Content-Type', 'Authorization', 'X-Device-Name', 'Idempotency-Key'],
@@ -208,14 +265,14 @@ export function createErpApp() {
     return c.json({ ok: true, date: today, alertsGenerated: scannedAlerts });
   });
 
-  // Protected ERP API namespace (rate limited + authenticated)
+  // Protected ERP API namespace (origin-guarded, rate limited + authenticated)
   const erp = new Hono<{ Variables: AppVariables }>();
   erp.use('*', rateLimit(150, 60_000));
+  erp.use('*', requireTrustedOrigin());
   erp.use('*', requireAuthenticatedOperator);
 
   erp.get('/bootstrap', async (c) => {
-    const db = getDb();
-    if (!db) return c.json({ ok: false, error: 'Database unavailable' }, 503);
+    const db = c.get('db');
     const actor = c.get('actor');
     const snapshot = await fetchBootstrapSnapshot(db, actor.role);
     return c.json({ ok: true, data: snapshot });
@@ -224,8 +281,7 @@ export function createErpApp() {
   erp.post('/invoices', requireRoles('admin_1', 'admin_2', 'accountant'), async (c) => {
     const parsed = await parseBody(c.req.raw, CreateInvoiceSchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
-    const db = getDb();
-    if (!db) return c.json({ ok: false, error: 'Database unavailable' }, 503);
+    const db = c.get('db');
 
     const actor = c.get('actor');
     const result = await txCreateInvoice(db, {
@@ -245,8 +301,7 @@ export function createErpApp() {
   erp.post('/intake', requireRoles('admin_1', 'admin_2', 'accountant'), async (c) => {
     const parsed = await parseBody(c.req.raw, StockIntakeSchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
-    const db = getDb();
-    if (!db) return c.json({ ok: false, error: 'Database unavailable' }, 503);
+    const db = c.get('db');
 
     const actor = c.get('actor');
     const result = await txAddStockIntake(db, {
@@ -262,8 +317,7 @@ export function createErpApp() {
   erp.post('/transfer', requireRoles('admin_1', 'admin_2', 'accountant'), async (c) => {
     const parsed = await parseBody(c.req.raw, TransferStockSchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
-    const db = getDb();
-    if (!db) return c.json({ ok: false, error: 'Database unavailable' }, 503);
+    const db = c.get('db');
 
     const actor = c.get('actor');
     const result = await txTransferGodam(db, {
@@ -279,8 +333,7 @@ export function createErpApp() {
   erp.post('/payments', requireRoles('admin_1', 'admin_2', 'accountant'), async (c) => {
     const parsed = await parseBody(c.req.raw, PaymentEntrySchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
-    const db = getDb();
-    if (!db) return c.json({ ok: false, error: 'Database unavailable' }, 503);
+    const db = c.get('db');
 
     const [customer] = await db
       .select()
@@ -329,8 +382,7 @@ export function createErpApp() {
   erp.post('/expenses', requireRoles('admin_1', 'admin_2', 'accountant'), async (c) => {
     const parsed = await parseBody(c.req.raw, ExpenseEntrySchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
-    const db = getDb();
-    if (!db) return c.json({ ok: false, error: 'Database unavailable' }, 503);
+    const db = c.get('db');
 
     const actor = c.get('actor');
     const expenseId = sanitizeIdempotencyId('ex', c.req.header('idempotency-key'));
@@ -365,8 +417,7 @@ export function createErpApp() {
   erp.post('/shifts', requireRoles('admin_1', 'admin_2', 'accountant'), async (c) => {
     const parsed = await parseBody(c.req.raw, ShiftClosingSchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
-    const db = getDb();
-    if (!db) return c.json({ ok: false, error: 'Database unavailable' }, 503);
+    const db = c.get('db');
 
     const actor = c.get('actor');
     const shiftId = sanitizeIdempotencyId('shf', c.req.header('idempotency-key'));
@@ -444,8 +495,7 @@ export function createErpApp() {
   erp.post('/opening-stock', requireRoles('admin_1'), async (c) => {
     const parsed = await parseBody(c.req.raw, OpeningStockUpdateSchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
-    const db = getDb();
-    if (!db) return c.json({ ok: false, error: 'Database unavailable' }, 503);
+    const db = c.get('db');
 
     const actor = c.get('actor');
     const [prod] = await db
@@ -491,8 +541,7 @@ export function createErpApp() {
   erp.post('/warehouses', requireRoles('admin_1'), async (c) => {
     const parsed = await parseBody(c.req.raw, CreateWarehouseSchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
-    const db = getDb();
-    if (!db) return c.json({ ok: false, error: 'Database unavailable' }, 503);
+    const db = c.get('db');
 
     const actor = c.get('actor');
     const code = parsed.data.code.toUpperCase();
@@ -538,8 +587,7 @@ export function createErpApp() {
   erp.post('/brands', requireRoles('admin_1', 'admin_2', 'accountant'), async (c) => {
     const parsed = await parseBody(c.req.raw, CreateBrandSchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
-    const db = getDb();
-    if (!db) return c.json({ ok: false, error: 'Database unavailable' }, 503);
+    const db = c.get('db');
 
     const existingBrands = await db.select({ code: brands.code }).from(brands);
     const usedCodes = new Set(existingBrands.map((b) => b.code.toUpperCase()).filter(Boolean));
@@ -612,6 +660,7 @@ export function createErpApp() {
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: AbortSignal.timeout(15_000),
         body: JSON.stringify({
           contents: [
             {
@@ -645,8 +694,7 @@ export function createErpApp() {
   erp.post('/customers', requireRoles('admin_1', 'admin_2', 'accountant'), async (c) => {
     const parsed = await parseBody(c.req.raw, CreateCustomerSchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
-    const db = getDb();
-    if (!db) return c.json({ ok: false, error: 'Database unavailable' }, 503);
+    const db = c.get('db');
 
     const customerId = parsed.data.id || sanitizeIdempotencyId('c', c.req.header('idempotency-key'));
     await db
@@ -666,8 +714,7 @@ export function createErpApp() {
   erp.post('/products', requireRoles('admin_1'), async (c) => {
     const parsed = await parseBody(c.req.raw, CreateProductSchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
-    const db = getDb();
-    if (!db) return c.json({ ok: false, error: 'Database unavailable' }, 503);
+    const db = c.get('db');
 
     const existingRows = await db.select({ sku: products.sku }).from(products);
     const usedSkus = new Set(existingRows.map((r) => r.sku.toUpperCase()));
@@ -722,8 +769,7 @@ export function createErpApp() {
   erp.post('/pricing', requireRoles('admin_1'), async (c) => {
     const parsed = await parseBody(c.req.raw, BulkUpdatePricingSchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
-    const db = getDb();
-    if (!db) return c.json({ ok: false, error: 'Database unavailable' }, 503);
+    const db = c.get('db');
 
     await db.transaction(async (tx) => {
       for (const u of parsed.data) {
@@ -761,8 +807,7 @@ export function createErpApp() {
   erp.post('/approvals', async (c) => {
     const parsed = await parseBody(c.req.raw, CreateApprovalSchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
-    const db = getDb();
-    if (!db) return c.json({ ok: false, error: 'Database unavailable' }, 503);
+    const db = c.get('db');
 
     const actor = c.get('actor');
     const d = parsed.data;
@@ -808,12 +853,11 @@ export function createErpApp() {
   });
 
   const handleApprovalDecision = async (
-    c: Parameters<Next> extends never ? never : import('hono').Context,
+    c: AppContext,
     approvalId: string,
     decision: 'approved' | 'rejected'
   ) => {
-    const db = getDb();
-    if (!db) return c.json({ ok: false, error: 'Database unavailable' }, 503);
+    const db = c.get('db');
 
     const [item] = await db.select().from(approvals).where(eq(approvals.id, approvalId));
     if (!item) return c.json({ ok: false, error: 'Approval request not found' }, 404);
@@ -822,6 +866,7 @@ export function createErpApp() {
     }
 
     const today = getKarachiTodayIso();
+    const actor = c.get('actor');
     await db.transaction(async (tx) => {
       if (decision === 'approved' && item.type === 'Price Change' && item.productId) {
         const patch: { avgCost?: number; sellPrice?: number; updatedAt: Date } = {
@@ -830,6 +875,19 @@ export function createErpApp() {
         if (item.requestedCost != null) patch.avgCost = item.requestedCost;
         if (item.requestedSellPrice != null) patch.sellPrice = item.requestedSellPrice;
         await tx.update(products).set(patch).where(eq(products.id, item.productId));
+      } else if (decision === 'approved' && item.type === 'Expense') {
+        await tx
+          .insert(expenses)
+          .values({
+            id: `ex-apr-${item.id}`,
+            date: today,
+            title: item.title,
+            category: item.expenseCategory ?? 'Materials & Consumables',
+            amount: item.numericAmount,
+            method: item.targetPartyOrGodam === 'Bank' ? 'Bank' : 'Cash',
+            deviceName: actor.deviceName,
+          })
+          .onConflictDoNothing();
       }
       await tx
         .update(approvals)
@@ -856,8 +914,7 @@ export function createErpApp() {
   });
 
   erp.post('/alerts/:id/read', requireRoles('admin_1'), async (c) => {
-    const db = getDb();
-    if (!db) return c.json({ ok: false, error: 'Database unavailable' }, 503);
+    const db = c.get('db');
     const alertId = c.req.param('id') ?? '';
     if (!alertId) return c.json({ ok: false, error: 'Missing alert ID' }, 400);
     await db.update(ownerAlerts).set({ read: true }).where(eq(ownerAlerts.id, alertId));
@@ -865,8 +922,7 @@ export function createErpApp() {
   });
 
   erp.get('/backup/export', requireRoles('admin_1'), async (c) => {
-    const db = getDb();
-    if (!db) return c.json({ ok: false, error: 'Database unavailable' }, 503);
+    const db = c.get('db');
     const snapshot = await fetchBootstrapSnapshot(db, c.get('actor').role);
     return c.json({
       schemaVersion: 2,
@@ -879,8 +935,7 @@ export function createErpApp() {
   erp.post('/ledger-adjustments', requireRoles('admin_1', 'admin_2', 'accountant'), async (c) => {
     const parsed = await parseBody(c.req.raw, LedgerAdjustmentSchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
-    const db = getDb();
-    if (!db) return c.json({ ok: false, error: 'Database unavailable' }, 503);
+    const db = c.get('db');
     const actor = c.get('actor');
     const result = await txLedgerAdjustment(db, {
       ...parsed.data,
@@ -895,8 +950,7 @@ export function createErpApp() {
   erp.post('/returns', requireRoles('admin_1', 'admin_2', 'accountant'), async (c) => {
     const parsed = await parseBody(c.req.raw, ProcessReturnSchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
-    const db = getDb();
-    if (!db) return c.json({ ok: false, error: 'Database unavailable' }, 503);
+    const db = c.get('db');
     const actor = c.get('actor');
     const result = await txProcessReturn(db, {
       invoiceId: parsed.data.invoiceId,
@@ -919,8 +973,7 @@ export function createErpApp() {
   });
 
   erp.get('/devices', async (c) => {
-    const db = getDb();
-    if (!db) return c.json({ ok: false, error: 'Database unavailable' }, 503);
+    const db = c.get('db');
     const rows = await db.select().from(deviceTerminals);
     return c.json({
       ok: true,
@@ -943,8 +996,7 @@ export function createErpApp() {
   erp.post('/devices/request', async (c) => {
     const parsed = await parseBody(c.req.raw, RequestDeviceAccessSchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
-    const db = getDb();
-    if (!db) return c.json({ ok: false, error: 'Database unavailable' }, 503);
+    const db = c.get('db');
 
     const id = parsed.data.id || `DEV-${randomUUID().slice(0, 8)}`;
     await db
@@ -965,12 +1017,16 @@ export function createErpApp() {
   });
 
   const handleDeviceDecision = async (
-    c: Parameters<Next> extends never ? never : import('hono').Context,
+    c: AppContext,
     deviceId: string,
     nextStatus: 'active' | 'revoked'
   ) => {
-    const db = getDb();
-    if (!db) return c.json({ ok: false, error: 'Database unavailable' }, 503);
+    const db = c.get('db');
+    const [existing] = await db
+      .select()
+      .from(deviceTerminals)
+      .where(eq(deviceTerminals.id, deviceId));
+    if (!existing) return c.json({ ok: false, error: 'Device not found' }, 404);
     const actor = c.get('actor');
     await db
       .update(deviceTerminals)
@@ -1000,11 +1056,10 @@ export function createErpApp() {
   });
 
   const handleDeleteDevice = async (
-    c: Parameters<Next> extends never ? never : import('hono').Context,
+    c: AppContext,
     deviceId: string
   ) => {
-    const db = getDb();
-    if (!db) return c.json({ ok: false, error: 'Database unavailable' }, 503);
+    const db = c.get('db');
     const [existing] = await db
       .select()
       .from(deviceTerminals)
@@ -1037,13 +1092,10 @@ export function createErpApp() {
     return handleDeleteDevice(c, raw.deviceId);
   });
 
-  const handlePermissionsUpdate = async (
-    c: Parameters<Next> extends never ? never : import('hono').Context
-  ) => {
+  const handlePermissionsUpdate = async (c: AppContext) => {
     const parsed = await parseBody(c.req.raw, UpdateProfilePermissionsSchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
-    const db = getDb();
-    if (!db) return c.json({ ok: false, error: 'Database unavailable' }, 503);
+    const db = c.get('db');
 
     const canViewProfit = Boolean(
       parsed.data.viewProfitAndCost ?? parsed.data.canViewProfit ?? false
@@ -1074,8 +1126,7 @@ export function createErpApp() {
   erp.post('/opening-balances', requireRoles('admin_1'), async (c) => {
     const parsed = await parseBody(c.req.raw, OpeningBalanceSchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
-    const db = getDb();
-    if (!db) return c.json({ ok: false, error: 'Database unavailable' }, 503);
+    const db = c.get('db');
 
     const actor = c.get('actor');
     const d = parsed.data;
@@ -1110,57 +1161,6 @@ export function createErpApp() {
       });
     });
     return c.json({ ok: true }, 200);
-  });
-
-  erp.post('/supplier-payments', requireRoles('admin_1', 'admin_2', 'accountant'), async (c) => {
-    const parsed = await parseBody(c.req.raw, SupplierPaymentSchema);
-    if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
-    const db = getDb();
-    if (!db) return c.json({ ok: false, error: 'Database unavailable' }, 503);
-
-    const actor = c.get('actor');
-    const d = parsed.data;
-    const ledId = sanitizeIdempotencyId('lg-sup', c.req.header('idempotency-key'));
-    const result = await db.transaction(async (tx) => {
-      const [sup] = await tx.select().from(suppliers).where(eq(suppliers.id, d.supplierId));
-      if (!sup) return { ok: false as const, status: 404 as const, error: 'Supplier not found' };
-
-      await tx
-        .update(suppliers)
-        .set({ totalPaid: sql`${suppliers.totalPaid} + ${d.amount}` })
-        .where(eq(suppliers.id, sup.id));
-
-      await tx
-        .insert(ledgerEntries)
-        .values({
-          id: ledId,
-          date: d.date,
-          partyId: sup.id,
-          partyName: sup.vendorName,
-          partyType: 'Supplier',
-          entryType: 'Payable',
-          method: d.method,
-          debit: d.amount,
-          credit: 0,
-          note: d.note || `Vendor settlement via ${d.method}`,
-          deviceName: actor.deviceName,
-        })
-        .onConflictDoNothing();
-
-      await emitOwnerAlert(tx, {
-        category: 'device_activity',
-        severity: 'info',
-        deviceName: actor.deviceName,
-        actorRole: actor.role,
-        actorName: actor.userName,
-        title: `Supplier paid · ${sup.vendorName}`,
-        detail: `Rs ${d.amount.toLocaleString()} via ${d.method}`,
-        refId: ledId,
-      });
-      return { ok: true as const, id: ledId };
-    });
-    if (!result.ok) return c.json({ ok: false, error: result.error }, result.status);
-    return c.json(result, 201);
   });
 
   app.route('/erp', erp);

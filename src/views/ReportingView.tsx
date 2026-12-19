@@ -774,8 +774,8 @@ export const ReportingView: React.FC<{ onShowToast: (msg: string) => void }> = (
                   </div>
                   <div className="h-2.5 rounded-full bg-[var(--bg-surface-muted)] overflow-hidden">
                     <div
-                      className="h-full rounded-full bg-[var(--accent-blue)] transition-all duration-300"
-                      style={{ width: `${pct}%` }}
+                      className="h-full w-full rounded-full bg-[var(--accent-blue)] origin-left transition-transform duration-300"
+                      style={{ transform: `scaleX(${pct / 100})` }}
                     />
                   </div>
                 </div>

@@ -13,7 +13,7 @@
   <img src="https://img.shields.io/badge/Operating_City-Karachi_Only-181b20?style=for-the-badge" alt="Karachi Only" />
   <img src="https://img.shields.io/badge/Stack-React_19_+_TypeScript-9a6d16?style=for-the-badge" alt="React 19 TypeScript" />
   <img src="https://img.shields.io/badge/Backend-Hono_+_Drizzle_+_Better_Auth-181b20?style=for-the-badge" alt="Hono Drizzle Better Auth" />
-  <img src="https://img.shields.io/badge/Tests-32%2F32_Passing-0f764a?style=for-the-badge" alt="32 of 32 Tests Passing" />
+  <img src="https://img.shields.io/badge/Tests-36%2F36_Passing-0f764a?style=for-the-badge" alt="36 of 36 Tests Passing" />
 </p>
 
 ---
@@ -21,7 +21,7 @@
 ## Executive Proposal & System Specification
 
 - 📄 **[Read the 13-Page Client Proposal PDF (`Umair-Autos-ERP-System-Proposal.pdf`)](docs/Umair-Autos-ERP-System-Proposal.pdf)**  
-  Includes the full Charcoal &amp; Gold UI walkthrough, Karachi `G1–G5` bay map, confidentiality rules, RBAC permissions, hardware checklist, UAT criteria, and onboarding plan *(Prepared by Areeb Iqbal and Saad bin Irfan)*.
+  Includes the full Charcoal &amp; Gold UI walkthrough, Karachi 7-warehouse map, confidentiality rules, RBAC permissions, hardware checklist, UAT criteria, and onboarding plan *(Prepared by Areeb Iqbal and Saad bin Irfan)*.
 
 ---
 
@@ -42,12 +42,12 @@
 | Screen | What It Handles for Umair Autos |
 | :--- | :--- |
 | **Home (`/`)** | 1-click daily redirects (`+ Add Batch`, `+ Add Customer`, `+ Add Godown`, `+ Add Brand`, `+ Cash Expense`, `Daily Closing Summary`), live invoice revenue/cost spline, and clarity cards |
-| **Bills (`/invoices`)** | Side-by-side **Live Receipt Preview** (`Total Pieces`, `Balance Due`, invoice `Comment / Remarks`, named `Walking Customer`, open Sell Rate, Customer Last-Sold Rate hint, Eye cost/profit privacy toggle), blank-first line entry with auto-select `Qty`, universal case-insensitive SKU search (`26*25`, `26,5`, `KI-2625`, `Core Max`), `From`–`To` date filter, return unit-amount cross-check, AR Aging, and A4 / 80mm / zero-price 80mm thermal `Godown Parchi` printouts |
-| **Stock (`/stock`)** | Brand-wise drill-down across seven Karachi godowns (**1st Floor A**, **1st Floor B**, **Basement**, **Gnd Shop A/B/C**, **Korangi**) + dynamic `+ New Warehouse`, structured Brand setup (`ZigZag` / `Flat Fin`, `2R–8R`), smart `XX-XXXX` SKUs, ADMIN 1 Bulk Rate Editor, multi-line Receiving Batch Invoices (`RCV-*`), and WhatsApp `*BRAND*` stock exports |
-| **Ledger (`/ledgers`)** | Unified financial hub: live Cash/Bank/Receivable/Payable clarity cards, Bank-Statement `From`–`To` transaction-by-transaction Cash Flow table (every entry listed individually), Party Khata with running **`Balance`** column & shareable **Khata PDF**, **Misc Loan** & **Cash Reversal** entries, Supplier Khata, and **Cash Drawer OR Bank Account** expenses |
+| **Bills (`/invoices`)** | Side-by-side **Live Receipt Preview** (`Total Pieces`, `Balance Due`, invoice `Comment / Remarks`, named `Walking Customer`, open Sell Rate, Customer Last-Sold Rate hint, Eye cost/profit privacy toggle), blank-first line entry with auto-select `Qty`, universal case-insensitive SKU & brand-code search (`26*25`, `26,5`, `KI-2625`, `AC`, `Core Max`), `Lock Date` toggle, `From`–`To` `DatePickerInput` filter, return unit-amount cross-check, AR Aging, and **A4 Invoice** / zero-price 80mm thermal `Godown Parchi` printouts |
+| **Stock (`/stock`)** | Brand-wise drill-down across seven Karachi godowns (**1st Floor A**, **1st Floor B**, **Basement**, **Gnd Shop A/B/C**, **Korangi**) + dynamic `+ New Warehouse`, structured Brand setup (`ZigZag` / `Flat Fin` / `Both`, per-fin min/max rows, brand initial code, image extraction), smart `XX-XXXX` SKUs, ADMIN 1 Bulk Rate Editor, multi-line Receiving Batch Invoices (`RCV-*`), and WhatsApp `*BRAND*` stock exports |
+| **Ledger (`/ledgers`)** | Unified financial hub: live Cash/Bank/Receivable clarity cards, **Cash Flow Statement** (`From`–`To` transaction-by-transaction table + branded **Cash Flow PDF**), Party Khata with running **`Balance`** column & shareable **Khata PDF**, **Misc Loan** & **Cash Reversal** entries, Return Goods with Walk-in Customer Name & Max-Sold Rate guard, and **Cash Drawer OR Bank Account** expenses |
 | **Cash (`/cash`)** | Strictly **Cash-only** register (Opening Cash, Cash Inflows, Cash Expenses & printable **80mm Daily Shift Z-Reports**) |
-| **Approvals (`/approvals`)** | **Device / System Access** security queue (new devices blocked until **ADMIN 1 password** approval), Live Active Devices list, and **ADMIN 1** visibility/module permissions control for **ADMIN 2** & **Accountant** |
-| **Reports (`/reporting`)** | Formal **Profit & Loss Statement (P&L)** with **Per Day**, **Per Month**, **Per Year**, and **Custom** views, Profit & Loss **PDF**, Customer Profit (including named walk-in/retail cash buyers), and 4-sheet **Excel (`.xlsx`)** / **CSV** exports |
+| **Approvals (`/approvals`)** | **Device / System Access** security queue (new devices blocked until **ADMIN 1** live popup or Approvals tab approval + Delete Device), Live Active Devices list, and **ADMIN 1** visibility/module permissions control for **ADMIN 2** & **Accountant** |
+| **Reports (`/reporting`)** | **Profit Analysis** (**Daily | Weekly | Monthly | Yearly** + Period Averages & Totals), formal **P&L Statement** (**Per Day | Per Week | Per Month | Per Year | Custom | All Time**), Profit & Loss **PDF**, Customer Profit (including named walk-in/retail cash buyers), and **Excel (`.xlsx`)** / **CSV** exports |
 | **Setup (`/setup`)** | Day-1 opening balances, per-SKU handover, Registered Terminal Name device audit, Primary + USB mirror linking (`PDF`, `XLSX`, `SQL`, `JSON`), and **ADMIN 1 (Main)** edit protection |
 
 ---
@@ -65,9 +65,9 @@ flowchart LR
 ```
 
 ### Production Hardening Built In
-- **Strict Double-Entry Drawer Math:** Customer receipts add inflows; Supplier payouts (`debit`) and shop expenses strictly **subtract** from Cash Drawer / Bank without inflating daily receivables.
+- **Strict Double-Entry Drawer Math:** Customer receipts add inflows; returns and shop expenses strictly **subtract** from Cash Drawer / Bank without inflating daily receivables.
 - **ACID Multi-Line Stock & Sequence Integrity:** Sorted `SELECT ... FOR UPDATE` row locks per SKU prevent concurrent deadlocks and intra-invoice oversells; advisory transaction locks generate gap-free `INV-*` sequences.
-- **Server-Side 3-Profile RBAC & Device Access Control:** Better Auth + 3-profile login (`ADMIN 1 (Main)`, `ADMIN 2`, `Accountant`), ADMIN 1-only edit/device-approval/permission controls, SHA-256 CSP, HSTS, `X-Frame-Options: DENY`, 1 MB `bodyLimit`, trusted-IP rate limiting, and `Idempotency-Key` deduplication.
+- **Server-Side 3-Profile RBAC & Device Access Control:** Better Auth + 3-profile login (`ADMIN 1 (Main)`, `ADMIN 2`, `Accountant`), ADMIN 1-only edit/device-approval/delete/permission controls, Origin/Referer/`Sec-Fetch-Site` CSRF guard, `no-store` API headers, SHA-256 CSP, HSTS, `X-Frame-Options: DENY`, scoped `bodyLimit` (1 MB default / 7 MB magic-byte-checked image extraction), trusted-IP rate limiting, and `Idempotency-Key` deduplication.
 - **Zero Formula-Injection Exports & Safe Backups:** Excel/CSV cells neutralize leading `=`, `+`, `-`, `@`, `\t`, `\r` payloads; JSON restores strip prototype-pollution keys and validate against strict Zod schemas.
 - **Asia/Karachi (`UTC+5`) Date Precision:** Dedicated PKT date helpers prevent midnight invoice/report date drift.
 
@@ -113,7 +113,7 @@ npm ci
 # 2. Start local Vite development server
 npm run dev
 
-# 3. Full quality gate (ESLint 0 warnings + 32 Vitest tests + tsc --noEmit + Vite PWA build)
+# 3. Full quality gate (ESLint 0 warnings + 36 Vitest tests + tsc --noEmit + Vite PWA build)
 npm run verify
 
 # 4. Synced version bump before tagging a release

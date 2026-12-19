@@ -1,6 +1,6 @@
 import type { Context, Next } from 'hono';
 import { getAuth } from '../../db/auth.js';
-import { isDatabaseConfigured, type ErpDatabase } from '../../db/index.js';
+import { getDb, isDatabaseConfigured, type ErpDatabase } from '../../db/index.js';
 import { deviceTerminals, ownerAlerts } from '../../db/schema.js';
 import type { AlertCategory, AlertSeverity, OperatorRole } from '../../schemas/erpSchemas.js';
 import { normalizeOperatorRole } from '../../schemas/erpSchemas.js';
@@ -36,6 +36,11 @@ export async function requireAuthenticatedOperator(
     );
   }
 
+  const db = getDb();
+  if (!db) {
+    return c.json({ ok: false, error: 'Database unavailable' }, 503);
+  }
+
   const auth = getAuth();
   if (!auth) {
     return c.json({ ok: false, error: 'Authentication service unavailable' }, 503);
@@ -51,6 +56,7 @@ export async function requireAuthenticatedOperator(
   const deviceName = sanitizeDeviceName(deviceHeader || sessionDevice || 'Registered Terminal');
   const role = normalizeRole((sessionRes.user as { role?: string }).role);
 
+  c.set('db', db);
   c.set('actor', {
     userId: sessionRes.user.id,
     userName: sessionRes.user.name,

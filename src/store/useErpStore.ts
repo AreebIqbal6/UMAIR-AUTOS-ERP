@@ -1667,11 +1667,6 @@ export const useErpStore = create<ErpState>()(
             ...s.ownerAlerts,
           ].slice(0, 60),
         }));
-        void enqueueSyncMutation(
-          'SUPPLIER_PAYMENT',
-          `Supplier paid · ${supplier.vendorName} Rs ${amount.toLocaleString()}`,
-          parsed.data
-        ).then((count) => set({ pendingSyncCount: count }));
         return {
           ok: true,
           message: `Paid Rs ${amount.toLocaleString()} to ${supplier.vendorName} (${method})`,

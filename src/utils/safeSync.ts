@@ -20,7 +20,6 @@ export interface OfflineSyncMutation {
     | 'APPROVAL_DECIDE'
     | 'LEDGER_ADJUSTMENT'
     | 'INVOICE_RETURN'
-    | 'SUPPLIER_PAYMENT'
     | 'OPENING_STOCK'
     | 'OPENING_BALANCES'
     | 'DEVICE_REQUEST'
@@ -127,7 +126,6 @@ export const KIND_ENDPOINT_MAP: Record<OfflineSyncMutation['kind'], string> = {
   APPROVAL_DECIDE: '/api/erp/approvals/decide',
   LEDGER_ADJUSTMENT: '/api/erp/ledger-adjustments',
   INVOICE_RETURN: '/api/erp/returns',
-  SUPPLIER_PAYMENT: '/api/erp/supplier-payments',
   OPENING_STOCK: '/api/erp/opening-stock',
   OPENING_BALANCES: '/api/erp/opening-balances',
   DEVICE_REQUEST: '/api/erp/devices/request',

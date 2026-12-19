@@ -92,7 +92,7 @@ import {
 import { buildSingleInvoiceExcelBytes } from '../utils/exportExcel';
 import { compareVersions, isVersionOutdated } from '../utils/versionEnforcer';
 import { useErpStore } from '../store/useErpStore';
-import { erpApp } from '../server/app';
+import { erpApp, isTrustedRequestOrigin } from '../server/app';
 import { resolveDatabaseUrl } from '../db';
 
 const sampleProduct: Product = {
@@ -1670,7 +1670,7 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
     }
 
     // 2. Every mutation kind maps to an /api/erp/* endpoint
-    expect(Object.keys(KIND_ENDPOINT_MAP).length).toBe(23);
+    expect(Object.keys(KIND_ENDPOINT_MAP).length).toBe(22);
     for (const endpoint of Object.values(KIND_ENDPOINT_MAP)) {
       expect(endpoint.startsWith('/api/erp/')).toBe(true);
     }
@@ -1925,5 +1925,36 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
     const waUrl = buildWhatsAppUrl('Hello Umair Autos');
     expect(waUrl.startsWith('https://api.whatsapp.com/send?text=')).toBe(true);
     expect(waUrl).not.toContain('phone=');
+  });
+
+  it('enforces API no-store headers, Origin/CSRF guard, strict CORS allowlist, and scoped 7MB image bodyLimit', async () => {
+    const healthRes = await erpApp.request('/api/health');
+    expect(healthRes.status).toBe(200);
+    expect(healthRes.headers.get('cache-control')).toContain('no-store');
+    expect(healthRes.headers.get('pragma')).toBe('no-cache');
+
+    // Verify Origin/CSRF guard logic directly (happy-dom Request strips forbidden Origin/Sec-Fetch-Site headers)
+    expect(isTrustedRequestOrigin('POST', { origin: 'https://evil.example' }).ok).toBe(false);
+    expect(isTrustedRequestOrigin('POST', { origin: 'https://maximerp.vercel.app' }).ok).toBe(false);
+    expect(isTrustedRequestOrigin('POST', { secFetchSite: 'cross-site' }).ok).toBe(false);
+    expect(isTrustedRequestOrigin('POST', { referer: 'https://evil.example/hack' }).ok).toBe(false);
+    expect(isTrustedRequestOrigin('POST', { origin: 'https://umairautoserp.vercel.app' }).ok).toBe(true);
+    expect(isTrustedRequestOrigin('GET', { origin: 'https://evil.example' }).ok).toBe(true);
+
+    const oversizePadding = 'x'.repeat(1_150_000);
+    const stdLimitRes = await erpApp.request('/api/erp/invoices', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pad: oversizePadding }),
+    });
+    expect(stdLimitRes.status).toBe(413);
+
+    const imgLimitRes = await erpApp.request('/api/erp/brands/extract-image', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ imageBase64: oversizePadding, mimeType: 'image/png' }),
+    });
+    expect(imgLimitRes.status).not.toBe(413);
+    expect([401, 503]).toContain(imgLimitRes.status);
   });
 });

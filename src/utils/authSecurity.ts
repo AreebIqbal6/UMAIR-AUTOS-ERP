@@ -1,6 +1,6 @@
 import type { OperatorRole } from '../schemas/erpSchemas';
 
-const CHANNEL_NAME = 'maxim_erp_security_channel_v1';
+const CHANNEL_NAME = 'umair_autos_security_channel_v1';
 
 export type SecurityBroadcastMessage =
   | { type: 'ROLE_CHANGED'; role: OperatorRole; deviceName: string; ts: number }

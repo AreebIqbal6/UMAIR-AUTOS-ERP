@@ -5,7 +5,6 @@ import type {
   Invoice,
   LedgerEntry,
   Product,
-  SupplierPayable,
   Warehouse,
 } from '../schemas/erpSchemas';
 import { DEFAULT_GODAM_IDS } from '../schemas/erpSchemas';
@@ -23,7 +22,6 @@ export async function exportErpWorkbookExcel(input: {
   warehouses?: Warehouse[];
   products: Product[];
   customers: Customer[];
-  suppliers?: SupplierPayable[];
   invoices: Invoice[];
   ledgerEntries: LedgerEntry[];
   expenses: ExpenseRecord[];

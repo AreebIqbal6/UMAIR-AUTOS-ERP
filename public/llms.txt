@@ -1,12 +1,12 @@
 # Umair Autos — Wholesale Radiator Dealer ERP (Karachi)
 
-Private Wholesale Radiator Counter, 7-Warehouse Inventory (1FA, 1FB, BSM, GSA, GSB, GSC, KRG), Dual-Unit Billing, Customer & Supplier Accounts, Cash Drawer, and Profit Reporting System for Umair Autos, Madina Plaza, Shop # G-11, M.A. Jinnah Road, Near Saeed Manzil, Karachi.
+Private Wholesale Radiator Counter, 7-Warehouse Inventory (1FA, 1FB, BSM, GSA, GSB, GSC, KRG), Dual-Unit Billing, Customer Accounts, Cash Drawer, and Profit Reporting System for Umair Autos, Madina Plaza, Shop # G-11, M.A. Jinnah Road, Near Saeed Manzil, Karachi.
 
 ## Core Capabilities
 - Seven Karachi Warehouses (1st Floor A, 1st Floor B, Basement, Gnd Shop A, Gnd Shop B, Gnd Shop C, Korangi) + dynamic Add Warehouse support
-- Full Brand Lineup: Alpha, Ravi, King, Allwin, Super Tech, Fuji, Landhi Classic, Road, Aluminium & Core items with smart XX-XXXX SKUs
-- Moving Weighted Average Costing, multi-line Receiving Batch Invoices (RCV-*), and CSV/Excel Bulk Rate Editor
-- Real-time Live Receipt Preview with Total Pieces, Open Sell Rate, Customer Last-Sold Rate hints, and Eye privacy toggle
-- Clean Umair Autos A4, 80mm thermal, and zero-price printable Godam Parchi slips with QR verification, Amount in Words & WhatsApp dispatch
-- Strict Cash Drawer vs. Ledger Bank & Graphical Cash Flow segregation, Daily Z-Report, Raat ka Hisaab & Owner Approvals RBAC
-- Offline-first IndexedDB vault + optional Neon Postgres & Better Auth RBAC sync
+- Full Brand Lineup with unique Brand Initial Codes (`AW`, `AC`, `AP`, `AL`, `KI`, etc.), Fin/Row configs, Image extraction, and smart `XX-XXXX` SKUs
+- Moving Weighted Average Costing, multi-line Receiving Batch Invoices (`RCV-*`), and CSV/Excel Bulk Rate Editor
+- Real-time Live Receipt Preview with Total Pieces, Open Sell Rate, Lock Date toggle, Customer Last-Sold Rate hints, and Eye privacy toggle
+- Clean Umair Autos A4 Invoice and zero-price printable 80mm thermal Godown Parchi slips with QR verification, Amount in Words & WhatsApp dispatch
+- Strict Cash Drawer vs. Cash Flow Statement (`From`–`To` + Cash Flow PDF), Daily Z-Report, Daily/Weekly/Monthly/Yearly Profit Analysis, P&L Statement, and ADMIN 1 Device Approvals RBAC
+- Offline-first IndexedDB vault + Neon Postgres & Better Auth RBAC sync
