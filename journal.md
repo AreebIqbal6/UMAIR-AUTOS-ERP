@@ -4,6 +4,16 @@ Architectural decisions, security trade-offs, and operational conventions for **
 
 ---
 
+## [2026-12-20] Dec 19–20 Overhaul: Supplier Khata, ADMIN 2 Edit Authority, Barcode Receive & Direct Invoice Allocation
+
+### Architectural Updates
+- **Supplier Khata & Payables Restored:** Added `Add Supplier` (`POST /api/erp/suppliers`), automatic Supplier `Bill` ledger entries on `Receive Batch`, `Supplier Khata` running statement (`computeSupplierRunningStatement`), `Record Supplier Payment` (`POST /api/erp/supplier-payments`), and Supplier Khata PDF/WhatsApp share (`shareSupplierLedgerPdf` / `exportSupplierLedgerPdf`).
+- **Direct Invoice Payment Allocation:** Added optional `invoiceId` on `PaymentEntrySchema` and atomic `LEAST(subtotal, paid_amount + amount)` updates on `invoices` in Neon Postgres + `computeInvoiceAgingSummary` direct-payment priority so settling an individual bill (including named Walking Customers) immediately zeroes `balanceDue`.
+- **RBAC Split (`ADMIN 1` vs `ADMIN 2`):** `canEditRecords` now authorizes both `admin_1` and `admin_2` for daily operational edits (pricing, products, stock, warehouses, balances), while `isMainAdmin` / `canApproveDevices` remains exclusively `admin_1` for device security approvals, profile visibility, and data reset.
+- **Inventory & UX Upgrades:** Added `products.fin_type` in Neon Postgres, `+ New SKU` streamlined to Brand/Size/Fin/Rows/Avg Cost/Godown/Qty, barcode scanner & DC search in `Receive Batch`, viewport-aware `SearchableSelect`, and Home **Brand Item & Rate List** with `.xlsx` export.
+
+---
+
 ## [2026-12-19] Production Hardening, Dec-18 Client Upgrades & Neon Postgres Pairing
 
 ### The Problem & Context

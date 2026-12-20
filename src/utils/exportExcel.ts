@@ -5,11 +5,12 @@ import type {
   Invoice,
   LedgerEntry,
   Product,
+  SupplierPayable,
   Warehouse,
 } from '../schemas/erpSchemas';
 import { DEFAULT_GODAM_IDS } from '../schemas/erpSchemas';
 import { getTotalStock } from '../engine/inventory';
-import { computeCustomerBalance } from '../engine/ledger';
+import { computeCustomerBalance, computeSupplierBalance } from '../engine/ledger';
 import { computeMonthlySummary } from '../engine/analytics';
 import { getKarachiTodayIso } from './date';
 import { sanitizeSpreadsheetCell, triggerBlobDownload } from './exportSafe';
@@ -22,6 +23,7 @@ export async function exportErpWorkbookExcel(input: {
   warehouses?: Warehouse[];
   products: Product[];
   customers: Customer[];
+  suppliers?: SupplierPayable[];
   invoices: Invoice[];
   ledgerEntries: LedgerEntry[];
   expenses: ExpenseRecord[];
@@ -151,6 +153,31 @@ export async function exportErpWorkbookExcel(input: {
     });
   });
 
+  if (input.suppliers && input.suppliers.length > 0) {
+    const wsSup = wb.addWorksheet('Suppliers Payable');
+    wsSup.columns = [
+      { header: 'Supplier', key: 'name', width: 28 },
+      { header: 'Phone', key: 'phone', width: 16 },
+      { header: 'City', key: 'city', width: 14 },
+      { header: 'Total Billed', key: 'billed', width: 16 },
+      { header: 'Total Paid', key: 'paid', width: 16 },
+      { header: 'Net Payable', key: 'payable', width: 16 },
+    ];
+    wsSup.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
+    wsSup.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF181B20' } };
+    input.suppliers.forEach((s) => {
+      const bal = computeSupplierBalance(s, input.ledgerEntries);
+      wsSup.addRow({
+        name: sanitizeSpreadsheetCell(s.vendorName),
+        phone: sanitizeSpreadsheetCell(s.phone),
+        city: sanitizeSpreadsheetCell(s.city),
+        billed: bal.totalBilled,
+        paid: bal.totalPaid,
+        payable: bal.netPayable,
+      });
+    });
+  }
+
   const buffer = await wb.xlsx.writeBuffer();
   const blob = new Blob([buffer], {
     type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
@@ -207,4 +234,44 @@ export async function buildSingleInvoiceExcelBytes(invoice: Invoice): Promise<Ui
 
   const buf = await wb.xlsx.writeBuffer();
   return new Uint8Array(buf);
+}
+
+export async function exportBrandPriceListExcel(
+  brandName: string,
+  items: Product[]
+): Promise<void> {
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'Umair Autos ERP (Karachi)';
+  wb.created = new Date();
+
+  const ws = wb.addWorksheet('Brand Rate List');
+  ws.columns = [
+    { header: 'Brand', key: 'brand', width: 18 },
+    { header: 'SKU', key: 'sku', width: 16 },
+    { header: 'Size', key: 'size', width: 16 },
+    { header: 'Rows / Fin', key: 'rowsFin', width: 18 },
+    { header: 'Avg Rate (Rs)', key: 'avgRate', width: 16 },
+    { header: 'Total Stock', key: 'stock', width: 14 },
+  ];
+  ws.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
+  ws.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFC41E2E' } };
+
+  items.forEach((p) => {
+    const rowsFin = [p.rows ? `${p.rows}R` : '', p.finType || ''].filter(Boolean).join(' · ') || 'Standard';
+    ws.addRow({
+      brand: sanitizeSpreadsheetCell(p.brand),
+      sku: sanitizeSpreadsheetCell(p.sku),
+      size: sanitizeSpreadsheetCell(p.size),
+      rowsFin: sanitizeSpreadsheetCell(rowsFin),
+      avgRate: p.avgCost,
+      stock: getTotalStock(p),
+    });
+  });
+
+  const buffer = await wb.xlsx.writeBuffer();
+  const blob = new Blob([buffer], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
+  const safeBrand = (brandName || 'All-Brands').replace(/[^a-zA-Z0-9_-]+/g, '-');
+  triggerBlobDownload(blob, `Umair-Autos-${safeBrand}-Price-List-${getKarachiTodayIso()}.xlsx`);
 }

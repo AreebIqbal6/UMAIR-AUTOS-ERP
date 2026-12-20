@@ -165,6 +165,7 @@ export async function fetchBootstrapSnapshot(
       ...p,
       avgCost: canViewCostAndOwnerData ? p.avgCost : 0,
       rows: p.rows ?? undefined,
+      finType: (p.finType as 'ZigZag' | 'Flat Fin' | null) ?? undefined,
       kgPerPc: Number(p.kgPerPc),
       stockByGodam: stockMap,
       batches: canViewCostAndOwnerData ? batches : [],
@@ -891,6 +892,19 @@ export async function txReceiveBatchInvoice(
         .update(suppliers)
         .set({ totalBilled: sql`${suppliers.totalBilled} + ${totalCost}` })
         .where(eq(suppliers.id, input.supplierId));
+      await tx.insert(ledgerEntries).values({
+        id: makeServerId('lg-rcvb'),
+        date: input.date,
+        partyId: input.supplierId,
+        partyName: input.supplierName,
+        partyType: 'Supplier',
+        entryType: 'Bill',
+        method: 'Ledger',
+        debit: 0,
+        credit: totalCost,
+        note: `${batchId}${input.referenceNo ? ` (${input.referenceNo})` : ''} · ${totalQty} pcs -> ${input.godam}`,
+        deviceName: input.deviceName,
+      });
     }
 
     await emitOwnerAlert(tx, {

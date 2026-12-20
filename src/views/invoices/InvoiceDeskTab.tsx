@@ -20,7 +20,7 @@ import {
 import { DatePickerInput } from '../../components/DatePickerInput';
 import { addDaysToIso, getKarachiTodayIso } from '../../utils/date';
 
-export type DeskFilter = 'all' | 'overdue' | 'partial' | 'paid';
+export type DeskFilter = 'all' | 'overdue' | 'paid';
 
 interface InvoiceDeskTabProps {
   warehouses: Warehouse[];
@@ -103,11 +103,11 @@ export const InvoiceDeskTab: React.FC<InvoiceDeskTabProps> = ({
   const [returningInvoiceId, setReturningInvoiceId] = useState<string | null>(null);
   const [retProductId, setRetProductId] = useState('');
   const [retGodam, setRetGodam] = useState<GodamId>(warehouses[0]?.id ?? '1FA');
-  const [retQty, setRetQty] = useState('1');
+  const [retQty, setRetQty] = useState('');
   const [retUnitAmount, setRetUnitAmount] = useState('');
   const [retRefundMethod, setRetRefundMethod] = useState<'Ledger' | 'Cash' | 'Bank'>('Ledger');
   const [retIsLeak, setRetIsLeak] = useState(true);
-  const [retReason, setRetReason] = useState('Leak core claim');
+  const [retReason, setRetReason] = useState('');
 
   const todayIso = getKarachiTodayIso();
   const yesterdayIso = addDaysToIso(todayIso, -1);
@@ -134,18 +134,24 @@ export const InvoiceDeskTab: React.FC<InvoiceDeskTabProps> = ({
             Bills ({filteredDeskInvoices.length})
           </div>
           <div className="flex flex-wrap gap-1">
-            {(['all', 'overdue', 'partial', 'paid'] as DeskFilter[]).map((f) => (
+            {(
+              [
+                { id: 'all', label: 'All' },
+                { id: 'overdue', label: 'Overdue (Walk-In)' },
+                { id: 'paid', label: 'Paid' },
+              ] as { id: DeskFilter; label: string }[]
+            ).map((f) => (
               <button
-                key={f}
+                key={f.id}
                 type="button"
-                onClick={() => onChangeDeskFilter(f)}
-                className={`px-2.5 py-1 rounded-full text-[11px] font-semibold capitalize cursor-pointer transition-colors ${
-                  deskFilter === f
+                onClick={() => onChangeDeskFilter(f.id)}
+                className={`px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer transition-colors ${
+                  deskFilter === f.id
                     ? 'bg-[var(--bg-active-pill)] text-[var(--text-active-pill)]'
                     : 'bg-[var(--bg-surface-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
-                {f}
+                {f.label}
               </button>
             ))}
           </div>

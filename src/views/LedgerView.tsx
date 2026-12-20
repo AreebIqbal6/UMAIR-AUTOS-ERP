@@ -6,6 +6,7 @@ import {
   Coins,
   FilePdf,
   Plus,
+  ShareNetwork,
   UserPlus,
   WhatsappLogo,
 } from '@phosphor-icons/react';
@@ -17,13 +18,21 @@ import {
   computeCashFlowTransactions,
   computeCustomerBalance,
   computePartyRunningStatement,
+  computeSupplierBalance,
+  computeSupplierRunningStatement,
 } from '../engine/ledger';
-import { exportCashFlowPdf, exportPartyLedgerPdf } from '../utils/exportPdf';
+import {
+  exportCashFlowPdf,
+  exportPartyLedgerPdf,
+  exportSupplierLedgerPdf,
+  sharePartyLedgerPdf,
+  shareSupplierLedgerPdf,
+} from '../utils/exportPdf';
 import { buildWhatsAppUrl, generateLedgerWhatsAppText } from '../utils/whatsapp';
 import { PartyPaymentDots } from '../components/ActivityDotMatrix';
 import { DataTable, ErpColumnDef } from '../components/DataTable';
 import { DatePickerInput } from '../components/DatePickerInput';
-import { ProductSearchCombobox } from '../components/ProductSearchCombobox';
+import { ProductSearchCombobox, SearchableSelect } from '../components/ProductSearchCombobox';
 import { QuickCreateType } from '../components/QuickCreateModals';
 import { SlidingTabs } from '../components/SlidingTabs';
 import { getKarachiTodayIso } from '../utils/date';
@@ -31,34 +40,41 @@ import { getKarachiTodayIso } from '../utils/date';
 export const LedgerView: React.FC<{
   initialPartyId?: string;
   onOpenQuickModal?: (modal: QuickCreateType) => void;
+  onOpenInvoice?: (invoiceId: string) => void;
   onShowToast: (msg: string) => void;
-}> = ({ initialPartyId = 'ALL', onOpenQuickModal, onShowToast }) => {
+}> = ({ initialPartyId = 'ALL', onOpenQuickModal, onOpenInvoice, onShowToast }) => {
   const {
     warehouses,
     brandConfigs,
     products,
     customers,
+    suppliers,
     invoices,
     ledgerEntries,
     expenses,
     openingCash,
     openingBank,
+    openingPayable,
     recordPayment,
+    recordSupplierPayment,
     recordExpense,
     recordLedgerAdjustment,
     processInvoiceReturn,
     addCustomer,
   } = useErpStore();
 
-  const [ledgerTab, setLedgerTab] = useState<'flow' | 'receivables'>(
+  const [ledgerTab, setLedgerTab] = useState<'flow' | 'receivables' | 'payables'>(
     initialPartyId !== 'ALL' ? 'receivables' : 'flow'
   );
   const [selectedPartyId, setSelectedPartyId] = useState<string>(initialPartyId);
+  const [selectedSupplierId, setSelectedSupplierId] = useState<string>('ALL');
   const [flowPreset, setFlowPreset] = useState<'all' | 'today' | '7d' | 'month' | 'custom'>('all');
   const [flowFromDate, setFlowFromDate] = useState<string>('');
   const [flowToDate, setFlowToDate] = useState<string>('');
   const [khataFromDate, setKhataFromDate] = useState<string>('');
   const [khataToDate, setKhataToDate] = useState<string>('');
+  const [supFromDate, setSupFromDate] = useState<string>('');
+  const [supToDate, setSupToDate] = useState<string>('');
   const [expMethod, setExpMethod] = useState<'Cash' | 'Bank'>('Bank');
   const [adjType, setAdjType] = useState<'' | 'Loan' | 'Cash Reversal'>('');
   const [adjMethod, setAdjMethod] = useState<'' | 'Cash' | 'Bank'>('');
@@ -91,7 +107,13 @@ export const LedgerView: React.FC<{
   const [newCustName, setNewCustName] = useState('');
   const [newCustCity, setNewCustCity] = useState('');
   const [newCustPhone, setNewCustPhone] = useState('');
-  const [newCustOpening, setNewCustOpening] = useState('0');
+  const [newCustOpening, setNewCustOpening] = useState('');
+
+  const [supPayId, setSupPayId] = useState('');
+  const [supPayAmount, setSupPayAmount] = useState('');
+  const [supPayMethod, setSupPayMethod] = useState<'' | 'Cash' | 'Bank'>('');
+  const [supPayDate, setSupPayDate] = useState(() => getKarachiTodayIso());
+  const [supPayNote, setSupPayNote] = useState('');
 
   const drawer = useMemo(
     () => computeCashDrawerSummary(openingCash, openingBank, ledgerEntries, expenses),
@@ -129,6 +151,20 @@ export const LedgerView: React.FC<{
     });
   }, [allCashFlowTx, effectiveFlowRange]);
 
+  const cashFlowPeriodTotals = useMemo(
+    () =>
+      filteredCashFlowTx.reduce(
+        (acc, tx) => ({
+          cashIn: acc.cashIn + tx.cashIn,
+          cashOut: acc.cashOut + tx.cashOut,
+          bankIn: acc.bankIn + tx.bankIn,
+          bankOut: acc.bankOut + tx.bankOut,
+        }),
+        { cashIn: 0, cashOut: 0, bankIn: 0, bankOut: 0 }
+      ),
+    [filteredCashFlowTx]
+  );
+
   const selectedCustomer = useMemo(
     () =>
       ledgerTab === 'receivables' && selectedPartyId !== 'ALL'
@@ -153,11 +189,66 @@ export const LedgerView: React.FC<{
   const totalReceivable = balances.reduce((s, b) => s + b.netReceivable, 0);
   const totalAdvance = balances.reduce((s, b) => s + b.advanceCredit, 0);
 
+  const supplierBalances = useMemo(
+    () => suppliers.map((s) => ({ supplier: s, ...computeSupplierBalance(s, ledgerEntries) })),
+    [suppliers, ledgerEntries]
+  );
+
+  const totalSupplierPayable = useMemo(() => {
+    const partyPayables = supplierBalances.reduce((sum, b) => sum + b.netPayable, 0);
+    return suppliers.length > 0 ? partyPayables : openingPayable;
+  }, [supplierBalances, suppliers.length, openingPayable]);
+
+  const selectedSupplier = useMemo(
+    () =>
+      ledgerTab === 'payables' && selectedSupplierId !== 'ALL'
+        ? suppliers.find((s) => s.id === selectedSupplierId) ?? null
+        : null,
+    [ledgerTab, selectedSupplierId, suppliers]
+  );
+
+  const supplierStatement = useMemo(() => {
+    if (!selectedSupplier) return null;
+    return computeSupplierRunningStatement(selectedSupplier, ledgerEntries, {
+      startDate: supFromDate || undefined,
+      endDate: supToDate || undefined,
+    });
+  }, [selectedSupplier, ledgerEntries, supFromDate, supToDate]);
+
+  const customerSelectOptions = useMemo(
+    () =>
+      customers
+        .filter((c) => !c.isWalking)
+        .map((c) => ({ value: c.id, label: `${c.name} (${c.city})`, sub: c.phone })),
+    [customers]
+  );
+
+  const allCustomerSelectOptions = useMemo(
+    () => customers.map((c) => ({ value: c.id, label: `${c.name} (${c.city})`, sub: c.phone })),
+    [customers]
+  );
+
+  const supplierSelectOptions = useMemo(
+    () => suppliers.map((s) => ({ value: s.id, label: `${s.vendorName} (${s.city})`, sub: s.phone })),
+    [suppliers]
+  );
+
+  const resolveInvoiceId = (ref?: string): string | null => {
+    if (!ref) return null;
+    const match = invoices.find((inv) => inv.id === ref);
+    return match?.id ?? null;
+  };
+
   const visibleEntries = useMemo(() => {
+    if (ledgerTab === 'payables') {
+      return selectedSupplierId === 'ALL'
+        ? ledgerEntries.filter((e) => e.partyType === 'Supplier')
+        : ledgerEntries.filter((e) => e.partyId === selectedSupplierId);
+    }
     return selectedPartyId === 'ALL'
       ? ledgerEntries.filter((e) => e.partyType !== 'Supplier')
       : ledgerEntries.filter((e) => e.partyId === selectedPartyId);
-  }, [ledgerEntries, selectedPartyId]);
+  }, [ledgerEntries, ledgerTab, selectedPartyId, selectedSupplierId]);
 
   const ledgerColumns = useMemo<ErpColumnDef<LedgerEntry>[]>(
     () => [
@@ -232,13 +323,35 @@ export const LedgerView: React.FC<{
 
   const handleAddCustomer = (e: React.FormEvent) => {
     e.preventDefault();
-    const res = addCustomer(newCustName, newCustCity, Number(newCustOpening), newCustPhone);
+    const res = addCustomer(newCustName, newCustCity, Number(newCustOpening) || 0, newCustPhone);
     if (res.ok) {
       onShowToast(res.message);
       setNewCustName('');
       setNewCustCity('');
       setNewCustPhone('');
-      setNewCustOpening('0');
+      setNewCustOpening('');
+    } else {
+      onShowToast(res.error);
+    }
+  };
+
+  const handleSupplierPayment = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!supPayId || !supPayMethod || !supPayAmount) {
+      onShowToast('Select supplier, payment channel, and amount first.');
+      return;
+    }
+    const res = recordSupplierPayment({
+      supplierId: supPayId,
+      amount: Number(supPayAmount),
+      method: supPayMethod,
+      date: supPayDate,
+      note: supPayNote,
+    });
+    if (res.ok) {
+      onShowToast(res.message);
+      setSupPayAmount('');
+      setSupPayNote('');
     } else {
       onShowToast(res.error);
     }
@@ -343,23 +456,34 @@ export const LedgerView: React.FC<{
           items={[
             { id: 'flow', label: 'Cash Flow Statement' },
             { id: 'receivables', label: 'Customer Khata', badge: customers.length },
+            { id: 'payables', label: 'Supplier Khata', badge: suppliers.length },
           ]}
         />
 
         {onOpenQuickModal && (
-          <button
-            type="button"
-            onClick={() => onOpenQuickModal('customer')}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--brand-navy)] text-white text-[11.5px] font-semibold cursor-pointer btn-press shadow-xs"
-          >
-            <UserPlus size={13} weight="bold" />
-            <span>+ Add Customer</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => onOpenQuickModal('customer')}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--brand-crimson)] text-white text-[11.5px] font-semibold cursor-pointer btn-press shadow-xs"
+            >
+              <UserPlus size={13} weight="bold" />
+              <span>+ Add Customer</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenQuickModal('supplier')}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--brand-navy)] text-white text-[11.5px] font-semibold cursor-pointer btn-press shadow-xs"
+            >
+              <Plus size={13} weight="bold" />
+              <span>+ Add Supplier</span>
+            </button>
+          </div>
         )}
       </div>
 
-      {/* 3 Unambiguous Financial Clarity Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      {/* 4 Unambiguous Financial Clarity Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <article className="cadra-kpi-hero p-5">
           <div className="inline-flex items-center gap-1.5 text-[12px] text-[var(--text-kpi-hero-muted)]">
             <Coins size={14} /> Cash in Drawer Now
@@ -392,6 +516,16 @@ export const LedgerView: React.FC<{
           </div>
           <div className="text-[11px] text-[var(--text-muted)] mt-1 tabular-nums">
             Advances held: Rs {totalAdvance.toLocaleString()}
+          </div>
+        </article>
+
+        <article className="cadra-card p-5">
+          <div className="text-[12px] text-[var(--text-secondary)]">You Owe Suppliers</div>
+          <div className="text-[26px] font-semibold tracking-[-0.03em] text-[var(--brand-crimson)] tabular-nums mt-1.5">
+            Rs {totalSupplierPayable.toLocaleString()}
+          </div>
+          <div className="text-[11px] text-[var(--text-muted)] mt-1 tabular-nums">
+            {suppliers.length} supplier account{suppliers.length === 1 ? '' : 's'}
           </div>
         </article>
       </div>
@@ -481,6 +615,33 @@ export const LedgerView: React.FC<{
                 </div>
               )}
             </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1 text-[11.5px] tabular-nums">
+              <div className="rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] px-3 py-2">
+                <div className="text-[10px] uppercase tracking-[0.04em] text-[var(--text-muted)]">Period Cash In</div>
+                <div className="text-[14px] font-bold text-[var(--accent-emerald)] mt-0.5">
+                  +Rs {cashFlowPeriodTotals.cashIn.toLocaleString()}
+                </div>
+              </div>
+              <div className="rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] px-3 py-2">
+                <div className="text-[10px] uppercase tracking-[0.04em] text-[var(--text-muted)]">Period Cash Out</div>
+                <div className="text-[14px] font-bold text-[var(--brand-crimson)] mt-0.5">
+                  −Rs {cashFlowPeriodTotals.cashOut.toLocaleString()}
+                </div>
+              </div>
+              <div className="rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] px-3 py-2">
+                <div className="text-[10px] uppercase tracking-[0.04em] text-[var(--text-muted)]">Period Bank In</div>
+                <div className="text-[14px] font-bold text-[var(--accent-emerald)] mt-0.5">
+                  +Rs {cashFlowPeriodTotals.bankIn.toLocaleString()}
+                </div>
+              </div>
+              <div className="rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] px-3 py-2">
+                <div className="text-[10px] uppercase tracking-[0.04em] text-[var(--text-muted)]">Period Bank Out</div>
+                <div className="text-[14px] font-bold text-[var(--brand-crimson)] mt-0.5">
+                  −Rs {cashFlowPeriodTotals.bankOut.toLocaleString()}
+                </div>
+              </div>
+            </div>
           </section>
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
@@ -506,11 +667,23 @@ export const LedgerView: React.FC<{
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--border-subtle)] tabular-nums">
-                  {[...filteredCashFlowTx].reverse().map((tx) => (
+                  {[...filteredCashFlowTx].reverse().map((tx) => {
+                    const invId = resolveInvoiceId(tx.refLabel);
+                    return (
                     <tr key={tx.id}>
                       <td className="py-2 pr-2.5 text-[var(--text-muted)] whitespace-nowrap">{tx.date}</td>
                       <td className="py-2 pr-2.5 font-mono text-[10.5px] text-[var(--text-secondary)] whitespace-nowrap">
-                        {tx.refLabel}
+                        {invId && onOpenInvoice ? (
+                          <button
+                            type="button"
+                            onClick={() => onOpenInvoice(invId)}
+                            className="text-[var(--brand-crimson)] font-semibold hover:underline cursor-pointer"
+                          >
+                            {tx.refLabel}
+                          </button>
+                        ) : (
+                          tx.refLabel
+                        )}
                       </td>
                       <td className="py-2 pr-2.5">
                         <div className="font-semibold text-[var(--text-primary)]">{tx.partyOrTitle}</div>
@@ -540,7 +713,8 @@ export const LedgerView: React.FC<{
                         Rs {tx.runningBank.toLocaleString()}
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                   {filteredCashFlowTx.length === 0 && (
                     <tr>
                       <td colSpan={10} className="py-6 text-center text-[var(--text-muted)]">
@@ -810,20 +984,15 @@ export const LedgerView: React.FC<{
                   );
                 })()}
                 <div className="grid grid-cols-2 gap-2.5">
-                  <select
-                    required
-                    value={payCustomerId}
-                    onChange={(e) => setPayCustomerId(e.target.value)}
-                    aria-label="Payment customer"
-                    className="col-span-2 w-full min-w-0 px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
-                  >
-                    <option value="">-- Select Customer --</option>
-                    {customers.filter((c) => !c.isWalking).map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name} ({c.city})
-                      </option>
-                    ))}
-                  </select>
+                  <div className="col-span-2 min-w-0">
+                    <SearchableSelect
+                      options={customerSelectOptions}
+                      value={payCustomerId}
+                      onChange={setPayCustomerId}
+                      placeholder="-- Select Customer --"
+                      ariaLabel="Payment customer"
+                    />
+                  </div>
                   <input
                     type="number"
                     min={1}
@@ -880,20 +1049,15 @@ export const LedgerView: React.FC<{
                 ) : khataActionMode === 'return' ? (
                   <form onSubmit={handleStandaloneReturn} className="space-y-2.5">
                     <div className="grid grid-cols-2 gap-2">
-                      <select
-                        required
-                        value={payCustomerId}
-                        onChange={(e) => setPayCustomerId(e.target.value)}
-                        aria-label="Return customer"
-                        className="col-span-2 w-full min-w-0 px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
-                      >
-                        <option value="">-- Select Party or Walk-In Customer --</option>
-                        {customers.map((c) => (
-                          <option key={c.id} value={c.id}>
-                            {c.name} ({c.city})
-                          </option>
-                        ))}
-                      </select>
+                      <div className="col-span-2 min-w-0">
+                        <SearchableSelect
+                          options={allCustomerSelectOptions}
+                          value={payCustomerId}
+                          onChange={setPayCustomerId}
+                          placeholder="-- Select Party or Walk-In Customer --"
+                          ariaLabel="Return customer"
+                        />
+                      </div>
                       {selectedReturnCustomer?.isWalking && (
                         <input
                           type="text"
@@ -1017,20 +1181,15 @@ export const LedgerView: React.FC<{
                 ) : (
                   <form onSubmit={handleLedgerAdjustment} className="space-y-3">
                     <div className="grid grid-cols-2 gap-2.5">
-                      <select
-                        required
-                        value={payCustomerId}
-                        onChange={(e) => setPayCustomerId(e.target.value)}
-                        aria-label="Adjustment customer"
-                        className="col-span-2 w-full min-w-0 px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
-                      >
-                        <option value="">-- Select Customer --</option>
-                        {customers.filter((c) => !c.isWalking).map((c) => (
-                          <option key={c.id} value={c.id}>
-                            {c.name} ({c.city})
-                          </option>
-                        ))}
-                      </select>
+                      <div className="col-span-2 min-w-0">
+                        <SearchableSelect
+                          options={customerSelectOptions}
+                          value={payCustomerId}
+                          onChange={setPayCustomerId}
+                          placeholder="-- Select Customer --"
+                          ariaLabel="Adjustment customer"
+                        />
+                      </div>
                       <select
                         required
                         value={adjType}
@@ -1136,7 +1295,119 @@ export const LedgerView: React.FC<{
                 </button>
               </form>
             </>
-          ) : null}
+          ) : (
+            <>
+              <section className="cadra-card p-5">
+                <h3 className="maxim-bar text-[14px] font-bold text-[var(--text-primary)] mb-3">
+                  Supplier Accounts ({suppliers.length})
+                </h3>
+                <div className="divide-y divide-[var(--border-subtle)] text-[12px]">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedSupplierId('ALL')}
+                    className={`w-full py-2 px-2 -mx-2 rounded-lg text-left flex justify-between cursor-pointer ${
+                      selectedSupplierId === 'ALL' ? 'bg-[var(--bg-surface-subtle)] font-semibold' : ''
+                    }`}
+                  >
+                    <span>All Supplier Accounts</span>
+                    <span className="tabular-nums">Rs {totalSupplierPayable.toLocaleString()}</span>
+                  </button>
+                  {supplierBalances.map((b) => (
+                    <div
+                      key={b.supplier.id}
+                      className={`py-2 px-2 -mx-2 rounded-lg flex items-center justify-between gap-2 ${
+                        selectedSupplierId === b.supplier.id ? 'bg-[var(--bg-surface-subtle)]' : ''
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedSupplierId(b.supplier.id);
+                          setSupPayId(b.supplier.id);
+                        }}
+                        className="flex-1 text-left cursor-pointer"
+                      >
+                        <div className="font-semibold text-[var(--text-primary)]">{b.supplier.vendorName}</div>
+                        <div className="text-[10.5px] text-[var(--text-muted)]">
+                          {b.supplier.city} · Billed Rs {b.totalBilled.toLocaleString()} · Paid Rs {b.totalPaid.toLocaleString()}
+                        </div>
+                      </button>
+                      <span
+                        className={`font-semibold tabular-nums ${
+                          b.netPayable > 0 ? 'text-[var(--brand-crimson)]' : 'text-[var(--accent-emerald)]'
+                        }`}
+                      >
+                        Rs {b.netPayable.toLocaleString()}
+                      </span>
+                    </div>
+                  ))}
+                  {suppliers.length === 0 && (
+                    <div className="py-4 text-center text-[var(--text-muted)]">
+                      No suppliers added yet. Click + Add Supplier above.
+                    </div>
+                  )}
+                </div>
+              </section>
+
+              <form onSubmit={handleSupplierPayment} className="cadra-card p-5 space-y-3 text-[12px]">
+                <div className="inline-flex items-center gap-2 text-[13.5px] font-bold maxim-bar text-[var(--text-primary)]">
+                  <Coins size={15} />
+                  <span>Record Supplier Payment</span>
+                </div>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div className="col-span-2 min-w-0">
+                    <SearchableSelect
+                      options={supplierSelectOptions}
+                      value={supPayId}
+                      onChange={setSupPayId}
+                      placeholder="-- Select Supplier --"
+                      ariaLabel="Supplier for payment"
+                    />
+                  </div>
+                  <input
+                    type="number"
+                    min={1}
+                    required
+                    value={supPayAmount}
+                    onChange={(e) => setSupPayAmount(e.target.value)}
+                    placeholder="Amount (Rs)"
+                    aria-label="Supplier payment amount"
+                    className="w-full min-w-0 px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] tabular-nums"
+                  />
+                  <select
+                    required
+                    value={supPayMethod}
+                    onChange={(e) => setSupPayMethod(e.target.value as '' | 'Cash' | 'Bank')}
+                    aria-label="Supplier payment channel"
+                    className="w-full min-w-0 px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+                  >
+                    <option value="">-- Channel --</option>
+                    <option value="Cash">Cash (Drawer)</option>
+                    <option value="Bank">Bank Transfer</option>
+                  </select>
+                  <DatePickerInput
+                    value={supPayDate}
+                    onChange={setSupPayDate}
+                    ariaLabel="Supplier payment date"
+                  />
+                  <input
+                    type="text"
+                    value={supPayNote}
+                    onChange={(e) => setSupPayNote(e.target.value)}
+                    placeholder="Note (e.g. IBFT / slip #)"
+                    aria-label="Supplier payment note"
+                    className="w-full min-w-0 px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  className="w-full py-2 rounded-full bg-[var(--brand-crimson)] hover:bg-[var(--brand-crimson-hover)] text-white text-[12px] font-semibold cursor-pointer btn-press shadow-xs"
+                >
+                  Pay Supplier &amp; Update Khata
+                </button>
+              </form>
+            </>
+          )}
         </div>
 
         {/* Right: Ledger Journal / Party Running Statement */}
@@ -1145,34 +1416,218 @@ export const LedgerView: React.FC<{
             <div className="inline-flex items-center gap-2 text-[14px] font-bold maxim-bar text-[var(--text-primary)]">
               <BookOpen size={16} />
               <span>
-                {selectedCustomer
+                {ledgerTab === 'payables'
+                  ? selectedSupplier
+                    ? `${selectedSupplier.vendorName} — Supplier Khata Statement`
+                    : 'Supplier Payable Statement'
+                  : selectedCustomer
                   ? `${selectedCustomer.name} — Party Khata Statement`
                   : 'Auto-Ledger Statement'}{' '}
-                ({partyStatement ? partyStatement.rows.length : visibleEntries.length} entries)
+                ({ledgerTab === 'payables' && supplierStatement
+                  ? supplierStatement.rows.length
+                  : partyStatement
+                  ? partyStatement.rows.length
+                  : visibleEntries.length} entries)
               </span>
             </div>
 
-            {selectedCustomer && partyStatement && (
-              <button
-                type="button"
-                onClick={() => {
-                  void exportPartyLedgerPdf({
-                    customer: selectedCustomer,
-                    statement: partyStatement,
-                    startDate: khataFromDate || undefined,
-                    endDate: khataToDate || undefined,
-                  });
-                  onShowToast(`Downloaded Khata PDF for ${selectedCustomer.name}`);
-                }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--brand-crimson)] text-white text-[11px] font-semibold cursor-pointer btn-press"
-              >
-                <FilePdf size={14} weight="bold" />
-                <span>Share / Download Khata PDF</span>
-              </button>
+            {ledgerTab === 'receivables' && selectedCustomer && partyStatement && (
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    void sharePartyLedgerPdf({
+                      customer: selectedCustomer,
+                      statement: partyStatement,
+                      startDate: khataFromDate || undefined,
+                      endDate: khataToDate || undefined,
+                    }).then((mode) =>
+                      onShowToast(
+                        mode === 'shared'
+                          ? `Shared Khata PDF for ${selectedCustomer.name}`
+                          : `Opened WhatsApp summary for ${selectedCustomer.name}`
+                      )
+                    );
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#128C7E] text-white text-[11px] font-semibold cursor-pointer btn-press"
+                >
+                  <ShareNetwork size={14} weight="bold" />
+                  <span>Share PDF</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void exportPartyLedgerPdf({
+                      customer: selectedCustomer,
+                      statement: partyStatement,
+                      startDate: khataFromDate || undefined,
+                      endDate: khataToDate || undefined,
+                    });
+                    onShowToast(`Downloaded Khata PDF for ${selectedCustomer.name}`);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--brand-crimson)] text-white text-[11px] font-semibold cursor-pointer btn-press"
+                >
+                  <FilePdf size={14} weight="bold" />
+                  <span>Download PDF</span>
+                </button>
+              </div>
+            )}
+
+            {ledgerTab === 'payables' && selectedSupplier && supplierStatement && (
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    void shareSupplierLedgerPdf({
+                      supplier: selectedSupplier,
+                      statement: supplierStatement,
+                      startDate: supFromDate || undefined,
+                      endDate: supToDate || undefined,
+                    }).then((mode) =>
+                      onShowToast(
+                        mode === 'shared'
+                          ? `Shared Supplier Khata PDF for ${selectedSupplier.vendorName}`
+                          : `Opened WhatsApp summary for ${selectedSupplier.vendorName}`
+                      )
+                    );
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#128C7E] text-white text-[11px] font-semibold cursor-pointer btn-press"
+                >
+                  <ShareNetwork size={14} weight="bold" />
+                  <span>Share PDF</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void exportSupplierLedgerPdf({
+                      supplier: selectedSupplier,
+                      statement: supplierStatement,
+                      startDate: supFromDate || undefined,
+                      endDate: supToDate || undefined,
+                    });
+                    onShowToast(`Downloaded Supplier Khata PDF for ${selectedSupplier.vendorName}`);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--brand-crimson)] text-white text-[11px] font-semibold cursor-pointer btn-press"
+                >
+                  <FilePdf size={14} weight="bold" />
+                  <span>Download PDF</span>
+                </button>
+              </div>
             )}
           </div>
 
-          {selectedCustomer && partyStatement ? (
+          {ledgerTab === 'payables' && selectedSupplier && supplierStatement ? (
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center gap-2 text-[11.5px]">
+                <span className="text-[var(--text-muted)] font-medium">Filter Range:</span>
+                <DatePickerInput
+                  value={supFromDate}
+                  onChange={setSupFromDate}
+                  placeholder="From YYYY-MM-DD"
+                  allowClear
+                  ariaLabel="Supplier khata from date"
+                  className="w-36"
+                />
+                <span className="text-[var(--text-muted)]">to</span>
+                <DatePickerInput
+                  value={supToDate}
+                  onChange={setSupToDate}
+                  placeholder="To YYYY-MM-DD"
+                  allowClear
+                  ariaLabel="Supplier khata to date"
+                  className="w-36"
+                />
+                {(supFromDate || supToDate) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSupFromDate('');
+                      setSupToDate('');
+                    }}
+                    className="text-[11px] font-semibold text-[var(--brand-crimson)] hover:underline cursor-pointer"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-[11.5px]">
+                  <thead>
+                    <tr className="border-b border-[var(--border-subtle)] text-[10px] font-semibold uppercase tracking-[0.05em] text-[var(--text-muted)]">
+                      <th className="py-2 pr-2.5">Date</th>
+                      <th className="py-2 pr-2.5">Details</th>
+                      <th className="py-2 pr-2.5">Ref No.</th>
+                      <th className="py-2 pr-2.5">V. No.</th>
+                      <th className="py-2 pr-2.5 text-right">Paid (Dr)</th>
+                      <th className="py-2 pr-2.5 text-right">Billed (Cr)</th>
+                      <th className="py-2 text-right">Payable</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--border-subtle)] tabular-nums">
+                    <tr className="bg-[var(--bg-surface-subtle)]/60">
+                      <td className="py-2 pr-2.5 text-[var(--text-muted)]">{supFromDate || 'Opening'}</td>
+                      <td className="py-2 pr-2.5 font-semibold text-[var(--text-secondary)]" colSpan={3}>
+                        Opening Payable Brought Forward
+                      </td>
+                      <td className="py-2 pr-2.5 text-right">—</td>
+                      <td className="py-2 pr-2.5 text-right">—</td>
+                      <td className="py-2 text-right font-bold text-[var(--text-primary)]">
+                        Rs {supplierStatement.openingBeforeRange.toLocaleString()}
+                      </td>
+                    </tr>
+                    {supplierStatement.rows.map((r) => (
+                      <tr key={r.entry.id}>
+                        <td className="py-2 pr-2.5 text-[var(--text-muted)] whitespace-nowrap">{r.entry.date}</td>
+                        <td className="py-2 pr-2.5">
+                          <div className="font-semibold text-[var(--text-primary)]">
+                            {r.entry.entryType} ({r.entry.method})
+                          </div>
+                          <div className="text-[10.5px] text-[var(--text-muted)]">{r.entry.note}</div>
+                        </td>
+                        <td className="py-2 pr-2.5 font-mono text-[10.5px] text-[var(--text-secondary)]">
+                          {r.refNo}
+                        </td>
+                        <td className="py-2 pr-2.5 font-mono text-[10.5px] text-[var(--text-muted)]">
+                          {r.voucherNo}
+                        </td>
+                        <td className="py-2 pr-2.5 text-right font-semibold text-[var(--accent-emerald)]">
+                          {r.entry.debit > 0 ? `Rs ${r.entry.debit.toLocaleString()}` : '—'}
+                        </td>
+                        <td className="py-2 pr-2.5 text-right font-medium text-[var(--text-primary)]">
+                          {r.entry.credit > 0 ? `Rs ${r.entry.credit.toLocaleString()}` : '—'}
+                        </td>
+                        <td className="py-2 text-right font-bold text-[var(--brand-crimson)]">
+                          Rs {r.runningBalance.toLocaleString()}
+                        </td>
+                      </tr>
+                    ))}
+                    {supplierStatement.rows.length === 0 && (
+                      <tr>
+                        <td colSpan={7} className="py-6 text-center text-[var(--text-muted)]">
+                          No supplier entries in the selected date range.
+                        </td>
+                      </tr>
+                    )}
+                    <tr className="border-t-2 border-[var(--border-strong)] bg-[var(--bg-surface-subtle)] font-bold">
+                      <td className="py-2.5 pr-2.5" colSpan={4}>
+                        Closing Totals
+                      </td>
+                      <td className="py-2.5 pr-2.5 text-right text-[var(--accent-emerald)]">
+                        Rs {supplierStatement.totalDebit.toLocaleString()}
+                      </td>
+                      <td className="py-2.5 pr-2.5 text-right">
+                        Rs {supplierStatement.totalCredit.toLocaleString()}
+                      </td>
+                      <td className="py-2.5 text-right text-[var(--brand-crimson)]">
+                        Rs {supplierStatement.closingBalance.toLocaleString()}
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ) : ledgerTab === 'receivables' && selectedCustomer && partyStatement ? (
             <div className="space-y-3">
               <div className="flex flex-wrap items-center gap-2 text-[11.5px]">
                 <span className="text-[var(--text-muted)] font-medium">Filter Range:</span>
@@ -1242,7 +1697,20 @@ export const LedgerView: React.FC<{
                           <div className="text-[10.5px] text-[var(--text-muted)]">{r.entry.note}</div>
                         </td>
                         <td className="py-2 pr-2.5 font-mono text-[10.5px] text-[var(--text-secondary)]">
-                          {r.refNo}
+                          {(() => {
+                            const invId = resolveInvoiceId(r.refNo);
+                            return invId && onOpenInvoice ? (
+                              <button
+                                type="button"
+                                onClick={() => onOpenInvoice(invId)}
+                                className="text-[var(--brand-crimson)] font-semibold hover:underline cursor-pointer"
+                              >
+                                {r.refNo}
+                              </button>
+                            ) : (
+                              r.refNo
+                            );
+                          })()}
                         </td>
                         <td className="py-2 pr-2.5 font-mono text-[10.5px] text-[var(--text-muted)]">
                           {r.voucherNo}

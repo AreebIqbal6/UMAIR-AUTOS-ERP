@@ -23,6 +23,8 @@ import {
   computeCustomerBalance,
   computeDailyReceivables,
   computePartyRunningStatement,
+  computeSupplierBalance,
+  computeSupplierRunningStatement,
 } from './ledger';
 import {
   computeBrandProfitAnalysis,
@@ -36,6 +38,7 @@ import {
 } from './analytics';
 import {
   BrandMeta,
+  canApproveDevices,
   canEditRecords,
   canSeeModule,
   canSeeProfit,
@@ -44,6 +47,7 @@ import {
   DecideDeviceSchema,
   ExpenseRecord,
   Invoice,
+  isMainAdmin,
   LedgerEntry,
   OpeningBalanceSchema,
   OpeningStockUpdateSchema,
@@ -1077,11 +1081,14 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
     const targetSku = useErpStore.getState().products[0];
     const origSell = targetSku.sellPrice;
 
-    // Switch to Accountant (non-edit profile)
+    // Switch to Accountant (non-edit profile); ADMIN 2 can edit records but only ADMIN 1 can approve devices
     store.setOperatorRole('accountant');
     expect(canEditRecords('accountant')).toBe(false);
-    expect(canEditRecords('admin_2')).toBe(false);
+    expect(canEditRecords('admin_2')).toBe(true);
+    expect(canApproveDevices('admin_2')).toBe(false);
+    expect(isMainAdmin('admin_2')).toBe(false);
     expect(canEditRecords('admin_1')).toBe(true);
+    expect(canApproveDevices('admin_1')).toBe(true);
 
     // Direct price edits blocked for Accountant & ADMIN 2
     expect(
@@ -1294,7 +1301,7 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
     const initialCash = useErpStore.getState().openingCash;
     store.addBrand({ name: 'LockSentinelBrand', finTypes: ['ZigZag'], minRows: 2, maxRows: 8 });
 
-    useErpStore.getState().setOperatorRole('admin_2');
+    useErpStore.getState().setOperatorRole('accountant');
     expect(
       useErpStore.getState().updateOpeningBalances({
         openingCash: 1,
@@ -1670,7 +1677,7 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
     }
 
     // 2. Every mutation kind maps to an /api/erp/* endpoint
-    expect(Object.keys(KIND_ENDPOINT_MAP).length).toBe(22);
+    expect(Object.keys(KIND_ENDPOINT_MAP).length).toBe(24);
     for (const endpoint of Object.values(KIND_ENDPOINT_MAP)) {
       expect(endpoint.startsWith('/api/erp/')).toBe(true);
     }
@@ -1956,5 +1963,155 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
     });
     expect(imgLimitRes.status).not.toBe(413);
     expect([401, 503]).toContain(imgLimitRes.status);
+  });
+
+  it('supports Supplier Khata lifecycle, direct invoiceId payment settlement, and finType auto-named SKUs', () => {
+    const store = useErpStore.getState();
+    store.resetDemoData();
+    store.setOperatorRole('admin_1');
+
+    // 1. Add Supplier -> Receive Batch bills supplier -> Statement -> Supplier Payment reduces payable
+    const supRes = store.addSupplier({
+      vendorName: 'Karachi Brass Works',
+      phone: '0300-1112233',
+      city: 'Karachi',
+      openingPayable: 10000,
+    });
+    expect(supRes.ok).toBe(true);
+    const createdSup = useErpStore
+      .getState()
+      .suppliers.find((s) => s.vendorName === 'Karachi Brass Works')!;
+    expect(createdSup).toBeDefined();
+
+    const prod = useErpStore.getState().products[0];
+    const batchRes = useErpStore.getState().receiveBatchInvoice({
+      supplierId: createdSup.id,
+      supplierName: createdSup.vendorName,
+      godam: '1FA',
+      date: '2026-12-20',
+      referenceNo: 'DC-900',
+      lines: [{ productId: prod.id, qty: 2, unitCost: 20000 }],
+    });
+    expect(batchRes.ok).toBe(true);
+
+    const balAfterBill = computeSupplierBalance(createdSup, useErpStore.getState().ledgerEntries);
+    expect(balAfterBill.totalBilled).toBe(50000);
+    expect(balAfterBill.netPayable).toBe(50000);
+
+    const stmt = computeSupplierRunningStatement(createdSup, useErpStore.getState().ledgerEntries);
+    expect(stmt.rows.some((r) => r.entry.entryType === 'Bill' && r.entry.credit === 40000)).toBe(true);
+
+    const paySupRes = useErpStore.getState().recordSupplierPayment({
+      supplierId: createdSup.id,
+      amount: 15000,
+      method: 'Bank',
+      date: '2026-12-20',
+      note: 'IBFT partial settle',
+    });
+    expect(paySupRes.ok).toBe(true);
+    const balAfterPay = computeSupplierBalance(createdSup, useErpStore.getState().ledgerEntries);
+    expect(balAfterPay.netPayable).toBe(35000);
+
+    // 2. Direct recordPayment with invoiceId settles credit customer (with opening balance) & named walk-in
+    const custRes = useErpStore.getState().addCustomer('Al-Madina Motors', 'Karachi', 25000, '0321-0009999');
+    expect(custRes.ok).toBe(true);
+    const creditCust = useErpStore
+      .getState()
+      .customers.find((c) => c.name === 'Al-Madina Motors')!;
+    const sellProd = useErpStore
+      .getState()
+      .products.find((p) => Object.values(p.stockByGodam).some((q) => q >= 2))!;
+    const wh = pickBestGodam(sellProd, useErpStore.getState().warehouses);
+
+    const creditInvRes = useErpStore.getState().createInvoice({
+      customerId: creditCust.id,
+      paymentMethod: 'Credit',
+      paidAmount: 0,
+      date: '2026-12-20',
+      dueDate: '2026-12-25',
+      lines: [
+        {
+          productId: sellProd.id,
+          godam: wh,
+          unitMode: 'pc',
+          qty: 1,
+          weightKg: sellProd.kgPerPc,
+          sellRate: 30000,
+        },
+      ],
+    });
+    expect(creditInvRes.ok).toBe(true);
+    const creditInv = useErpStore.getState().invoices[0];
+    const settleCredit = useErpStore.getState().recordPayment({
+      customerId: creditCust.id,
+      invoiceId: creditInv.id,
+      amount: 30000,
+      method: 'Cash',
+      entryType: 'Payment',
+      date: '2026-12-20',
+      note: `Settled ${creditInv.id}`,
+    });
+    expect(settleCredit.ok).toBe(true);
+
+    const walkInCust = useErpStore.getState().customers.find((c) => c.isWalking)!;
+    const walkInInvRes = useErpStore.getState().createInvoice({
+      customerId: walkInCust.id,
+      walkInName: 'Tariq Auto Store',
+      paymentMethod: 'Credit',
+      paidAmount: 0,
+      date: '2026-12-20',
+      dueDate: '2026-12-20',
+      lines: [
+        {
+          productId: sellProd.id,
+          godam: wh,
+          unitMode: 'pc',
+          qty: 1,
+          weightKg: sellProd.kgPerPc,
+          sellRate: 28000,
+        },
+      ],
+    });
+    expect(walkInInvRes.ok).toBe(true);
+    const walkInInv = useErpStore.getState().invoices[0];
+    const settleWalkIn = useErpStore.getState().recordPayment({
+      customerId: walkInCust.id,
+      invoiceId: walkInInv.id,
+      amount: 28000,
+      method: 'Cash',
+      entryType: 'Payment',
+      date: '2026-12-20',
+      note: `Settled ${walkInInv.id}`,
+    });
+    expect(settleWalkIn.ok).toBe(true);
+
+    const aging = computeInvoiceAgingSummary({
+      invoices: useErpStore.getState().invoices,
+      customers: useErpStore.getState().customers,
+      ledgerEntries: useErpStore.getState().ledgerEntries,
+      referenceDate: '2026-12-20',
+    });
+    expect(aging.invoiceStatuses[creditInv.id].balanceDue).toBe(0);
+    expect(aging.invoiceStatuses[creditInv.id].status).toBe('paid');
+    expect(aging.invoiceStatuses[walkInInv.id].balanceDue).toBe(0);
+    expect(aging.invoiceStatuses[walkInInv.id].status).toBe('paid');
+
+    // 3. addProduct with finType & omitted name auto-composes name and preserves finType
+    const addProdRes = useErpStore.getState().addProduct({
+      sku: 'KI-3125',
+      brand: 'King',
+      size: '31*25',
+      rows: '5',
+      finType: 'ZigZag',
+      avgCost: 34000,
+      sellPrice: 38000,
+      initialGodam: '1FA',
+      initialQty: 3,
+    });
+    expect(addProdRes.ok).toBe(true);
+    const createdProd = useErpStore.getState().products.find((p) => p.sku === 'KI-3125')!;
+    expect(createdProd).toBeDefined();
+    expect(createdProd.finType).toBe('ZigZag');
+    expect(createdProd.name).toContain('31*25');
   });
 });

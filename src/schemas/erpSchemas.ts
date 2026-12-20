@@ -83,7 +83,7 @@ export const DEFAULT_PROFILE_VISIBILITY: Record<
       ledgers: true,
       cash: true,
       reporting: true,
-      setup: false,
+      setup: true,
     },
     viewProfitAndCost: true,
   },
@@ -95,7 +95,7 @@ export const DEFAULT_PROFILE_VISIBILITY: Record<
       ledgers: true,
       cash: true,
       reporting: true,
-      setup: false,
+      setup: true,
     },
     viewProfitAndCost: true,
   },
@@ -106,7 +106,7 @@ export function isMainAdmin(role: OperatorRole): boolean {
 }
 
 export function canEditRecords(role: OperatorRole): boolean {
-  return role === 'admin_1';
+  return role === 'admin_1' || role === 'admin_2';
 }
 
 export function canApproveDevices(role: OperatorRole): boolean {
@@ -224,17 +224,18 @@ export const CreateProductSchema = z.object({
   id: z.string().trim().min(1).max(64).optional(),
   sku: z.string().trim().max(32).optional().default(''),
   brand: z.string().trim().min(2, 'Enter Brand / Make').max(40),
-  name: z.string().trim().min(2, 'Enter Product name').max(100),
-  category: ProductCategorySchema,
+  name: z.string().trim().max(100).optional(),
+  category: ProductCategorySchema.default('Radiator'),
   size: z.string().trim().min(1, 'Enter Size / Spec').max(40),
   rows: z.string().trim().max(24).optional(),
-  unitMode: UnitModeSchema,
+  finType: z.enum(FIN_TYPES).optional(),
+  unitMode: UnitModeSchema.default('pc'),
   avgCost: z.number().nonnegative().max(10000000),
   sellPrice: z.number().nonnegative('Sell rate cannot be negative').max(10000000).default(0),
-  kgPerPc: z.number().positive().max(5000),
-  reorderPoint: z.number().int().nonnegative().max(10000),
-  initialGodam: GodamIdSchema,
-  initialQty: z.number().int().nonnegative().max(100000),
+  kgPerPc: z.number().positive().max(5000).default(1),
+  reorderPoint: z.number().int().nonnegative().max(10000).default(5),
+  initialGodam: GodamIdSchema.default('1FA'),
+  initialQty: z.number().int().nonnegative().max(100000).default(0),
 });
 
 const FinRowRangeSchema = z.object({
@@ -269,6 +270,15 @@ export const CreateCustomerSchema = z.object({
   city: z.string().trim().max(60).default('Local'),
   phone: z.string().trim().max(32).optional(),
   openingReceivable: z.number().nonnegative().max(1000000000).default(0),
+});
+
+export const CreateSupplierSchema = z.object({
+  id: z.string().trim().min(1).max(60).optional(),
+  vendorName: z.string().trim().min(2, 'Supplier name must be at least 2 characters').max(80),
+  city: z.string().trim().max(60).default('Karachi'),
+  phone: z.string().trim().max(32).optional(),
+  openingPayable: z.number().nonnegative().max(1000000000).default(0),
+  note: z.string().trim().max(160).optional().default(''),
 });
 
 export const DecideApprovalSchema = z.object({
@@ -373,6 +383,7 @@ export const LedgerAdjustmentSchema = z.object({
 
 export const PaymentEntrySchema = z.object({
   customerId: z.string().min(1, 'Select a customer'),
+  invoiceId: z.string().trim().max(64).optional(),
   amount: z.number().positive('Amount must be greater than 0').max(1000000000),
   method: z.enum(['Cash', 'Bank']),
   entryType: z.enum(['Payment', 'Advance']),
@@ -432,6 +443,7 @@ export interface Product {
   category: ProductCategory;
   size: string;
   rows?: string;
+  finType?: FinType;
   unitMode: UnitMode;
   avgCost: number;
   sellPrice: number;

@@ -36,9 +36,11 @@ export const ReportingView: React.FC<{ onShowToast: (msg: string) => void }> = (
     warehouses,
     products,
     customers,
+    suppliers,
     invoices,
     ledgerEntries,
     expenses,
+    openingPayable,
     operatorRole,
     profileVisibility,
   } = useErpStore();
@@ -93,9 +95,9 @@ export const ReportingView: React.FC<{ onShowToast: (msg: string) => void }> = (
         customers,
         ledgerEntries,
         expenses,
-        openingPayable: 0,
+        openingPayable,
       }),
-    [invoices, products, customers, ledgerEntries, expenses]
+    [invoices, products, customers, ledgerEntries, expenses, openingPayable]
   );
 
   const customerProfits = useMemo(
@@ -161,6 +163,7 @@ export const ReportingView: React.FC<{ onShowToast: (msg: string) => void }> = (
       ['Net Profit', plReport.netProfit],
       ['Stock Evaluation', summary.stockEvaluation],
       ['Total Receivables', summary.totalReceivables],
+      ['Total Payables', summary.totalPayables],
     ];
     const csv = rows.map(([k, v]) => `${escapeCsvField(k)},${escapeCsvField(v)}`).join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
@@ -201,10 +204,11 @@ export const ReportingView: React.FC<{ onShowToast: (msg: string) => void }> = (
         warehouses,
         products,
         customers,
+        suppliers,
         invoices,
         ledgerEntries,
         expenses,
-        openingPayable: 0,
+        openingPayable,
       });
       onShowToast('Exported formatted Excel workbook (.xlsx)');
     } catch {
@@ -324,13 +328,13 @@ export const ReportingView: React.FC<{ onShowToast: (msg: string) => void }> = (
         <article className="cadra-card p-5 flex flex-col justify-between min-h-[120px]">
           <div className="flex items-center gap-2 text-[12px] text-[var(--text-secondary)]">
             <Users size={14} weight="bold" />
-            <span>Customer Receivables</span>
+            <span>Receivable vs Payable</span>
           </div>
           <div className="text-[22px] font-semibold tracking-[-0.03em] text-[var(--accent-emerald)] tabular-nums my-2">
             Rs {summary.totalReceivables.toLocaleString()}
           </div>
           <div className="text-[11px] text-[var(--text-muted)] font-medium tabular-nums">
-            {customers.filter((c) => !c.isWalking).length} active parties · No supplier khata
+            Payable to Suppliers: Rs {summary.totalPayables.toLocaleString()}
           </div>
         </article>
       </div>

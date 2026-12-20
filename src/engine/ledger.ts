@@ -1,4 +1,4 @@
-import { Customer, ExpenseRecord, LedgerEntry } from '../schemas/erpSchemas.js';
+import { Customer, ExpenseRecord, LedgerEntry, SupplierPayable } from '../schemas/erpSchemas.js';
 
 export interface PartyBalance {
   partyId: string;
@@ -346,6 +346,94 @@ export function computePartyRunningStatement(
         : invMatch
         ? invMatch[1]
         : e.method,
+      voucherNo: e.id.toUpperCase(),
+      runningBalance: balance,
+    });
+  }
+
+  return {
+    openingBeforeRange,
+    closingBalance: balance,
+    totalDebit,
+    totalCredit,
+    rows,
+  };
+}
+
+export interface SupplierBalance {
+  totalBilled: number;
+  totalPaid: number;
+  netPayable: number;
+}
+
+/**
+ * Computes net payable to a supplier from their master record + supplier ledger entries.
+ * Credits (bills/opening) increase payable; Debits (payments) reduce payable.
+ */
+export function computeSupplierBalance(
+  supplier: SupplierPayable,
+  entries: readonly LedgerEntry[]
+): SupplierBalance {
+  const supEntries = entries.filter((e) => e.partyId === supplier.id && e.partyType === 'Supplier');
+  if (supEntries.length === 0) {
+    return {
+      totalBilled: supplier.totalBilled,
+      totalPaid: supplier.totalPaid,
+      netPayable: Math.max(0, supplier.totalBilled - supplier.totalPaid),
+    };
+  }
+  const hasOpeningOrBill = supEntries.some((e) => e.entryType === 'Bill' || e.entryType === 'Opening');
+  const billedFromEntries = supEntries.reduce((s, e) => s + e.credit, 0);
+  const paidFromEntries = supEntries.reduce((s, e) => s + e.debit, 0);
+  const totalBilled = hasOpeningOrBill
+    ? Math.max(supplier.totalBilled, billedFromEntries)
+    : supplier.totalBilled + billedFromEntries;
+  const totalPaid = Math.max(supplier.totalPaid, paidFromEntries);
+  return {
+    totalBilled,
+    totalPaid,
+    netPayable: Math.max(0, totalBilled - totalPaid),
+  };
+}
+
+/**
+ * Builds chronological Supplier Khata statement (Date | Details | Ref | Voucher | Debit (Paid) | Credit (Bill) | Balance Payable).
+ */
+export function computeSupplierRunningStatement(
+  supplier: SupplierPayable,
+  entries: readonly LedgerEntry[],
+  options?: { startDate?: string; endDate?: string }
+): PartyRunningStatement {
+  const { startDate, endDate } = options ?? {};
+  const supEntries = entries
+    .filter((e) => e.partyId === supplier.id && e.partyType === 'Supplier')
+    .sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
+
+  const billedInEntries = supEntries.reduce((s, e) => s + e.credit, 0);
+  const unrecordedOpening = Math.max(0, supplier.totalBilled - billedInEntries);
+  let balance = unrecordedOpening;
+  let openingBeforeRange = balance;
+  let totalDebit = 0;
+  let totalCredit = 0;
+  const rows: PartyStatementRow[] = [];
+
+  for (const e of supEntries) {
+    const nextBal = Math.max(0, balance + e.credit - e.debit);
+    if (startDate && e.date < startDate) {
+      balance = nextBal;
+      openingBeforeRange = balance;
+      continue;
+    }
+    if (endDate && e.date > endDate) {
+      continue;
+    }
+    balance = nextBal;
+    totalDebit += e.debit;
+    totalCredit += e.credit;
+    const refMatch = e.note.match(/(RCV-\d+|CH-[A-Z0-9-]+)/i);
+    rows.push({
+      entry: e,
+      refNo: refMatch ? refMatch[1] : e.method,
       voucherNo: e.id.toUpperCase(),
       runningBalance: balance,
     });

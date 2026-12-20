@@ -606,14 +606,14 @@ export function computeInvoiceAgingSummary(params: {
 }): InvoiceAgingSummary {
   const { invoices, customers, ledgerEntries, referenceDate = getKarachiTodayIso() } = params;
 
-  const creditPoolByCustomer = new Map<string, number>();
+  const extraCreditPoolByCustomer = new Map<string, number>();
   for (const c of customers) {
     const netRec = computeCustomerBalance(c, ledgerEntries).netReceivable;
-    const totalBilledByCust = invoices
-      .filter((i) => i.customerId === c.id)
-      .reduce((s, i) => s + i.subtotal, 0);
+    const custInvoices = invoices.filter((i) => i.customerId === c.id);
+    const totalBilledByCust = custInvoices.reduce((s, i) => s + i.subtotal, 0);
+    const sumDirectPaid = custInvoices.reduce((s, i) => s + Math.min(i.subtotal, i.paidAmount), 0);
     const totalPaidTowardInvoices = Math.max(0, totalBilledByCust - netRec);
-    creditPoolByCustomer.set(c.id, totalPaidTowardInvoices);
+    extraCreditPoolByCustomer.set(c.id, Math.max(0, totalPaidTowardInvoices - sumDirectPaid));
   }
 
   const orderedAsc = [...invoices].sort((a, b) => a.date.localeCompare(b.date));
@@ -632,9 +632,11 @@ export function computeInvoiceAgingSummary(params: {
 
   for (const inv of orderedAsc) {
     totalBilled += inv.subtotal;
-    const availCredit = creditPoolByCustomer.get(inv.customerId) ?? inv.paidAmount;
-    const applied = Math.min(inv.subtotal, availCredit);
-    creditPoolByCustomer.set(inv.customerId, Math.max(0, availCredit - applied));
+    const directPaid = Math.min(inv.subtotal, inv.paidAmount);
+    const availExtra = extraCreditPoolByCustomer.get(inv.customerId) ?? 0;
+    const extraApplied = Math.min(Math.max(0, inv.subtotal - directPaid), availExtra);
+    extraCreditPoolByCustomer.set(inv.customerId, Math.max(0, availExtra - extraApplied));
+    const applied = Math.min(inv.subtotal, directPaid + extraApplied);
 
     const balanceDue = Math.max(0, inv.subtotal - applied);
     const ageDays = diffDaysUtc(referenceDate, inv.date);

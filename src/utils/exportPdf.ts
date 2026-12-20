@@ -1,6 +1,12 @@
 import { toPng } from 'html-to-image';
 import { jsPDF } from 'jspdf';
-import type { Customer, ExpenseRecord, Invoice, ReceivingBatch } from '../schemas/erpSchemas';
+import type {
+  Customer,
+  ExpenseRecord,
+  Invoice,
+  ReceivingBatch,
+  SupplierPayable,
+} from '../schemas/erpSchemas';
 import type { BrandProfitRow, CustomerProfitRow, MonthlySummaryReport } from '../engine/analytics';
 import type { CashFlowTransaction, PartyRunningStatement } from '../engine/ledger';
 import { amountToWordsPkr } from './currency';
@@ -341,6 +347,7 @@ export function buildProfitReportPdfBytes(input: {
     ['Net Profit (After Expenses)', `Rs ${input.summary.netProfit.toLocaleString()}`],
     ['Inventory Valuation on Hand', `Rs ${input.summary.stockEvaluation.toLocaleString()}`],
     ['Customer Receivables', `Rs ${input.summary.totalReceivables.toLocaleString()}`],
+    ['Supplier Payables', `Rs ${input.summary.totalPayables.toLocaleString()}`],
   ];
 
   pdf.setFillColor(249, 245, 235);
@@ -533,6 +540,45 @@ export function buildPartyLedgerPdfBytes(input: {
   return new Uint8Array(pdf.output('arraybuffer'));
 }
 
+async function shareOrWhatsAppLedgerPdf(opts: {
+  bytes: Uint8Array;
+  fileName: string;
+  title: string;
+  whatsappText: string;
+  phone?: string;
+}): Promise<'shared' | 'whatsapp'> {
+  const blob = new Blob([opts.bytes.buffer as ArrayBuffer], { type: 'application/pdf' });
+  const file = new File([blob], opts.fileName, { type: 'application/pdf' });
+  const nav = typeof navigator !== 'undefined' ? navigator : undefined;
+
+  if (nav && typeof nav.share === 'function' && typeof nav.canShare === 'function' && nav.canShare({ files: [file] })) {
+    await nav.share({ files: [file], title: opts.title, text: opts.whatsappText });
+    return 'shared';
+  }
+
+  const digits = (opts.phone || '').replace(/\D+/g, '');
+  const waDigits = digits.startsWith('0') ? `92${digits.slice(1)}` : digits;
+  const waUrl = waDigits
+    ? `https://wa.me/${waDigits}?text=${encodeURIComponent(opts.whatsappText)}`
+    : `https://wa.me/?text=${encodeURIComponent(opts.whatsappText)}`;
+  if (typeof window !== 'undefined') {
+    window.open(waUrl, '_blank', 'noopener,noreferrer');
+  }
+  return 'whatsapp';
+}
+
+function downloadPdfBytes(bytes: Uint8Array, fileName: string): void {
+  const blob = new Blob([bytes.buffer as ArrayBuffer], { type: 'application/pdf' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
 export async function exportPartyLedgerPdf(input: {
   customer: Customer;
   statement: PartyRunningStatement;
@@ -541,15 +587,136 @@ export async function exportPartyLedgerPdf(input: {
 }): Promise<void> {
   const logoDataUrl = await loadUmairLogoDataUrl();
   const bytes = buildPartyLedgerPdfBytes({ ...input, logoDataUrl });
-  const blob = new Blob([bytes.buffer as ArrayBuffer], { type: 'application/pdf' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `Umair-Autos-Khata-${input.customer.name.replace(/[^a-zA-Z0-9]+/g, '-')}.pdf`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  downloadPdfBytes(bytes, `Umair-Autos-Khata-${input.customer.name.replace(/[^a-zA-Z0-9]+/g, '-')}.pdf`);
+}
+
+export async function sharePartyLedgerPdf(input: {
+  customer: Customer;
+  statement: PartyRunningStatement;
+  startDate?: string;
+  endDate?: string;
+}): Promise<'shared' | 'whatsapp'> {
+  const logoDataUrl = await loadUmairLogoDataUrl();
+  const bytes = buildPartyLedgerPdfBytes({ ...input, logoDataUrl });
+  const rangeText = `${input.startDate || 'Start'} to ${input.endDate || 'Today'}`;
+  const whatsappText = [
+    `*UMAIR AUTOS — PARTY KHATA STATEMENT*`,
+    `Party: *${input.customer.name}* (${input.customer.city})`,
+    `Period: ${rangeText}`,
+    `Opening: Rs ${input.statement.openingBeforeRange.toLocaleString()}`,
+    `Debit: Rs ${input.statement.totalDebit.toLocaleString()} · Credit: Rs ${input.statement.totalCredit.toLocaleString()}`,
+    `*Closing Balance Due: Rs ${input.statement.closingBalance.toLocaleString()}*`,
+  ].join('\n');
+
+  return shareOrWhatsAppLedgerPdf({
+    bytes,
+    fileName: `Umair-Autos-Khata-${input.customer.name.replace(/[^a-zA-Z0-9]+/g, '-')}.pdf`,
+    title: `Umair Autos Khata — ${input.customer.name}`,
+    whatsappText,
+    phone: input.customer.phone,
+  });
+}
+
+export function buildSupplierLedgerPdfBytes(input: {
+  supplier: SupplierPayable;
+  statement: PartyRunningStatement;
+  startDate?: string;
+  endDate?: string;
+  logoDataUrl?: string | null;
+}): Uint8Array {
+  const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  let y = drawBrandedPdfHeader(
+    pdf,
+    'UMAIR AUTOS — SUPPLIER LEDGER STATEMENT',
+    `Supplier: ${input.supplier.vendorName} (${input.supplier.city}) · Range: ${input.startDate || 'Start'} to ${input.endDate || 'Today'}`,
+    input.logoDataUrl
+  );
+
+  pdf.setFont('helvetica', 'bold');
+  pdf.setFontSize(9);
+  pdf.text(`Opening Payable: Rs ${input.statement.openingBeforeRange.toLocaleString()}`, 14, y);
+  pdf.text(`Closing Payable: Rs ${input.statement.closingBalance.toLocaleString()}`, 196, y, {
+    align: 'right',
+  });
+
+  y += 7;
+  pdf.setFillColor(249, 245, 235);
+  pdf.rect(14, y - 4.5, 182, 6.5, 'F');
+  pdf.setFontSize(8.2);
+  pdf.text('Date', 15, y);
+  pdf.text('Details', 35, y);
+  pdf.text('Ref No.', 98, y);
+  pdf.text('V. No.', 120, y);
+  pdf.text('Paid (Dr)', 148, y, { align: 'right' });
+  pdf.text('Billed (Cr)', 172, y, { align: 'right' });
+  pdf.text('Balance', 195, y, { align: 'right' });
+
+  y += 6;
+  pdf.setFont('helvetica', 'normal');
+  for (const row of input.statement.rows) {
+    if (y > 274) {
+      pdf.addPage();
+      y = 18;
+    }
+    pdf.text(row.entry.date, 15, y);
+    pdf.text((row.entry.note || row.entry.entryType).slice(0, 32), 35, y);
+    pdf.text(row.refNo.slice(0, 11), 98, y);
+    pdf.text(row.voucherNo.slice(0, 10), 120, y);
+    pdf.text(row.entry.debit > 0 ? row.entry.debit.toLocaleString() : '-', 148, y, { align: 'right' });
+    pdf.text(row.entry.credit > 0 ? row.entry.credit.toLocaleString() : '-', 172, y, { align: 'right' });
+    pdf.text(row.runningBalance.toLocaleString(), 195, y, { align: 'right' });
+    y += 5.4;
+  }
+
+  y += 3;
+  pdf.line(14, y, 196, y);
+  y += 6;
+  pdf.setFont('helvetica', 'bold');
+  pdf.text(
+    `Totals — Paid: Rs ${input.statement.totalDebit.toLocaleString()} · Billed: Rs ${input.statement.totalCredit.toLocaleString()} · Closing Payable: Rs ${input.statement.closingBalance.toLocaleString()}`,
+    14,
+    y
+  );
+
+  return new Uint8Array(pdf.output('arraybuffer'));
+}
+
+export async function exportSupplierLedgerPdf(input: {
+  supplier: SupplierPayable;
+  statement: PartyRunningStatement;
+  startDate?: string;
+  endDate?: string;
+}): Promise<void> {
+  const logoDataUrl = await loadUmairLogoDataUrl();
+  const bytes = buildSupplierLedgerPdfBytes({ ...input, logoDataUrl });
+  downloadPdfBytes(bytes, `Umair-Autos-Supplier-${input.supplier.vendorName.replace(/[^a-zA-Z0-9]+/g, '-')}.pdf`);
+}
+
+export async function shareSupplierLedgerPdf(input: {
+  supplier: SupplierPayable;
+  statement: PartyRunningStatement;
+  startDate?: string;
+  endDate?: string;
+}): Promise<'shared' | 'whatsapp'> {
+  const logoDataUrl = await loadUmairLogoDataUrl();
+  const bytes = buildSupplierLedgerPdfBytes({ ...input, logoDataUrl });
+  const rangeText = `${input.startDate || 'Start'} to ${input.endDate || 'Today'}`;
+  const whatsappText = [
+    `*UMAIR AUTOS — SUPPLIER KHATA STATEMENT*`,
+    `Supplier: *${input.supplier.vendorName}* (${input.supplier.city})`,
+    `Period: ${rangeText}`,
+    `Opening Payable: Rs ${input.statement.openingBeforeRange.toLocaleString()}`,
+    `Billed: Rs ${input.statement.totalCredit.toLocaleString()} · Paid: Rs ${input.statement.totalDebit.toLocaleString()}`,
+    `*Closing Payable: Rs ${input.statement.closingBalance.toLocaleString()}*`,
+  ].join('\n');
+
+  return shareOrWhatsAppLedgerPdf({
+    bytes,
+    fileName: `Umair-Autos-Supplier-${input.supplier.vendorName.replace(/[^a-zA-Z0-9]+/g, '-')}.pdf`,
+    title: `Umair Autos Supplier Khata — ${input.supplier.vendorName}`,
+    whatsappText,
+    phone: input.supplier.phone,
+  });
 }
 
 export function buildCashFlowPdfBytes(input: {

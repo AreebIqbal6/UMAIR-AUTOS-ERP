@@ -17,20 +17,21 @@ import {
 import {
   canEditRecords,
   canSeeProfit,
+  FIN_TYPES,
+  FinType,
   GodamId,
   PRODUCT_CATEGORIES,
   Product,
   ProductCategory,
   ReceivingBatch,
-  UnitMode,
 } from '../schemas/erpSchemas';
 import { useErpStore } from '../store/useErpStore';
 import { generateSmartSku } from '../data/inventoryCatalog';
-import { filterProducts, getStockValuation, getTotalStock } from '../engine/inventory';
+import { filterProducts, getStockValuation, getTotalStock, matchesProductQuery } from '../engine/inventory';
 import { GodamsView } from './GodamsView';
 import { GodamFiveDotStrip } from '../components/ActivityDotMatrix';
 import { DataTable, ErpColumnDef } from '../components/DataTable';
-import { ProductSearchCombobox } from '../components/ProductSearchCombobox';
+import { ProductSearchCombobox, SearchableSelect } from '../components/ProductSearchCombobox';
 import { DatePickerInput } from '../components/DatePickerInput';
 import { QuickCreateType } from '../components/QuickCreateModals';
 import { ReceivingBatchModal } from '../components/ReceivingBatchModal';
@@ -63,6 +64,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     brands: storeBrands,
     brandConfigs,
     products,
+    suppliers,
     receivingBatches,
     operatorRole,
     profileVisibility,
@@ -85,19 +87,15 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   const [previewBatch, setPreviewBatch] = useState<ReceivingBatch | null>(null);
   const [mobilePage, setMobilePage] = useState(0);
 
-  // New Product form state
+  // New Product form state (zero pre-filled defaults)
   const [sku, setSku] = useState('');
   const [brand, setBrand] = useState(storeBrands[0] ?? 'Alpha');
-  const [prodName, setProdName] = useState('');
-  const [prodCategory, setProdCategory] = useState<ProductCategory>('Radiator');
   const [prodSize, setProdSize] = useState('');
-  const [prodRows, setProdRows] = useState('5 Row');
-  const [prodUnit, setProdUnit] = useState<UnitMode>('pc');
-  const [prodCost, setProdCost] = useState('46000');
-  const [prodSell, setProdSell] = useState('0');
-  const [prodKgPerPc, setProdKgPerPc] = useState('15');
+  const [prodRows, setProdRows] = useState('');
+  const [prodFinType, setProdFinType] = useState<FinType>('ZigZag');
+  const [prodCost, setProdCost] = useState('');
   const [prodGodam, setProdGodam] = useState<GodamId>(warehouses[0]?.id ?? '1FA');
-  const [prodQty, setProdQty] = useState('5');
+  const [prodQty, setProdQty] = useState('');
 
   // Filter criteria (Brand Name, Size, Categories, Godam)
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -124,18 +122,17 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   const [sizeFilter, setSizeFilter] = useState('');
   const [godamFilter, setGodamFilter] = useState<GodamId | 'All'>('All');
 
-  // Multi-line Receiving Batch Invoice form state
-  const [batchSupplierName, setBatchSupplierName] = useState('Factory Direct Supply');
+  // Multi-line Receiving Batch Invoice form state (zero pre-filled defaults)
+  const [batchSupplierId, setBatchSupplierId] = useState('');
+  const [batchSupplierName, setBatchSupplierName] = useState('');
   const [batchGodam, setBatchGodam] = useState<GodamId>(warehouses[0]?.id ?? '1FA');
   const [batchDate, setBatchDate] = useState(() => getKarachiTodayIso());
   const [batchRefNo, setBatchRefNo] = useState('');
   const [batchNote, setBatchNote] = useState('');
+  const [batchBarcode, setBatchBarcode] = useState('');
+  const [batchHistoryQuery, setBatchHistoryQuery] = useState('');
   const [batchLines, setBatchLines] = useState<BatchDraftLine[]>(() => [
-    {
-      productId: products[0]?.id ?? '',
-      qty: '10',
-      unitCost: String(products[0]?.avgCost ?? 46000),
-    },
+    { productId: '', qty: '', unitCost: '' },
   ]);
 
   const warehouseIds = useMemo(() => warehouses.map((w) => w.id), [warehouses]);
@@ -160,8 +157,9 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
 
   const autoSkuPreview = useMemo(() => {
     const used = new Set(products.map((p) => p.sku));
-    return generateSmartSku(brand || 'OT', prodName.trim() || prodSize.trim() || 'ITEM', used);
-  }, [brand, prodName, prodSize, products]);
+    const seed = [prodSize.trim(), prodRows.trim()].filter(Boolean).join(' ') || 'ITEM';
+    return generateSmartSku(brand || 'OT', seed, used);
+  }, [brand, prodSize, prodRows, products]);
 
   const filteredProducts = useMemo(
     () =>
@@ -333,10 +331,68 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     return { totalPieces, totalAmount };
   }, [batchLines, products]);
 
+  const filteredBatches = useMemo(() => {
+    const q = batchHistoryQuery.trim().toLowerCase();
+    if (!q) return receivingBatches;
+    return receivingBatches.filter((b) =>
+      `${b.id} ${b.referenceNo ?? ''} ${b.supplierName} ${b.godam} ${b.date}`.toLowerCase().includes(q)
+    );
+  }, [receivingBatches, batchHistoryQuery]);
+
+  const handleBatchBarcodeScan = (rawScan: string) => {
+    const tokens = rawScan
+      .split(/[\n,;]+/)
+      .map((t) => t.trim())
+      .filter(Boolean);
+    if (tokens.length === 0) return;
+
+    let added = 0;
+    let updatedLines = [...batchLines];
+    for (const token of tokens) {
+      const [codePart, qtyPart] = token.split(/[:*xX]/);
+      const code = (codePart ?? '').trim();
+      const scanQty = Math.max(1, Number(qtyPart) || 1);
+      const matched =
+        products.find((p) => p.sku.toLowerCase() === code.toLowerCase()) ??
+        products.find((p) => matchesProductQuery(p, code, warehouses, brandConfigs));
+      if (!matched) continue;
+
+      const existingIdx = updatedLines.findIndex((l) => l.productId === matched.id);
+      if (existingIdx >= 0) {
+        const curQty = Math.max(0, Number(updatedLines[existingIdx].qty) || 0);
+        updatedLines[existingIdx] = {
+          ...updatedLines[existingIdx],
+          qty: String(curQty + scanQty),
+          unitCost:
+            updatedLines[existingIdx].unitCost ||
+            (matched.avgCost > 0 ? String(matched.avgCost) : ''),
+        };
+      } else {
+        const emptyIdx = updatedLines.findIndex((l) => !l.productId);
+        const nextLine: BatchDraftLine = {
+          productId: matched.id,
+          qty: String(scanQty),
+          unitCost: matched.avgCost > 0 ? String(matched.avgCost) : '',
+        };
+        if (emptyIdx >= 0) updatedLines[emptyIdx] = nextLine;
+        else updatedLines = [...updatedLines, nextLine];
+      }
+      added += 1;
+    }
+
+    if (added > 0) {
+      setBatchLines(updatedLines);
+      setBatchBarcode('');
+      onShowToast(`Scanned ${added} item${added > 1 ? 's' : ''} into Receiving Batch`);
+    } else {
+      onShowToast(`No SKU matched barcode "${rawScan.trim()}"`);
+    }
+  };
+
   const handleIntakeSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const linesPayload = batchLines
-      .filter((l) => l.productId && Number(l.qty) > 0 && Number(l.unitCost) > 0)
+      .filter((l) => l.productId && Number(l.qty) > 0 && Number(l.unitCost) >= 0)
       .map((l) => ({
         productId: l.productId,
         qty: Number(l.qty),
@@ -347,8 +403,16 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
       return;
     }
 
+    const selectedSup = suppliers.find((s) => s.id === batchSupplierId);
+    const resolvedSupName = selectedSup?.vendorName || batchSupplierName.trim();
+    if (!resolvedSupName) {
+      onShowToast('Select a supplier or enter source/factory name');
+      return;
+    }
+
     const res = receiveBatchInvoice({
-      supplierName: batchSupplierName.trim() || 'Factory Direct Supply',
+      supplierId: selectedSup?.id,
+      supplierName: resolvedSupName,
       godam: batchGodam,
       date: batchDate,
       referenceNo: batchRefNo.trim() || undefined,
@@ -359,6 +423,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
       onShowToast(res.message);
       setBatchRefNo('');
       setBatchNote('');
+      setBatchLines([{ productId: '', qty: '', unitCost: '' }]);
       if (res.batch) setPreviewBatch(res.batch);
     } else {
       onShowToast(res.error);
@@ -370,14 +435,14 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     const res = addProduct({
       sku,
       brand,
-      name: prodName,
-      category: prodCategory,
       size: prodSize,
-      rows: prodRows,
-      unitMode: prodUnit,
-      avgCost: Number(prodCost),
-      sellPrice: Number(prodSell),
-      kgPerPc: Number(prodKgPerPc) || 1,
+      rows: prodRows || undefined,
+      finType: prodFinType,
+      category: 'Radiator',
+      unitMode: 'pc',
+      avgCost: Number(prodCost) || 0,
+      sellPrice: 0,
+      kgPerPc: 1,
       reorderPoint: 4,
       initialGodam: prodGodam,
       initialQty: Number(prodQty) || 0,
@@ -385,8 +450,10 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     if (res.ok) {
       onShowToast(res.message);
       setSku('');
-      setProdName('');
       setProdSize('');
+      setProdRows('');
+      setProdCost('');
+      setProdQty('');
       setSubTab('stock');
     } else {
       onShowToast(res.error);
@@ -520,28 +587,17 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
         <form onSubmit={handleNewSkuSubmit} className="cadra-card p-6 max-w-2xl space-y-4">
           <div>
             <h2 className="maxim-bar text-[16px] font-bold text-[var(--text-primary)]">
-              Add New Radiator / Exchanger / Tank SKU
+              Add New Item (SKU)
             </h2>
             <p className="text-[12px] text-[var(--text-muted)] m-0 mt-1">
-              Auto-generates smart SKU (e.g. King 26*25 → <strong className="text-[var(--text-primary)]">KI-2625</strong>) across all {warehouses.length} warehouses.
+              Select Brand and enter Size — SKU auto-generates live (e.g. King 26*25 →{' '}
+              <strong className="text-[var(--text-primary)]">{autoSkuPreview}</strong>).
             </p>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-[12.5px]">
-            <label className="block">
-              <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
-                SKU Code (blank = auto {autoSkuPreview})
-              </span>
-              <input
-                type="text"
-                value={sku}
-                onChange={(e) => setSku(e.target.value.toUpperCase())}
-                placeholder={autoSkuPreview}
-                className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] uppercase"
-              />
-            </label>
-            <label className="block">
+            <div className="block">
               <div className="flex items-center justify-between mb-1">
-                <span className="text-[11px] font-medium text-[var(--text-secondary)]">Brand / Make</span>
+                <span className="text-[11px] font-medium text-[var(--text-secondary)]">Brand *</span>
                 {onOpenQuickModal && (
                   <button
                     type="button"
@@ -552,105 +608,105 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                   </button>
                 )}
               </div>
-              <select
+              <SearchableSelect
+                ariaLabel="Select Brand"
                 value={brand}
-                onChange={(e) => setBrand(e.target.value)}
+                onChange={setBrand}
+                placeholder="Type brand..."
+                options={catalogBrands.map((b) => ({
+                  value: b,
+                  label: b,
+                  sublabel: brandConfigs[b]?.code,
+                }))}
+              />
+            </div>
+
+            <label className="block">
+              <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                Size / Spec *
+              </span>
+              <input
+                type="text"
+                required
+                value={prodSize}
+                onChange={(e) => setProdSize(e.target.value)}
+                placeholder="e.g. 26*25"
+                className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+              />
+            </label>
+
+            <label className="block">
+              <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                SKU Code (Auto)
+              </span>
+              <input
+                type="text"
+                value={sku || autoSkuPreview}
+                onChange={(e) => setSku(e.target.value.toUpperCase())}
+                placeholder={autoSkuPreview}
+                className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] font-mono uppercase"
+              />
+            </label>
+
+            <label className="block">
+              <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                Fin Type
+              </span>
+              <select
+                value={prodFinType}
+                onChange={(e) => setProdFinType(e.target.value as FinType)}
                 className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
               >
-                {catalogBrands.map((b) => (
-                  <option key={b} value={b}>
-                    {b}
+                {FIN_TYPES.map((ft) => (
+                  <option key={ft} value={ft}>
+                    {ft}
                   </option>
                 ))}
               </select>
             </label>
+
             <label className="block">
-              <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">Category</span>
-              <select
-                value={prodCategory}
-                onChange={(e) => setProdCategory(e.target.value as ProductCategory)}
-                className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
-              >
-                {PRODUCT_CATEGORIES.map((c) => (
-                  <option key={c} value={c}>{c}</option>
-                ))}
-              </select>
-            </label>
-            <label className="sm:col-span-2 block">
-              <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">Product Name</span>
+              <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                Rows
+              </span>
               <input
                 type="text"
-                value={prodName}
-                onChange={(e) => setProdName(e.target.value)}
-                placeholder="e.g. CAT 3516 Heavy Remote Radiator"
-                className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
-              />
-            </label>
-            <label className="block">
-              <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">Size / Spec</span>
-              <input
-                type="text"
-                value={prodSize}
-                onChange={(e) => setProdSize(e.target.value)}
-                placeholder='e.g. 28" 5x28'
-                className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
-              />
-            </label>
-            <label className="block">
-              <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">Row / Spec</span>
-              <input
-                type="text"
+                list="new-sku-row-options"
                 value={prodRows}
                 onChange={(e) => setProdRows(e.target.value)}
+                placeholder="e.g. 5R"
                 className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
               />
+              <datalist id="new-sku-row-options">
+                {['2R', '3R', '4R', '5R', '6R', '7R', '8R'].map((r) => (
+                  <option key={r} value={r} />
+                ))}
+              </datalist>
             </label>
+
             <label className="block">
-              <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">Billing Unit</span>
-              <select
-                value={prodUnit}
-                onChange={(e) => setProdUnit(e.target.value as UnitMode)}
-                className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
-              >
-                <option value="pc">Per Piece (pc)</option>
-                <option value="kg">Per Kilogram (kg)</option>
-              </select>
-            </label>
-            <label className="block">
-              <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">Kg per Pc</span>
+              <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                Opening Avg Cost (Rs)
+              </span>
               <input
                 type="number"
-                step="0.1"
-                value={prodKgPerPc}
-                onChange={(e) => setProdKgPerPc(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] tabular-nums"
-              />
-            </label>
-            <label className="block">
-              <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">Opening Cost (Rs)</span>
-              <input
-                type="number"
+                min={0}
                 value={prodCost}
                 onChange={(e) => setProdCost(e.target.value)}
+                placeholder="0"
                 className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] tabular-nums"
               />
             </label>
-            <label className="block">
-              <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">Sell Rate (Rs)</span>
-              <input
-                type="number"
-                value={prodSell}
-                onChange={(e) => setProdSell(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] tabular-nums"
-              />
-            </label>
-            <label className="block">
-              <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">Initial Warehouse · Qty</span>
-              <div className="flex gap-1.5">
+
+            <label className="sm:col-span-3 block">
+              <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                Initial Godown &amp; Opening Qty
+              </span>
+              <div className="grid grid-cols-2 gap-2">
                 <select
                   value={prodGodam}
                   onChange={(e) => setProdGodam(e.target.value as GodamId)}
-                  className="px-2 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+                  className="px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
                 >
                   {warehouses.map((w) => (
                     <option key={w.id} value={w.id}>
@@ -663,7 +719,8 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                   min={0}
                   value={prodQty}
                   onChange={(e) => setProdQty(e.target.value)}
-                  className="w-full px-2.5 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] tabular-nums"
+                  placeholder="Opening qty (e.g. 10)"
+                  className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] tabular-nums"
                 />
               </div>
             </label>
@@ -710,19 +767,46 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-[12.5px]">
-              <label className="block">
-                <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
-                  Source / Factory Name
-                </span>
-                <input
-                  type="text"
-                  required
-                  value={batchSupplierName}
-                  onChange={(e) => setBatchSupplierName(e.target.value)}
-                  placeholder="e.g. Factory Direct Supply"
-                  className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
+              <div className="block">
+                <div className="flex items-center justify-between mb-1">
+                  <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+                    Supplier / Factory *
+                  </span>
+                  {onOpenQuickModal && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenQuickModal('supplier')}
+                      className="text-[10.5px] font-semibold text-[var(--accent-blue)] hover:underline cursor-pointer"
+                    >
+                      + Supplier
+                    </button>
+                  )}
+                </div>
+                <SearchableSelect
+                  ariaLabel="Select Supplier"
+                  value={batchSupplierId}
+                  onChange={(id) => {
+                    setBatchSupplierId(id);
+                    const sup = suppliers.find((s) => s.id === id);
+                    if (sup) setBatchSupplierName(sup.vendorName);
+                  }}
+                  placeholder="Type supplier name..."
+                  options={suppliers.map((s) => ({
+                    value: s.id,
+                    label: s.vendorName,
+                    sublabel: s.city,
+                  }))}
                 />
-              </label>
+                {!batchSupplierId && (
+                  <input
+                    type="text"
+                    value={batchSupplierName}
+                    onChange={(e) => setBatchSupplierName(e.target.value)}
+                    placeholder="Or type source name..."
+                    className="mt-1.5 w-full px-3 py-1.5 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[11.5px]"
+                  />
+                )}
+              </div>
 
               <label className="block">
                 <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
@@ -766,6 +850,31 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
               </label>
             </div>
 
+            <div className="flex flex-wrap items-center gap-2 p-3 rounded-2xl bg-[var(--bg-surface-subtle)] border border-dashed border-[var(--border-strong)]">
+              <MagnifyingGlass size={15} className="text-[var(--brand-crimson)] shrink-0" />
+              <input
+                type="text"
+                value={batchBarcode}
+                onChange={(e) => setBatchBarcode(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleBatchBarcodeScan(batchBarcode);
+                  }
+                }}
+                placeholder="Barcode Scanner: scan SKU (e.g. KI-2625 or KI-2625:5,AL-2828:2) + Enter"
+                aria-label="Scan barcode into receiving batch"
+                className="flex-1 min-w-[220px] bg-transparent text-[12px] text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)]"
+              />
+              <button
+                type="button"
+                onClick={() => handleBatchBarcodeScan(batchBarcode)}
+                className="px-3 py-1 rounded-full bg-[var(--brand-navy)] text-white text-[11px] font-semibold cursor-pointer"
+              >
+                Add Scan
+              </button>
+            </div>
+
             <div className="space-y-2.5">
               <div className="flex items-center justify-between">
                 <span className="text-[11.5px] font-semibold uppercase tracking-[0.06em] text-[var(--text-muted)]">
@@ -776,11 +885,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                   onClick={() =>
                     setBatchLines((prev) => [
                       ...prev,
-                      {
-                        productId: products[0]?.id ?? '',
-                        qty: '5',
-                        unitCost: String(products[0]?.avgCost ?? 40000),
-                      },
+                      { productId: '', qty: '', unitCost: '' },
                     ])
                   }
                   className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[11.5px] font-semibold text-[var(--text-primary)] cursor-pointer"
@@ -812,7 +917,11 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                           setBatchLines((prev) =>
                             prev.map((row, rIdx) =>
                               rIdx === idx
-                                ? { ...row, productId: selected.id, unitCost: String(selected.avgCost) }
+                                ? {
+                                    ...row,
+                                    productId: selected.id,
+                                    unitCost: selected.avgCost > 0 ? String(selected.avgCost) : '',
+                                  }
                                 : row
                             )
                           )
@@ -824,6 +933,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                       <input
                         type="number"
                         min={1}
+                        placeholder="Qty"
                         value={line.qty}
                         onChange={(e) =>
                           setBatchLines((prev) =>
@@ -839,7 +949,8 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                       </span>
                       <input
                         type="number"
-                        min={1}
+                        min={0}
+                        placeholder={prod?.avgCost ? `Avg ${prod.avgCost}` : 'Rate'}
                         value={line.unitCost}
                         onChange={(e) =>
                           setBatchLines((prev) =>
@@ -850,6 +961,11 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                         }
                         className="w-full px-2.5 py-1.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] tabular-nums"
                       />
+                      {prod && (
+                        <span className="block text-[9.5px] text-[var(--text-muted)] mt-0.5 tabular-nums">
+                          Avg: Rs {prod.avgCost.toLocaleString()}
+                        </span>
+                      )}
                     </label>
                     <div className="md:col-span-2 flex items-center justify-between gap-2">
                       <div>
@@ -905,11 +1021,24 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
 
           {receivingBatches.length > 0 && (
             <section className="cadra-card p-5 space-y-3">
-              <h3 className="text-[14px] font-bold text-[var(--text-primary)]">
-                Recent Receiving Batch Invoices ({receivingBatches.length})
-              </h3>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-[14px] font-bold text-[var(--text-primary)] m-0">
+                  Receiving Batch Invoices ({filteredBatches.length})
+                </h3>
+                <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] min-w-[240px]">
+                  <MagnifyingGlass size={13} className="text-[var(--text-muted)] shrink-0" />
+                  <input
+                    type="text"
+                    value={batchHistoryQuery}
+                    onChange={(e) => setBatchHistoryQuery(e.target.value)}
+                    placeholder="Search DC / Challan #, RCV #, Supplier..."
+                    aria-label="Search receiving batches by DC or Challan number"
+                    className="w-full bg-transparent text-[11.5px] outline-none placeholder:text-[var(--text-muted)]"
+                  />
+                </div>
+              </div>
               <div className="space-y-2">
-                {receivingBatches.slice(0, 10).map((b) => (
+                {filteredBatches.slice(0, 15).map((b) => (
                   <div
                     key={b.id}
                     className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[12px]"

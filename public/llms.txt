@@ -5,8 +5,8 @@ Private Wholesale Radiator Counter, 7-Warehouse Inventory (1FA, 1FB, BSM, GSA, G
 ## Core Capabilities
 - Seven Karachi Warehouses (1st Floor A, 1st Floor B, Basement, Gnd Shop A, Gnd Shop B, Gnd Shop C, Korangi) + dynamic Add Warehouse support
 - Full Brand Lineup with unique Brand Initial Codes (`AW`, `AC`, `AP`, `AL`, `KI`, etc.), Fin/Row configs, Image extraction, and smart `XX-XXXX` SKUs
-- Moving Weighted Average Costing, multi-line Receiving Batch Invoices (`RCV-*`), and CSV/Excel Bulk Rate Editor
+- Moving Weighted Average Costing, barcode-enabled multi-line Receiving Batch Invoices (`RCV-*`) linked to Suppliers, and CSV/Excel Bulk Rate Editor + Home Brand Rate List `.xlsx` export
 - Real-time Live Receipt Preview with Total Pieces, Open Sell Rate, Lock Date toggle, Customer Last-Sold Rate hints, and Eye privacy toggle
 - Clean Umair Autos A4 Invoice and zero-price printable 80mm thermal Godown Parchi slips with QR verification, Amount in Words & WhatsApp dispatch
-- Strict Cash Drawer vs. Cash Flow Statement (`From`–`To` + Cash Flow PDF), Daily Z-Report, Daily/Weekly/Monthly/Yearly Profit Analysis, P&L Statement, and ADMIN 1 Device Approvals RBAC
+- Strict Cash Drawer vs. Cash Flow Statement (`From`–`To` + dynamic In/Out totals + Cash Flow PDF), Customer & Supplier Khata with Web Share PDF, Daily Z-Report, Daily/Weekly/Monthly/Yearly Profit Analysis, P&L Statement, and ADMIN 1 Device Approvals RBAC (`ADMIN 1` & `ADMIN 2` edit authority)
 - Offline-first IndexedDB vault + Neon Postgres & Better Auth RBAC sync

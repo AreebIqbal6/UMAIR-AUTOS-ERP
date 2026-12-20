@@ -2,7 +2,7 @@ import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { type Context, Hono, type Next } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { cors } from 'hono/cors';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import type { z } from 'zod';
 import { type ErpDatabase, getDb, isDatabaseConfigured } from '../db/index.js';
 import { getAuth } from '../db/auth.js';
@@ -13,12 +13,14 @@ import {
   deviceTerminals,
   expenses,
   godamStock,
+  invoices,
   ledgerEntries,
   openingSettings,
   ownerAlerts,
   products,
   profilePermissions,
   shifts,
+  suppliers,
   warehouses,
 } from '../db/schema.js';
 import { computeCashDrawerSummary } from '../engine/ledger.js';
@@ -31,6 +33,7 @@ import {
   CreateInvoiceSchema,
   CreateProductSchema,
   CreateReceivingBatchSchema,
+  CreateSupplierSchema,
   CreateWarehouseSchema,
   DecideApprovalSchema,
   DecideDeviceSchema,
@@ -43,6 +46,7 @@ import {
   RequestDeviceAccessSchema,
   ShiftClosingSchema,
   StockIntakeSchema,
+  SupplierPaymentSchema,
   TransferStockSchema,
   UpdateProfilePermissionsSchema,
 } from '../schemas/erpSchemas.js';
@@ -349,6 +353,15 @@ export function createErpApp() {
     }
 
     await db.transaction(async (tx) => {
+      if (parsed.data.invoiceId) {
+        await tx
+          .update(invoices)
+          .set({
+            paidAmount: sql`LEAST(${invoices.subtotal}, ${invoices.paidAmount} + ${parsed.data.amount})`,
+          })
+          .where(eq(invoices.id, parsed.data.invoiceId));
+      }
+
       await tx.insert(ledgerEntries).values({
         id: entryId,
         date: parsed.data.date,
@@ -492,7 +505,7 @@ export function createErpApp() {
     return c.json({ ok: true, id: shiftId }, 201);
   });
 
-  erp.post('/opening-stock', requireRoles('admin_1'), async (c) => {
+  erp.post('/opening-stock', requireRoles('admin_1', 'admin_2'), async (c) => {
     const parsed = await parseBody(c.req.raw, OpeningStockUpdateSchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
     const db = c.get('db');
@@ -538,7 +551,7 @@ export function createErpApp() {
     return c.json({ ok: true }, 200);
   });
 
-  erp.post('/warehouses', requireRoles('admin_1'), async (c) => {
+  erp.post('/warehouses', requireRoles('admin_1', 'admin_2'), async (c) => {
     const parsed = await parseBody(c.req.raw, CreateWarehouseSchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
     const db = c.get('db');
@@ -711,7 +724,7 @@ export function createErpApp() {
     return c.json({ ok: true, id: customerId }, 201);
   });
 
-  erp.post('/products', requireRoles('admin_1'), async (c) => {
+  erp.post('/products', requireRoles('admin_1', 'admin_2'), async (c) => {
     const parsed = await parseBody(c.req.raw, CreateProductSchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
     const db = c.get('db');
@@ -719,7 +732,9 @@ export function createErpApp() {
     const existingRows = await db.select({ sku: products.sku }).from(products);
     const usedSkus = new Set(existingRows.map((r) => r.sku.toUpperCase()));
     const d = parsed.data;
-    const finalSku = d.sku ? d.sku.toUpperCase() : generateSmartSku(d.brand, d.name, usedSkus);
+    const resolvedName =
+      d.name?.trim() || [d.size, d.rows, d.finType].filter(Boolean).join(' ') || d.size;
+    const finalSku = d.sku ? d.sku.toUpperCase() : generateSmartSku(d.brand, resolvedName, usedSkus);
     if (d.sku && usedSkus.has(finalSku)) {
       return c.json({ ok: false, error: `SKU ${finalSku} already exists` }, 409);
     }
@@ -732,10 +747,11 @@ export function createErpApp() {
           id: productId,
           sku: finalSku,
           brand: d.brand,
-          name: d.name,
+          name: resolvedName,
           category: d.category,
           size: d.size,
           rows: d.rows ?? null,
+          finType: d.finType ?? null,
           unitMode: d.unitMode,
           avgCost: d.avgCost,
           sellPrice: d.sellPrice,
@@ -766,7 +782,7 @@ export function createErpApp() {
     return c.json({ ok: true, id: productId, sku: finalSku }, 201);
   });
 
-  erp.post('/pricing', requireRoles('admin_1'), async (c) => {
+  erp.post('/pricing', requireRoles('admin_1', 'admin_2'), async (c) => {
     const parsed = await parseBody(c.req.raw, BulkUpdatePricingSchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
     const db = c.get('db');
@@ -1123,7 +1139,7 @@ export function createErpApp() {
   erp.patch('/permissions', requireRoles('admin_1'), handlePermissionsUpdate);
   erp.post('/permissions', requireRoles('admin_1'), handlePermissionsUpdate);
 
-  erp.post('/opening-balances', requireRoles('admin_1'), async (c) => {
+  erp.post('/opening-balances', requireRoles('admin_1', 'admin_2'), async (c) => {
     const parsed = await parseBody(c.req.raw, OpeningBalanceSchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
     const db = c.get('db');
@@ -1161,6 +1177,107 @@ export function createErpApp() {
       });
     });
     return c.json({ ok: true }, 200);
+  });
+
+  erp.post('/suppliers', requireRoles('admin_1', 'admin_2', 'accountant'), async (c) => {
+    const parsed = await parseBody(c.req.raw, CreateSupplierSchema);
+    if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
+    const db = c.get('db');
+    const actor = c.get('actor');
+    const d = parsed.data;
+    const supId = d.id || sanitizeIdempotencyId('sup', c.req.header('idempotency-key'));
+    await db.transaction(async (tx) => {
+      await tx
+        .insert(suppliers)
+        .values({
+          id: supId,
+          vendorName: d.vendorName,
+          city: d.city || 'Karachi',
+          phone: d.phone ?? null,
+          totalBilled: d.openingPayable,
+          totalPaid: 0,
+          note: d.note || '',
+        })
+        .onConflictDoNothing();
+      if (d.openingPayable > 0) {
+        await tx
+          .insert(ledgerEntries)
+          .values({
+            id: `lg-sup-op-${supId}`,
+            date: getKarachiTodayIso(),
+            partyId: supId,
+            partyName: d.vendorName,
+            partyType: 'Supplier',
+            entryType: 'Opening',
+            method: 'Ledger',
+            debit: 0,
+            credit: d.openingPayable,
+            note: d.note || 'Opening supplier payable balance',
+            deviceName: actor.deviceName,
+          })
+          .onConflictDoNothing();
+      }
+      await emitOwnerAlert(tx, {
+        category: 'device_activity',
+        severity: 'info',
+        deviceName: actor.deviceName,
+        actorRole: actor.role,
+        actorName: actor.userName,
+        title: `Supplier added · ${d.vendorName}`,
+        detail: `${d.city || 'Karachi'}${d.openingPayable > 0 ? ` · Opening Rs ${d.openingPayable.toLocaleString()}` : ''}`,
+        refId: supId,
+      });
+    });
+    return c.json({ ok: true, id: supId }, 201);
+  });
+
+  erp.post('/supplier-payments', requireRoles('admin_1', 'admin_2', 'accountant'), async (c) => {
+    const parsed = await parseBody(c.req.raw, SupplierPaymentSchema);
+    if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
+    const db = c.get('db');
+    const actor = c.get('actor');
+    const d = parsed.data;
+    const ledId = sanitizeIdempotencyId('lg-sup', c.req.header('idempotency-key'));
+    const result = await db.transaction(async (tx) => {
+      const [sup] = await tx.select().from(suppliers).where(eq(suppliers.id, d.supplierId));
+      if (!sup) return { ok: false as const, status: 404 as const, error: 'Supplier not found' };
+
+      await tx
+        .update(suppliers)
+        .set({ totalPaid: sql`${suppliers.totalPaid} + ${d.amount}` })
+        .where(eq(suppliers.id, sup.id));
+
+      await tx
+        .insert(ledgerEntries)
+        .values({
+          id: ledId,
+          date: d.date,
+          partyId: sup.id,
+          partyName: sup.vendorName,
+          partyType: 'Supplier',
+          entryType: 'Payable',
+          method: d.method,
+          debit: d.amount,
+          credit: 0,
+          note: d.note || `Supplier payment via ${d.method}`,
+          deviceName: actor.deviceName,
+        })
+        .onConflictDoNothing();
+
+      await emitOwnerAlert(tx, {
+        category: 'device_activity',
+        severity: 'info',
+        deviceName: actor.deviceName,
+        actorRole: actor.role,
+        actorName: actor.userName,
+        title: `Supplier paid · ${sup.vendorName}`,
+        detail: `Rs ${d.amount.toLocaleString()} via ${d.method}`,
+        refId: ledId,
+      });
+      return { ok: true as const, id: ledId };
+    });
+    if (!result.ok) return c.json({ ok: false, error: result.error }, result.status);
+    return c.json(result, 201);
   });
 
   app.route('/erp', erp);

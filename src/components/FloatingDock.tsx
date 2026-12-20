@@ -2,7 +2,6 @@ import React from 'react';
 import {
   ArrowsLeftRight,
   Globe,
-  Keyboard,
   MagnifyingGlass,
   Moon,
   Plus,
@@ -17,7 +16,6 @@ interface FloatingDockProps {
   onQuickInvoice: () => void;
   onOpenTransfer: () => void;
   onOpenGodams: () => void;
-  onOpenShortcuts: () => void;
   onOpenBrandCodes: () => void;
 }
 
@@ -28,7 +26,6 @@ export const FloatingDock: React.FC<FloatingDockProps> = ({
   onQuickInvoice,
   onOpenTransfer,
   onOpenGodams,
-  onOpenShortcuts,
   onOpenBrandCodes,
 }) => {
   const buttons = [
@@ -67,12 +64,6 @@ export const FloatingDock: React.FC<FloatingDockProps> = ({
       label: 'Brand Initials & Codes (B)',
       icon: <Tag size={16} />,
       onClick: onOpenBrandCodes,
-    },
-    {
-      id: 'keys',
-      label: 'Keyboard Shortcuts (?)',
-      icon: <Keyboard size={16} />,
-      onClick: onOpenShortcuts,
     },
   ];
 

@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { LockKey, SignOut, UserCheck, X } from '@phosphor-icons/react';
+import { Eye, EyeSlash, LockKey, SignOut, UserCheck, X } from '@phosphor-icons/react';
 import {
   OPERATOR_ROLES,
   OperatorRole,
@@ -38,6 +38,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [selectedProfile, setSelectedProfile] = useState<OperatorRole>(operatorRole);
   const [email, setEmail] = useState(PROFILE_CLOUD_EMAILS[operatorRole]);
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const dialogRef = useRef<HTMLDivElement>(null);
 
@@ -206,15 +207,25 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             </div>
           </div>
 
-          <input
-            type="password"
-            required
-            minLength={4}
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            placeholder={`Enter Password for ${ROLE_LABELS[selectedProfile]}`}
-            className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
-          />
+          <div className="relative">
+            <input
+              type={showPassword ? 'text' : 'password'}
+              required
+              minLength={4}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder={`Enter Password for ${ROLE_LABELS[selectedProfile]}`}
+              className="w-full px-3 py-2 pr-9 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+            />
+            <button
+              type="button"
+              onClick={() => setShowPassword((v) => !v)}
+              aria-label={showPassword ? 'Hide password' : 'Show password'}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+            >
+              {showPassword ? <EyeSlash size={15} /> : <Eye size={15} />}
+            </button>
+          </div>
 
           <div className="flex gap-2">
             <button

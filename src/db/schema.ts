@@ -156,6 +156,7 @@ export const products = pgTable(
     category: text('category').notNull(),
     size: text('size').notNull(),
     rows: text('rows'),
+    finType: text('fin_type'),
     unitMode: text('unit_mode').notNull().default('pc'), // pc | kg
     avgCost: integer('avg_cost').notNull().default(0),
     sellPrice: integer('sell_price').notNull().default(0),

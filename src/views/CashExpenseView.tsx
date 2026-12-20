@@ -35,8 +35,8 @@ export const CashExpenseView: React.FC<{ onShowToast: (msg: string) => void }> =
     [expenses]
   );
 
-  const [shiftOperator, setShiftOperator] = useState('S.M. Waleed (Plaza)');
-  const [countedCash, setCountedCash] = useState(() => String(drawer.cashInDrawer));
+  const [shiftOperator, setShiftOperator] = useState('');
+  const [countedCash, setCountedCash] = useState('');
   const [shiftNote, setShiftNote] = useState('');
   const [activeZReport, setActiveZReport] = useState<ShiftClosing | null>(null);
 

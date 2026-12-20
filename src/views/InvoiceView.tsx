@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DownloadSimple, Plus } from '@phosphor-icons/react';
-import { canSeeProfit, GodamId, Invoice } from '../schemas/erpSchemas';
+import { canEditRecords, canSeeProfit, GodamId, Invoice } from '../schemas/erpSchemas';
 import { useErpStore } from '../store/useErpStore';
 import { computeLineAmounts } from '../engine/costing';
 import {
@@ -43,7 +43,7 @@ export const InvoiceView: React.FC<{
   } = useErpStore();
 
   const showProfitAllowed = canSeeProfit(operatorRole, profileVisibility);
-  const isAdmin1 = operatorRole === 'admin_1';
+  const isAdmin1 = canEditRecords(operatorRole);
 
   const [activeTab, setActiveTab] = useState<InvoiceTab>(initialTab);
   const [deskFilter, setDeskFilter] = useState<DeskFilter>('all');
@@ -94,8 +94,9 @@ export const InvoiceView: React.FC<{
     const q = deskSearch.trim().toLowerCase();
     return invoices.filter((inv) => {
       const meta = aging.invoiceStatuses[inv.id];
-      if (deskFilter === 'overdue' && meta?.status !== 'overdue') return false;
-      if (deskFilter === 'partial' && meta?.status !== 'partial') return false;
+      if (deskFilter === 'overdue' && !(inv.isWalking && (meta?.balanceDue ?? 0) > 0)) {
+        return false;
+      }
       if (deskFilter === 'paid' && meta?.status !== 'paid') return false;
       if (deskDateFrom && inv.date < deskDateFrom) return false;
       if (deskDateTo && inv.date > deskDateTo) return false;
@@ -423,6 +424,7 @@ export const InvoiceView: React.FC<{
     const amt = Math.max(0, Number(quickPayAmount) || 0);
     const res = recordPayment({
       customerId: selectedInvoice.customerId,
+      invoiceId: selectedInvoice.id,
       amount: amt,
       method: quickPayMethod,
       entryType: 'Payment',

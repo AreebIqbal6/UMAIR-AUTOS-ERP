@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { ImageSquare, Tag, UserPlus, Warehouse as WarehouseIcon, X } from '@phosphor-icons/react';
+import { Buildings, ImageSquare, Tag, UserPlus, Warehouse as WarehouseIcon, X } from '@phosphor-icons/react';
 import { useErpStore } from '../store/useErpStore';
 import {
   type BrandMeta,
@@ -7,17 +7,19 @@ import {
   FIN_TYPES,
   type FinRowRange,
   type FinType,
+  type SupplierPayable,
 } from '../schemas/erpSchemas';
 import { getBrandInitialCode } from '../data/inventoryCatalog';
 import { useFocusTrap } from '../hooks/useFocusTrap';
 
-export type QuickCreateType = null | 'customer' | 'warehouse' | 'brand';
+export type QuickCreateType = null | 'customer' | 'supplier' | 'warehouse' | 'brand';
 
 interface QuickCreateModalsProps {
   type: QuickCreateType;
   onClose: () => void;
   onShowToast: (msg: string) => void;
   onCustomerCreated?: (customer: Customer) => void;
+  onSupplierCreated?: (supplier: SupplierPayable) => void;
   onBrandCreated?: (brandName: string) => void;
 }
 
@@ -28,24 +30,31 @@ export const QuickCreateModals: React.FC<QuickCreateModalsProps> = ({
   onClose,
   onShowToast,
   onCustomerCreated,
+  onSupplierCreated,
   onBrandCreated,
 }) => {
-  const { addCustomer, addWarehouse, addBrand } = useErpStore();
+  const { addCustomer, addSupplier, addWarehouse, addBrand } = useErpStore();
 
-  // Customer fields
+  // Customer fields (zero pre-filled defaults)
   const [custName, setCustName] = useState('');
   const [custPhone, setCustPhone] = useState('');
-  const [custCity, setCustCity] = useState('Karachi');
-  const [custOpening, setCustOpening] = useState('0');
+  const [custCity, setCustCity] = useState('');
+  const [custOpening, setCustOpening] = useState('');
+
+  // Supplier fields (zero pre-filled defaults)
+  const [supName, setSupName] = useState('');
+  const [supPhone, setSupPhone] = useState('');
+  const [supCity, setSupCity] = useState('');
+  const [supOpening, setSupOpening] = useState('');
 
   // Warehouse fields
   const [whCode, setWhCode] = useState('');
   const [whName, setWhName] = useState('');
   const [whSubtitle, setWhSubtitle] = useState('');
-  const [whBins, setWhBins] = useState('120');
+  const [whBins, setWhBins] = useState('');
   const [whColor, setWhColor] = useState(COLOR_OPTIONS[0]);
 
-  // Brand fields (Name + Code + Separate Fin Rows + Sizes + Image Extract)
+  // Brand fields (Name + Code + Separate Fin Rows + Image Extract)
   const [brandName, setBrandName] = useState('');
   const [brandCode, setBrandCode] = useState('');
   const [finTypes, setFinTypes] = useState<FinType[]>(['ZigZag', 'Flat Fin']);
@@ -53,7 +62,6 @@ export const QuickCreateModals: React.FC<QuickCreateModalsProps> = ({
     ZigZag: { minRows: 2, maxRows: 8 },
     'Flat Fin': { minRows: 2, maxRows: 8 },
   });
-  const [brandSizes, setBrandSizes] = useState('');
   const [extractingImage, setExtractingImage] = useState(false);
   const [imagePreviewUrl, setImagePreviewUrl] = useState<string | null>(null);
   const brandImageInputRef = useRef<HTMLInputElement>(null);
@@ -65,13 +73,35 @@ export const QuickCreateModals: React.FC<QuickCreateModalsProps> = ({
 
   const submitCustomer = (e: React.FormEvent) => {
     e.preventDefault();
-    const res = addCustomer(custName, custCity, Number(custOpening) || 0, custPhone);
+    const res = addCustomer(custName, custCity || 'Karachi', Number(custOpening) || 0, custPhone);
     if (res.ok) {
       onShowToast(res.message);
       if (res.customer && onCustomerCreated) onCustomerCreated(res.customer);
       setCustName('');
       setCustPhone('');
-      setCustOpening('0');
+      setCustCity('');
+      setCustOpening('');
+      onClose();
+    } else {
+      onShowToast(res.error);
+    }
+  };
+
+  const submitSupplier = (e: React.FormEvent) => {
+    e.preventDefault();
+    const res = addSupplier({
+      vendorName: supName,
+      city: supCity || 'Karachi',
+      phone: supPhone || undefined,
+      openingPayable: Number(supOpening) || 0,
+    });
+    if (res.ok) {
+      onShowToast(res.message);
+      if (res.supplier && onSupplierCreated) onSupplierCreated(res.supplier);
+      setSupName('');
+      setSupPhone('');
+      setSupCity('');
+      setSupOpening('');
       onClose();
     } else {
       onShowToast(res.error);
@@ -113,10 +143,6 @@ export const QuickCreateModals: React.FC<QuickCreateModalsProps> = ({
       overallMin = Math.min(overallMin, lo);
       overallMax = Math.max(overallMax, hi);
     }
-    const sizes = brandSizes
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean);
     const res = addBrand({
       name: clean,
       code: brandCode.trim().toUpperCase() || undefined,
@@ -124,14 +150,13 @@ export const QuickCreateModals: React.FC<QuickCreateModalsProps> = ({
       minRows: overallMin,
       maxRows: overallMax,
       finRowConfig,
-      sizes,
+      sizes: [],
     });
     if (res.ok) {
       onShowToast(res.message);
       onBrandCreated?.(clean);
       setBrandName('');
       setBrandCode('');
-      setBrandSizes('');
       setImagePreviewUrl(null);
       onClose();
     } else {
@@ -180,9 +205,6 @@ export const QuickCreateModals: React.FC<QuickCreateModalsProps> = ({
         if (json.extracted.code) setBrandCode(json.extracted.code.toUpperCase().slice(0, 6));
         if (Array.isArray(json.extracted.finTypes) && json.extracted.finTypes.length > 0) {
           setFinTypes(json.extracted.finTypes);
-        }
-        if (Array.isArray(json.extracted.sizes) && json.extracted.sizes.length > 0) {
-          setBrandSizes(json.extracted.sizes.join(', '));
         }
         onShowToast('Extracted brand details from uploaded image — verify and save!');
       } else {
@@ -258,6 +280,7 @@ export const QuickCreateModals: React.FC<QuickCreateModalsProps> = ({
                   type="text"
                   value={custCity}
                   onChange={(e) => setCustCity(e.target.value)}
+                  placeholder="e.g. Karachi"
                   className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
                 />
               </label>
@@ -270,6 +293,7 @@ export const QuickCreateModals: React.FC<QuickCreateModalsProps> = ({
                   min={0}
                   value={custOpening}
                   onChange={(e) => setCustOpening(e.target.value)}
+                  placeholder="0"
                   className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] tabular-nums"
                 />
               </label>
@@ -287,6 +311,93 @@ export const QuickCreateModals: React.FC<QuickCreateModalsProps> = ({
                 className="px-4 py-1.5 rounded-full bg-[var(--brand-crimson)] hover:bg-[var(--brand-crimson-hover)] text-white text-[12px] font-semibold cursor-pointer btn-press"
               >
                 Save Customer
+              </button>
+            </div>
+          </form>
+        )}
+
+        {type === 'supplier' && (
+          <form onSubmit={submitSupplier} className="space-y-3.5">
+            <div className="flex items-center justify-between gap-2 pb-2 border-b border-[var(--border-subtle)]">
+              <div className="inline-flex items-center gap-2 text-[15px] font-bold text-[var(--text-primary)]">
+                <Buildings size={17} className="text-[var(--brand-crimson)]" />
+                <span>Quick Add Supplier</span>
+              </div>
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Close supplier modal"
+                className="p-1 rounded-full text-[var(--text-muted)] cursor-pointer"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[12px]">
+              <label className="block sm:col-span-2">
+                <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                  Supplier / Factory Name *
+                </span>
+                <input
+                  type="text"
+                  autoFocus
+                  required
+                  value={supName}
+                  onChange={(e) => setSupName(e.target.value)}
+                  placeholder="e.g. Alpha Radiators Karachi"
+                  className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+                />
+              </label>
+              <label className="block">
+                <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                  Phone / WhatsApp
+                </span>
+                <input
+                  type="text"
+                  value={supPhone}
+                  onChange={(e) => setSupPhone(e.target.value)}
+                  placeholder="03XX-XXXXXXX"
+                  className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+                />
+              </label>
+              <label className="block">
+                <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                  City
+                </span>
+                <input
+                  type="text"
+                  value={supCity}
+                  onChange={(e) => setSupCity(e.target.value)}
+                  placeholder="e.g. Karachi"
+                  className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+                />
+              </label>
+              <label className="block sm:col-span-2">
+                <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                  Opening Payable (Rs)
+                </span>
+                <input
+                  type="number"
+                  min={0}
+                  value={supOpening}
+                  onChange={(e) => setSupOpening(e.target.value)}
+                  placeholder="0"
+                  className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] tabular-nums"
+                />
+              </label>
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-4 py-1.5 rounded-full border border-[var(--border-subtle)] text-[12px] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-1.5 rounded-full bg-[var(--brand-crimson)] hover:bg-[var(--brand-crimson-hover)] text-white text-[12px] font-semibold cursor-pointer btn-press"
+              >
+                Save Supplier
               </button>
             </div>
           </form>
@@ -528,19 +639,6 @@ export const QuickCreateModals: React.FC<QuickCreateModalsProps> = ({
                   </div>
                 ))}
               </div>
-
-              <label className="block">
-                <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
-                  4. Sizes (comma-separated)
-                </span>
-                <input
-                  type="text"
-                  value={brandSizes}
-                  onChange={(e) => setBrandSizes(e.target.value)}
-                  placeholder="e.g. 26x25, 28x28, 30x30"
-                  className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
-                />
-              </label>
 
               <div className="p-2.5 rounded-xl bg-[var(--bg-surface-subtle)] border border-dashed border-[var(--border-subtle)] flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">

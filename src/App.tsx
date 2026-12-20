@@ -1,4 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
+import { Eye, EyeSlash } from '@phosphor-icons/react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Toaster, toast } from 'sonner';
 import { useErpStore } from './store/useErpStore';
@@ -96,6 +97,7 @@ export function App() {
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [gateRole, setGateRole] = useState<OperatorRole>('admin_1');
   const [gatePassword, setGatePassword] = useState('');
+  const [showGatePassword, setShowGatePassword] = useState(false);
   const [gateBusy, setGateBusy] = useState(false);
   const [reqDevName, setReqDevName] = useState(() => useErpStore.getState().deviceName);
   const [reqOpName, setReqOpName] = useState('');
@@ -313,10 +315,7 @@ export function App() {
 
       if (isEditableTarget(e.target) || modal) return;
 
-      if (e.key === '?' || (e.shiftKey && e.key === '/')) {
-        e.preventDefault();
-        setModal('shortcuts');
-      } else if (e.key.toLowerCase() === 'b' && !e.altKey && !e.ctrlKey && !e.metaKey) {
+      if (e.key.toLowerCase() === 'b' && !e.altKey && !e.ctrlKey && !e.metaKey) {
         e.preventDefault();
         setModal('brand-codes');
       } else if (e.key === '/' && routeState !== 'stock' && routeState !== 'invoices') {
@@ -565,15 +564,25 @@ export function App() {
               </button>
             ))}
           </div>
-          <input
-            type="password"
-            required
-            autoFocus
-            value={gatePassword}
-            onChange={(e) => setGatePassword(e.target.value)}
-            placeholder="Enter Profile Password"
-            className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[13px]"
-          />
+          <div className="relative">
+            <input
+              type={showGatePassword ? 'text' : 'password'}
+              required
+              autoFocus
+              value={gatePassword}
+              onChange={(e) => setGatePassword(e.target.value)}
+              placeholder="Enter Profile Password"
+              className="w-full px-3.5 py-2.5 pr-10 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[13px]"
+            />
+            <button
+              type="button"
+              onClick={() => setShowGatePassword((v) => !v)}
+              aria-label={showGatePassword ? 'Hide password' : 'Show password'}
+              className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+            >
+              {showGatePassword ? <EyeSlash size={16} /> : <Eye size={16} />}
+            </button>
+          </div>
           <button
             type="submit"
             disabled={gateBusy}
@@ -719,7 +728,6 @@ export function App() {
         onOpenTransfer={() => openTransferModal()}
         onOpenGodams={() => navigate('stock', 'godams')}
         onOpenBrandCodes={() => setModal('brand-codes')}
-        onOpenShortcuts={() => setModal('shortcuts')}
       />
 
       <main id="main-content" className="w-full max-w-[1380px] mx-auto px-4 sm:px-6 lg:px-10 xl:pl-16 pt-2">
@@ -793,6 +801,7 @@ export function App() {
                 <LedgerView
                   key={ledgerKeyCounter}
                   initialPartyId={selectedLedgerPartyId}
+                  onOpenInvoice={openInvoiceById}
                   onOpenQuickModal={setQuickCreateModal}
                   onShowToast={showToast}
                 />

@@ -2,6 +2,8 @@ import React, { useMemo, useState } from 'react';
 import {
   Check,
   Desktop,
+  Eye,
+  EyeSlash,
   Key,
   Lock,
   Plus,
@@ -56,6 +58,8 @@ export const ApprovalsView: React.FC<{ onShowToast: (msg: string) => void }> = (
   const [pwRole, setPwRole] = useState<OperatorRole>('admin_2');
   const [pwAdmin1, setPwAdmin1] = useState('');
   const [pwNext, setPwNext] = useState('');
+  const [showPwAdmin1, setShowPwAdmin1] = useState(false);
+  const [showPwNext, setShowPwNext] = useState(false);
 
   const pendingDevices = useMemo(
     () => registeredDevices.filter((d) => d.status === 'pending'),
@@ -483,23 +487,43 @@ export const ApprovalsView: React.FC<{ onShowToast: (msg: string) => void }> = (
                     </option>
                   ))}
                 </select>
-                <input
-                  type="password"
-                  required
-                  value={pwAdmin1}
-                  onChange={(e) => setPwAdmin1(e.target.value)}
-                  placeholder="Current ADMIN 1 Password"
-                  className="px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
-                />
-                <input
-                  type="password"
-                  required
-                  minLength={6}
-                  value={pwNext}
-                  onChange={(e) => setPwNext(e.target.value)}
-                  placeholder="New Password (min 6 chars)"
-                  className="px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
-                />
+                <div className="relative">
+                  <input
+                    type={showPwAdmin1 ? 'text' : 'password'}
+                    required
+                    value={pwAdmin1}
+                    onChange={(e) => setPwAdmin1(e.target.value)}
+                    placeholder="Current ADMIN 1 Password"
+                    className="w-full px-3 py-2 pr-9 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPwAdmin1((v) => !v)}
+                    aria-label={showPwAdmin1 ? 'Hide password' : 'Show password'}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                  >
+                    {showPwAdmin1 ? <EyeSlash size={15} /> : <Eye size={15} />}
+                  </button>
+                </div>
+                <div className="relative">
+                  <input
+                    type={showPwNext ? 'text' : 'password'}
+                    required
+                    minLength={6}
+                    value={pwNext}
+                    onChange={(e) => setPwNext(e.target.value)}
+                    placeholder="New Password (min 6 chars)"
+                    className="w-full px-3 py-2 pr-9 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPwNext((v) => !v)}
+                    aria-label={showPwNext ? 'Hide password' : 'Show password'}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                  >
+                    {showPwNext ? <EyeSlash size={15} /> : <Eye size={15} />}
+                  </button>
+                </div>
                 <button
                   type="submit"
                   className="px-4 py-2 rounded-full bg-[var(--brand-crimson)] text-white font-semibold cursor-pointer btn-press"

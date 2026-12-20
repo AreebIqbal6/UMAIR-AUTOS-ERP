@@ -25,7 +25,7 @@ import {
   type GodamAvailabilityCheck,
 } from '../../engine/inventory';
 import { DatePickerInput } from '../../components/DatePickerInput';
-import { ProductSearchCombobox } from '../../components/ProductSearchCombobox';
+import { ProductSearchCombobox, SearchableSelect } from '../../components/ProductSearchCombobox';
 import { LiveReceiptPreview } from '../../components/LiveReceiptPreview';
 
 export interface DraftLine {
@@ -94,7 +94,7 @@ interface InvoiceBuilderTabProps {
 export const InvoiceBuilderTab: React.FC<InvoiceBuilderTabProps> = ({
   showProfitAllowed,
   builderFormRef,
-  builderCustomerRef,
+  builderCustomerRef: _builderCustomerRef,
   warehouses,
   brandConfigs,
   products,
@@ -140,6 +140,7 @@ export const InvoiceBuilderTab: React.FC<InvoiceBuilderTabProps> = ({
   const [revealProfit, setRevealProfit] = useState(false);
   const [showDateUnlock, setShowDateUnlock] = useState(false);
   const [dateUnlockPwd, setDateUnlockPwd] = useState('');
+  const [showDateUnlockPwd, setShowDateUnlockPwd] = useState(false);
   const canShowProfit = showProfitAllowed && revealProfit;
   const hasNamedWalkIn = Boolean(selectedBuilderCustomer?.isWalking && walkInName.trim().length > 0);
 
@@ -173,15 +174,6 @@ export const InvoiceBuilderTab: React.FC<InvoiceBuilderTabProps> = ({
                 <span>{canShowProfit ? 'Hide Profit' : 'Show Profit'}</span>
               </button>
             )}
-            <button
-              type="button"
-              onClick={onAddDraftLine}
-              title="Shortcut: F2"
-              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[11.5px] font-medium cursor-pointer btn-press"
-            >
-              <Plus size={13} />
-              <span>Add Line [F2]</span>
-            </button>
           </div>
         </div>
 
@@ -232,26 +224,25 @@ export const InvoiceBuilderTab: React.FC<InvoiceBuilderTabProps> = ({
               Customer / Party
             </span>
             <div className="flex items-center gap-1.5">
-              <select
-                ref={builderCustomerRef}
-                autoFocus
-                value={customerId}
-                onChange={(e) => {
-                  const nextId = e.target.value;
-                  onChangeCustomerId(nextId);
-                  const c = customers.find((x) => x.id === nextId);
-                  if (c?.isWalking && paymentMethod === 'Credit') {
-                    onChangePaymentMethod('Cash');
-                  }
-                }}
-                className="flex-1 min-w-0 px-2.5 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
-              >
-                {customers.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name} ({c.city})
-                  </option>
-                ))}
-              </select>
+              <div className="flex-1 min-w-0">
+                <SearchableSelect
+                  ariaLabel="Select Customer / Party"
+                  value={customerId}
+                  onChange={(nextId) => {
+                    onChangeCustomerId(nextId);
+                    const c = customers.find((x) => x.id === nextId);
+                    if (c?.isWalking && paymentMethod === 'Credit') {
+                      onChangePaymentMethod('Cash');
+                    }
+                  }}
+                  placeholder="Type customer name..."
+                  options={customers.map((c) => ({
+                    value: c.id,
+                    label: c.name,
+                    sublabel: c.city,
+                  }))}
+                />
+              </div>
               <button
                 type="button"
                 onClick={onOpenQuickAddCustomer}
@@ -329,14 +320,24 @@ export const InvoiceBuilderTab: React.FC<InvoiceBuilderTabProps> = ({
             />
             {showDateUnlock && !dateUnlocked && (
               <div className="mt-1.5 flex items-center gap-1">
-                <input
-                  type="password"
-                  value={dateUnlockPwd}
-                  onChange={(e) => setDateUnlockPwd(e.target.value)}
-                  placeholder="ADMIN 1 password"
-                  aria-label="ADMIN 1 password to unlock invoice date"
-                  className="flex-1 min-w-0 px-2 py-1 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-strong)] text-[11px]"
-                />
+                <div className="relative flex-1 min-w-0">
+                  <input
+                    type={showDateUnlockPwd ? 'text' : 'password'}
+                    value={dateUnlockPwd}
+                    onChange={(e) => setDateUnlockPwd(e.target.value)}
+                    placeholder="Admin password"
+                    aria-label="Admin password to unlock invoice date"
+                    className="w-full px-2 py-1 pr-7 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-strong)] text-[11px]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowDateUnlockPwd((v) => !v)}
+                    aria-label={showDateUnlockPwd ? 'Hide password' : 'Show password'}
+                    className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] cursor-pointer"
+                  >
+                    {showDateUnlockPwd ? <EyeSlash size={12} /> : <Eye size={12} />}
+                  </button>
+                </div>
                 <button
                   type="button"
                   onClick={async () => {
@@ -596,6 +597,18 @@ export const InvoiceBuilderTab: React.FC<InvoiceBuilderTabProps> = ({
               </div>
             );
           })}
+
+          <div className="flex justify-end pt-1">
+            <button
+              type="button"
+              onClick={onAddDraftLine}
+              title="Shortcut: F2"
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--brand-navy)] text-white text-[11.5px] font-semibold cursor-pointer btn-press shadow-xs"
+            >
+              <Plus size={13} weight="bold" />
+              <span>+ Add Line [F2]</span>
+            </button>
+          </div>
         </div>
 
         {/* Overall Invoice Comment / Remarks */}

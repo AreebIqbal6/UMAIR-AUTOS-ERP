@@ -12,6 +12,7 @@ import {
   CreateInvoiceSchema,
   CreateProductSchema,
   CreateReceivingBatchSchema,
+  CreateSupplierSchema,
   CreateWarehouseSchema,
   Customer,
   DecideDeviceSchema,
@@ -92,6 +93,7 @@ export type ActionResult =
       message: string;
       invoice?: Invoice;
       customer?: Customer;
+      supplier?: SupplierPayable;
       batch?: ReceivingBatch;
     }
   | { ok: false; error: string };
@@ -210,17 +212,26 @@ interface ErpState {
   addProduct: (input: {
     sku?: string;
     brand: string;
-    name: string;
-    category: Product['category'];
+    name?: string;
+    category?: Product['category'];
     size: string;
     rows?: string;
-    unitMode: Product['unitMode'];
+    finType?: Product['finType'];
+    unitMode?: Product['unitMode'];
     avgCost: number;
-    sellPrice: number;
-    kgPerPc: number;
-    reorderPoint: number;
-    initialGodam: GodamId;
-    initialQty: number;
+    sellPrice?: number;
+    kgPerPc?: number;
+    reorderPoint?: number;
+    initialGodam?: GodamId;
+    initialQty?: number;
+  }) => ActionResult;
+
+  addSupplier: (input: {
+    vendorName: string;
+    city?: string;
+    phone?: string;
+    openingPayable?: number;
+    note?: string;
   }) => ActionResult;
 
   addStockIntake: (input: {
@@ -282,6 +293,7 @@ interface ErpState {
 
   recordPayment: (input: {
     customerId: string;
+    invoiceId?: string;
     amount: number;
     method: 'Cash' | 'Bank';
     entryType: 'Payment' | 'Advance';
@@ -903,9 +915,11 @@ export const useErpStore = create<ErpState>()(
         }
         const d = parsed.data;
         const usedSkus = new Set(get().products.map((p) => p.sku.toUpperCase()));
+        const resolvedName =
+          d.name?.trim() || [d.size, d.rows, d.finType].filter(Boolean).join(' ') || d.size;
         const finalSku = d.sku
           ? d.sku.toUpperCase()
-          : generateSmartSku(d.brand, d.name, usedSkus);
+          : generateSmartSku(d.brand, resolvedName, usedSkus);
         if (d.sku && usedSkus.has(finalSku)) {
           return { ok: false, error: `SKU ${finalSku} already exists` };
         }
@@ -917,10 +931,11 @@ export const useErpStore = create<ErpState>()(
           id: makeUniqueId('p'),
           sku: finalSku,
           brand: d.brand,
-          name: d.name,
+          name: resolvedName,
           category: d.category,
           size: d.size,
           rows: d.rows || undefined,
+          finType: d.finType,
           unitMode: d.unitMode,
           avgCost: d.avgCost,
           sellPrice: d.sellPrice,
@@ -1072,10 +1087,26 @@ export const useErpStore = create<ErpState>()(
             )
           : state.suppliers;
 
+        const supBillEntry: LedgerEntry | null = supplierId
+          ? {
+              id: makeUniqueId('lg-rcvb'),
+              date,
+              partyId: supplierId,
+              partyName: supplierName,
+              partyType: 'Supplier',
+              entryType: 'Bill',
+              method: 'Ledger',
+              debit: 0,
+              credit: totalCost,
+              note: `${batchId}${referenceNo ? ` (${referenceNo})` : ''} · ${totalQty} pcs -> ${godam}`,
+            }
+          : null;
+
         set({
           products: workingProducts,
           suppliers: nextSuppliers,
           receivingBatches: [newBatch, ...state.receivingBatches],
+          ledgerEntries: supBillEntry ? [supBillEntry, ...state.ledgerEntries] : state.ledgerEntries,
           ownerAlerts: [
             createAlertEntry({
               deviceName: state.deviceName,
@@ -1538,7 +1569,7 @@ export const useErpStore = create<ErpState>()(
         if (!parsed.success) {
           return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid payment' };
         }
-        const { customerId, amount, method, entryType, date, note } = parsed.data;
+        const { customerId, invoiceId, amount, method, entryType, date, note } = parsed.data;
         const customer = get().customers.find((c) => c.id === customerId);
         if (!customer) return { ok: false, error: 'Customer not found' };
 
@@ -1556,6 +1587,13 @@ export const useErpStore = create<ErpState>()(
         };
 
         set((s) => ({
+          invoices: invoiceId
+            ? s.invoices.map((inv) =>
+                inv.id === invoiceId
+                  ? { ...inv, paidAmount: Math.min(inv.subtotal, inv.paidAmount + amount) }
+                  : inv
+              )
+            : s.invoices,
           ledgerEntries: [entry, ...s.ledgerEntries],
           ownerAlerts: [
             createAlertEntry({
@@ -1563,7 +1601,7 @@ export const useErpStore = create<ErpState>()(
               actorRole: s.operatorRole,
               title: `${entryType} recorded · ${customer.name}`,
               detail: `Rs ${amount.toLocaleString()} via ${method}`,
-              refId: entry.id,
+              refId: invoiceId || entry.id,
             }),
             ...s.ownerAlerts,
           ].slice(0, 60),
@@ -1571,7 +1609,7 @@ export const useErpStore = create<ErpState>()(
         void enqueueSyncMutation(
           'PAYMENT',
           `${customer.name} ${entryType} Rs ${amount.toLocaleString()}`,
-          { customerId, amount, method, entryType, date, note }
+          { customerId, ...(invoiceId ? { invoiceId } : {}), amount, method, entryType, date, note }
         ).then((count) => set({ pendingSyncCount: count }));
 
         return {
@@ -1628,6 +1666,55 @@ export const useErpStore = create<ErpState>()(
         };
       },
 
+      addSupplier: (raw) => {
+        const parsed = CreateSupplierSchema.safeParse(raw);
+        if (!parsed.success) {
+          return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid supplier details' };
+        }
+        const d = parsed.data;
+        const existing = get().suppliers;
+        if (existing.some((s) => s.vendorName.toLowerCase() === d.vendorName.toLowerCase())) {
+          return { ok: false, error: `Supplier "${d.vendorName}" already exists` };
+        }
+        const sup: SupplierPayable = {
+          id: makeUniqueId('sup'),
+          vendorName: d.vendorName,
+          city: d.city || 'Karachi',
+          phone: d.phone || undefined,
+          totalBilled: d.openingPayable,
+          totalPaid: 0,
+          note: d.note || '',
+        };
+        const openingEntry: LedgerEntry | null =
+          d.openingPayable > 0
+            ? {
+                id: makeUniqueId('lg-sup-op'),
+                date: getKarachiTodayIso(),
+                partyId: sup.id,
+                partyName: sup.vendorName,
+                partyType: 'Supplier',
+                entryType: 'Opening',
+                method: 'Ledger',
+                debit: 0,
+                credit: d.openingPayable,
+                note: d.note || 'Opening supplier payable balance',
+              }
+            : null;
+        set((s) => ({
+          suppliers: [sup, ...s.suppliers],
+          ledgerEntries: openingEntry ? [openingEntry, ...s.ledgerEntries] : s.ledgerEntries,
+        }));
+        void enqueueSyncMutation('ADD_SUPPLIER', `Add supplier ${sup.vendorName}`, {
+          id: sup.id,
+          vendorName: sup.vendorName,
+          city: sup.city,
+          phone: sup.phone,
+          openingPayable: d.openingPayable,
+          note: sup.note,
+        }).then((count) => set({ pendingSyncCount: count }));
+        return { ok: true, message: `Added supplier "${sup.vendorName}"`, supplier: sup };
+      },
+
       recordSupplierPayment: (raw) => {
         const parsed = SupplierPaymentSchema.safeParse(raw);
         if (!parsed.success) {
@@ -1667,6 +1754,11 @@ export const useErpStore = create<ErpState>()(
             ...s.ownerAlerts,
           ].slice(0, 60),
         }));
+        void enqueueSyncMutation(
+          'SUPPLIER_PAYMENT',
+          `Supplier paid · ${supplier.vendorName} Rs ${amount.toLocaleString()}`,
+          parsed.data
+        ).then((count) => set({ pendingSyncCount: count }));
         return {
           ok: true,
           message: `Paid Rs ${amount.toLocaleString()} to ${supplier.vendorName} (${method})`,

@@ -1,13 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Keyboard, MagnifyingGlass, Tag, X } from '@phosphor-icons/react';
+import { MagnifyingGlass, Tag, X } from '@phosphor-icons/react';
 import { GodamId } from '../schemas/erpSchemas';
 import { getBrandInitialCode } from '../data/inventoryCatalog';
 import { matchesProductQuery, pickBestGodam } from '../engine/inventory';
 import { useErpStore } from '../store/useErpStore';
-import { KEYBOARD_SHORTCUT_GROUPS } from '../utils/keyboard';
 import { MainNavId } from './TopNav';
 
-export type ModalType = null | 'search' | 'transfer' | 'shortcuts' | 'brand-codes';
+export type ModalType = null | 'search' | 'transfer' | 'brand-codes';
 
 interface AppModalsProps {
   modal: ModalType;
@@ -57,7 +56,7 @@ export const AppModals: React.FC<AppModalsProps> = ({
     warehouses.find((w) => w.id !== fromGodam)?.id ||
     warehouses[0]?.id ||
     'GSA';
-  const [qty, setQty] = useState('2');
+  const [qty, setQty] = useState('');
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -261,9 +260,7 @@ export const AppModals: React.FC<AppModalsProps> = ({
       onClick={onClose}
     >
       <div
-        className={`w-full ${
-          modal === 'shortcuts' ? 'max-w-2xl' : 'max-w-lg'
-        } cadra-card p-5 shadow-[var(--shadow-dock)] animate-[modalIn_180ms_cubic-bezier(0.23,1,0.32,1)]`}
+        className="w-full max-w-lg cadra-card p-5 shadow-[var(--shadow-dock)] animate-[modalIn_180ms_cubic-bezier(0.23,1,0.32,1)]"
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
@@ -349,55 +346,6 @@ export const AppModals: React.FC<AppModalsProps> = ({
                   No matching SKUs, customers, invoices, or commands.
                 </div>
               )}
-            </div>
-          </div>
-        )}
-
-        {modal === 'shortcuts' && (
-          <div className="space-y-4">
-            <div className="flex items-center justify-between pb-2 border-b border-[var(--border-subtle)]">
-              <div className="inline-flex items-center gap-2 text-[15px] font-bold text-[var(--text-primary)]">
-                <Keyboard size={18} className="text-[var(--brand-crimson)]" />
-                <span>Keyboard-First Counter Controls (Zero Mouse Required)</span>
-              </div>
-              <button
-                type="button"
-                onClick={onClose}
-                aria-label="Close shortcuts guide"
-                className="p-1.5 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-              >
-                <X size={16} />
-              </button>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-[12px]">
-              {KEYBOARD_SHORTCUT_GROUPS.map((grp) => (
-                <div
-                  key={grp.group}
-                  className="p-3.5 rounded-2xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] space-y-2"
-                >
-                  <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--brand-crimson)]">
-                    {grp.group}
-                  </div>
-                  <div className="space-y-1.5">
-                    {grp.items.map((it) => (
-                      <div key={it.label} className="flex items-center justify-between gap-2">
-                        <span className="text-[var(--text-secondary)]">{it.label}</span>
-                        <div className="flex items-center gap-1 shrink-0">
-                          {it.keys.map((k) => (
-                            <kbd
-                              key={k}
-                              className="px-1.5 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--border-strong)] text-[10.5px] font-mono font-semibold text-[var(--text-primary)]"
-                            >
-                              {k}
-                            </kbd>
-                          ))}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              ))}
             </div>
           </div>
         )}

@@ -5,6 +5,7 @@ import {
   Check,
   CheckSquare,
   Coins,
+  FileXls,
   Package,
   Plus,
   Receipt,
@@ -28,9 +29,11 @@ import {
 } from '../engine/analytics';
 import { CashFlowBars, RevenueCostSpline, type SplinePoint } from '../components/Charts';
 import { DispatchActivityHeatmap } from '../components/ActivityDotMatrix';
+import { SearchableSelect } from '../components/ProductSearchCombobox';
 import { MainNavId } from '../components/TopNav';
 import type { QuickCreateType } from '../components/QuickCreateModals';
 import { getKarachiTodayIso } from '../utils/date';
+import { exportBrandPriceListExcel } from '../utils/exportExcel';
 import { buildWhatsAppUrl, generateDailyOwnerDigestText } from '../utils/whatsapp';
 
 interface DashboardViewProps {
@@ -63,6 +66,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 }) => {
   const {
     warehouses,
+    brandConfigs,
     products,
     customers,
     invoices,
@@ -71,12 +75,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     registeredDevices,
     openingCash,
     openingBank,
+    openingPayable,
     operatorRole,
     profileVisibility,
   } = useErpStore();
 
   const showProfit = canSeeProfit(operatorRole, profileVisibility);
   const [checkedTasks, setCheckedTasks] = useState<Record<string, boolean>>({});
+  const [rateListBrand, setRateListBrand] = useState<string>('');
   const todayIso = useMemo(() => getKarachiTodayIso(), []);
 
   const warehouseIds = useMemo(() => warehouses.map((w) => w.id), [warehouses]);
@@ -115,10 +121,24 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         customers,
         ledgerEntries,
         expenses,
-        openingPayable: 0,
+        openingPayable,
       }),
-    [invoices, products, customers, ledgerEntries, expenses]
+    [invoices, products, customers, ledgerEntries, expenses, openingPayable]
   );
+
+  const rateBrandOptions = useMemo(() => {
+    const names = Array.from(
+      new Set([...Object.values(brandConfigs).map((b) => b.name), ...products.map((p) => p.brand)])
+    ).sort();
+    return names.map((name) => ({ value: name, label: name }));
+  }, [brandConfigs, products]);
+
+  const brandRateItems = useMemo(() => {
+    const list = rateListBrand
+      ? products.filter((p) => p.brand.toLowerCase() === rateListBrand.toLowerCase())
+      : products;
+    return [...list].sort((a, b) => a.brand.localeCompare(b.brand) || a.sku.localeCompare(b.sku));
+  }, [products, rateListBrand]);
 
   const health = useMemo(
     () => computeReceivablesHealth({ invoices, customers, ledgerEntries }),
@@ -322,6 +342,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </button>
           <button
             type="button"
+            onClick={() => onOpenQuickModal?.('supplier')}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[11.5px] font-semibold text-[var(--text-primary)] cursor-pointer btn-press"
+          >
+            <Plus size={13} weight="bold" />
+            <span>+ Add Supplier</span>
+          </button>
+          <button
+            type="button"
             onClick={() => onOpenQuickModal?.('warehouse')}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[11.5px] font-semibold text-[var(--text-primary)] cursor-pointer btn-press"
           >
@@ -414,7 +442,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             Rs {totalReceivable.toLocaleString()}
           </div>
           <div className="text-[11px] text-[var(--text-muted)] tabular-nums">
-            Across {openPartyBalances.length} open party khata{openPartyBalances.length === 1 ? '' : 's'}
+            {openPartyBalances.length} open party · Payables Rs {summary.totalPayables.toLocaleString()}
           </div>
         </article>
 
@@ -824,6 +852,97 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </section>
       </div>
+
+      {/* Customizable Brand Item & Rate List */}
+      <section className="cadra-card p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-[15px] font-bold maxim-bar text-[var(--text-primary)] m-0">
+              Brand Item &amp; Rate List ({brandRateItems.length} SKUs)
+            </h2>
+            <p className="text-[11.5px] text-[var(--text-muted)] m-0 mt-0.5">
+              Type or pick any brand to inspect live rates and export a clean Excel sheet
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 min-w-[220px] sm:min-w-[280px]">
+            <div className="flex-1 min-w-[180px]">
+              <SearchableSelect
+                options={rateBrandOptions}
+                value={rateListBrand}
+                onChange={setRateListBrand}
+                placeholder="All Brands (type to filter)..."
+                ariaLabel="Filter brand rate list"
+              />
+            </div>
+            {rateListBrand && (
+              <button
+                type="button"
+                onClick={() => setRateListBrand('')}
+                className="px-2.5 py-1.5 rounded-full border border-[var(--border-subtle)] text-[11px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                All
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="overflow-x-auto max-h-[340px] overflow-y-auto border border-[var(--border-subtle)] rounded-xl">
+          <table className="w-full text-left border-collapse text-[12px]">
+            <thead className="sticky top-0 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] text-[10.5px] font-semibold uppercase tracking-[0.05em] text-[var(--text-muted)]">
+              <tr>
+                <th className="py-2.5 px-3">Brand</th>
+                <th className="py-2.5 px-3">SKU</th>
+                <th className="py-2.5 px-3">Size</th>
+                <th className="py-2.5 px-3">Rows / Fin</th>
+                <th className="py-2.5 px-3 text-right">Avg Rate (Rs)</th>
+                <th className="py-2.5 px-3 text-right">Stock</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[var(--border-subtle)] tabular-nums">
+              {brandRateItems.slice(0, 120).map((p) => {
+                const rowsFin = [p.rows ? `${p.rows}R` : '', p.finType || ''].filter(Boolean).join(' · ') || 'Standard';
+                return (
+                  <tr key={p.id} className="hover:bg-[var(--bg-surface-subtle)]/60">
+                    <td className="py-2 px-3 font-semibold text-[var(--text-primary)]">{p.brand}</td>
+                    <td className="py-2 px-3 font-mono text-[11px] text-[var(--text-secondary)]">{p.sku}</td>
+                    <td className="py-2 px-3 text-[var(--text-primary)]">{p.size}</td>
+                    <td className="py-2 px-3 text-[var(--text-muted)]">{rowsFin}</td>
+                    <td className="py-2 px-3 text-right font-semibold text-[var(--text-primary)]">
+                      {showProfit ? `Rs ${p.avgCost.toLocaleString()}` : 'Hidden'}
+                    </td>
+                    <td className="py-2 px-3 text-right font-semibold text-[var(--accent-blue)]">
+                      {getTotalStock(p)} pc
+                    </td>
+                  </tr>
+                );
+              })}
+              {brandRateItems.length === 0 && (
+                <tr>
+                  <td colSpan={6} className="py-6 text-center text-[var(--text-muted)]">
+                    No SKUs match the selected brand.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <span className="text-[11px] text-[var(--text-muted)]">
+            {brandRateItems.length > 120
+              ? `Showing first 120 of ${brandRateItems.length} SKUs in preview · Export includes all ${brandRateItems.length} SKUs`
+              : `${brandRateItems.length} SKUs ready for Excel export`}
+          </span>
+          <button
+            type="button"
+            onClick={() => void exportBrandPriceListExcel(rateListBrand || 'All-Brands', brandRateItems)}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[var(--brand-navy)] text-white text-[12px] font-semibold cursor-pointer btn-press shadow-xs"
+          >
+            <FileXls size={15} weight="bold" />
+            <span>Export to Excel (.xlsx)</span>
+          </button>
+        </div>
+      </section>
     </div>
   );
 };
