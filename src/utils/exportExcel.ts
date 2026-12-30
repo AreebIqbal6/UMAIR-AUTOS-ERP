@@ -13,6 +13,7 @@ import { getTotalStock } from '../engine/inventory';
 import { computeCustomerBalance, computeSupplierBalance } from '../engine/ledger';
 import { computeMonthlySummary } from '../engine/analytics';
 import { getKarachiTodayIso } from './date';
+import { formatRowsLabel } from './format';
 import { sanitizeSpreadsheetCell, triggerBlobDownload } from './exportSafe';
 
 /**
@@ -238,7 +239,8 @@ export async function buildSingleInvoiceExcelBytes(invoice: Invoice): Promise<Ui
 
 export async function exportBrandPriceListExcel(
   brandName: string,
-  items: Product[]
+  items: Product[],
+  includeCost = true
 ): Promise<void> {
   const wb = new ExcelJS.Workbook();
   wb.creator = 'Umair Autos ERP (Karachi)';
@@ -250,22 +252,26 @@ export async function exportBrandPriceListExcel(
     { header: 'SKU', key: 'sku', width: 16 },
     { header: 'Size', key: 'size', width: 16 },
     { header: 'Rows / Fin', key: 'rowsFin', width: 18 },
-    { header: 'Avg Rate (Rs)', key: 'avgRate', width: 16 },
+    ...(includeCost ? [{ header: 'Avg Cost (Rs)', key: 'avgCost', width: 16 }] : []),
+    { header: 'Sell Rate (Rs)', key: 'sellRate', width: 16 },
     { header: 'Total Stock', key: 'stock', width: 14 },
   ];
   ws.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
   ws.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFC41E2E' } };
 
   items.forEach((p) => {
-    const rowsFin = [p.rows ? `${p.rows}R` : '', p.finType || ''].filter(Boolean).join(' · ') || 'Standard';
-    ws.addRow({
+    const rowsLabel = formatRowsLabel(p.rows);
+    const rowsFin = [rowsLabel, p.finType || ''].filter(Boolean).join(' · ') || 'Standard';
+    const row: Record<string, string | number> = {
       brand: sanitizeSpreadsheetCell(p.brand),
       sku: sanitizeSpreadsheetCell(p.sku),
       size: sanitizeSpreadsheetCell(p.size),
       rowsFin: sanitizeSpreadsheetCell(rowsFin),
-      avgRate: p.avgCost,
+      sellRate: Math.round(p.sellPrice),
       stock: getTotalStock(p),
-    });
+    };
+    if (includeCost) row.avgCost = Math.round(p.avgCost);
+    ws.addRow(row);
   });
 
   const buffer = await wb.xlsx.writeBuffer();

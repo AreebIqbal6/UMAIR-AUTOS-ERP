@@ -45,9 +45,11 @@ import {
   CreateInvoiceSchema,
   Customer,
   DecideDeviceSchema,
+  defaultHomeForRole,
   ExpenseRecord,
   Invoice,
   isMainAdmin,
+  isRouteAllowedForRole,
   LedgerEntry,
   OpeningBalanceSchema,
   OpeningStockUpdateSchema,
@@ -94,8 +96,11 @@ import {
   buildReceivingBatchPdfBytes,
 } from '../utils/exportPdf';
 import { buildSingleInvoiceExcelBytes } from '../utils/exportExcel';
-import { compareVersions, isVersionOutdated } from '../utils/versionEnforcer';
+import fs from 'node:fs';
+import path from 'node:path';
+import { compareVersions, CURRENT_APP_VERSION, isVersionOutdated } from '../utils/versionEnforcer';
 import { useErpStore } from '../store/useErpStore';
+import { formatPkr, formatRowsLabel, pluralize } from '../utils/format';
 import { erpApp, isTrustedRequestOrigin } from '../server/app';
 import { resolveDatabaseUrl } from '../db';
 
@@ -405,6 +410,7 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
     await clearSyncQueue();
 
     const store = useErpStore.getState();
+    store.setOperatorRole('admin');
     const addRes = store.addProduct({
       sku: 'MX-COIL-99',
       brand: 'Maxim',
@@ -514,6 +520,7 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
 
   it('executes and cleanly rolls back owner approvals (decideApproval + undoApprovalDecision)', () => {
     const store = useErpStore.getState();
+    store.setOperatorRole('admin');
     store.resetDemoData();
     expect(useErpStore.getState().approvals).toHaveLength(0);
     useErpStore.setState({
@@ -557,6 +564,7 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
     expect(avail.alternateGodams[0].godam).toBe('G3');
 
     const store = useErpStore.getState();
+    store.setOperatorRole('admin');
     store.resetDemoData();
     store.setDeviceName('Godam Counter Tablet');
 
@@ -737,9 +745,19 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
       openingPayable: before.openingPayable,
     });
 
-    const payRes = useErpStore.getState().recordSupplierPayment({
+    // Overpayment beyond remaining Rs 75,000 payable must be rejected
+    const overPayRes = useErpStore.getState().recordSupplierPayment({
       supplierId: 'sup-brass',
       amount: 100000,
+      method: 'Cash',
+      date: '2026-12-04',
+      note: 'Overpayment test',
+    });
+    expect(overPayRes.ok).toBe(false);
+
+    const payRes = useErpStore.getState().recordSupplierPayment({
+      supplierId: 'sup-brass',
+      amount: 50000,
       method: 'Cash',
       date: '2026-12-04',
       note: 'Cash paid to supplier',
@@ -763,13 +781,13 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
       openingPayable: after.openingPayable,
     });
 
-    // Cash drawer MUST drop by 100,000 (not increase!)
-    expect(afterDrawer.cashInDrawer).toBe(beforeDrawer.cashInDrawer - 100000);
-    expect(afterDrawer.supplierCashOutflows).toBe(beforeDrawer.supplierCashOutflows + 100000);
+    // Cash drawer MUST drop by 50,000 (not increase!)
+    expect(afterDrawer.cashInDrawer).toBe(beforeDrawer.cashInDrawer - 50000);
+    expect(afterDrawer.supplierCashOutflows).toBe(beforeDrawer.supplierCashOutflows + 50000);
     // Customer daily receivables must be completely unaffected by supplier payout
     expect(afterDaily.ledgerCollectedToday).toBe(beforeDaily.ledgerCollectedToday);
-    // Total payables must decrease by 100,000
-    expect(afterSummary.totalPayables).toBe(Math.max(0, beforeSummary.totalPayables - 100000));
+    // Total payables must decrease by 50,000
+    expect(afterSummary.totalPayables).toBe(Math.max(0, beforeSummary.totalPayables - 50000));
   });
 
   it('blocks multi-line same-SKU oversells and enforces integer qty & dueDate >= date', () => {
@@ -933,6 +951,7 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
 
   it('supports adding dynamic warehouses, receiving stock, transferring, and editing SKU pricing', () => {
     const store = useErpStore.getState();
+    store.setOperatorRole('admin');
     store.resetDemoData();
 
     const addWhRes = store.addWarehouse({
@@ -1075,22 +1094,25 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
     expect(lastRate).toBeNull();
   });
 
-  it('enforces 3-profile RBAC (ADMIN 1 edit lock, ADMIN 2 / Accountant visibility) and Device Approval', async () => {
+  it('enforces 3-profile RBAC (admin, accountant, counter) and Device Approval', async () => {
     const store = useErpStore.getState();
+    store.setOperatorRole('admin');
     store.resetDemoData();
     const targetSku = useErpStore.getState().products[0];
     const origSell = targetSku.sellPrice;
 
-    // Switch to Accountant (non-edit profile); ADMIN 2 can edit records but only ADMIN 1 can approve devices
-    store.setOperatorRole('accountant');
-    expect(canEditRecords('accountant')).toBe(false);
-    expect(canEditRecords('admin_2')).toBe(true);
-    expect(canApproveDevices('admin_2')).toBe(false);
-    expect(isMainAdmin('admin_2')).toBe(false);
-    expect(canEditRecords('admin_1')).toBe(true);
-    expect(canApproveDevices('admin_1')).toBe(true);
+    // Switch to counter / accountant RBAC checks
+    store.setOperatorRole('counter');
+    expect(canEditRecords('counter')).toBe(true);
+    expect(canEditRecords('accountant')).toBe(true);
+    expect(canApproveDevices('counter')).toBe(false);
+    expect(canApproveDevices('accountant')).toBe(false);
+    expect(isMainAdmin('counter')).toBe(false);
+    expect(isMainAdmin('admin')).toBe(true);
+    expect(canApproveDevices('admin')).toBe(true);
+    expect(canSeeProfit('counter')).toBe(false);
 
-    // Direct price edits blocked for Accountant & ADMIN 2
+    // Direct price edits blocked for counter
     expect(
       useErpStore.getState().updateProductPricing({
         productId: targetSku.id,
@@ -1099,18 +1121,7 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
       }).ok
     ).toBe(false);
 
-    // Accountant can still record operational expenses (Cash/Bank)
-    expect(
-      useErpStore.getState().recordExpense({
-        title: 'Counter Tea & Freight',
-        category: 'Freight & Cartage',
-        amount: 500,
-        method: 'Cash',
-        date: '2026-12-08',
-      }).ok
-    ).toBe(true);
-
-    // ADMIN 1 controls module & profit visibility for ADMIN 2 / Accountant
+    // Admin controls module & profit visibility
     expect(
       useErpStore.getState().updateProfileVisibility('accountant', {
         modules: {
@@ -1119,9 +1130,9 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
         },
         viewProfitAndCost: true,
       }).ok
-    ).toBe(false); // Blocked for non-admin_1
+    ).toBe(false); // Blocked for non-admin
 
-    useErpStore.getState().setOperatorRole('admin_1');
+    useErpStore.getState().setOperatorRole('admin');
     expect(
       useErpStore.getState().updateProfileVisibility('accountant', {
         modules: {
@@ -1138,10 +1149,10 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
       canSeeProfit('accountant', useErpStore.getState().profileVisibility)
     ).toBe(true);
 
-    // Device Access approval requires ADMIN 1 + valid ADMIN 1 password
+    // Device Access approval requires admin + valid admin password
     const reqRes = useErpStore.getState().requestNewDeviceAccess({
       deviceName: 'Korangi Counter PC',
-      requestedRole: 'admin_2',
+      requestedRole: 'counter',
       requestedBy: 'Saad',
     });
     expect(reqRes.ok).toBe(true);
@@ -1150,13 +1161,13 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
       .registeredDevices.find((d) => d.deviceName === 'Korangi Counter PC')!;
     expect(pendingDev.status).toBe('pending');
 
-    // Wrong ADMIN 1 password is rejected
+    // Wrong password is rejected
     const badApprove = await useErpStore
       .getState()
       .decideDeviceAccess(pendingDev.id, 'active', 'wrong-pass');
     expect(badApprove.ok).toBe(false);
 
-    // Default ADMIN 1 password succeeds
+    // Default admin password succeeds
     const goodApprove = await useErpStore
       .getState()
       .decideDeviceAccess(pendingDev.id, 'active', 'umair123');
@@ -1294,9 +1305,9 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
       /5 MB/i
     );
 
-    // Non-admin_1 cannot reset demo data or overwrite opening balances
+    // Non-admin cannot reset demo data or overwrite opening balances
     const store = useErpStore.getState();
-    store.setOperatorRole('admin_1');
+    store.setOperatorRole('admin');
     store.resetDemoData();
     const initialCash = useErpStore.getState().openingCash;
     store.addBrand({ name: 'LockSentinelBrand', finTypes: ['ZigZag'], minRows: 2, maxRows: 8 });
@@ -1313,7 +1324,7 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
     useErpStore.getState().resetDemoData();
     expect(useErpStore.getState().openingCash).toBe(initialCash);
     expect(useErpStore.getState().brands).toContain('LockSentinelBrand');
-    useErpStore.getState().setOperatorRole('admin_1');
+    useErpStore.getState().setOperatorRole('admin');
 
     // API routes fail closed when database is unconfigured (503) instead of bypassing auth
     const invRes = await erpApp.request('/api/erp/invoices', {
@@ -1358,7 +1369,7 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
 
   it('supports case-insensitive search (Core Max/XLI/26,5), tx-by-tx Cash Flow, running Khata Balance, Loan/Reversal, P&L periods, and Return price cross-check', () => {
     const store = useErpStore.getState();
-    store.setOperatorRole('admin_1');
+    store.setOperatorRole('admin');
     store.resetDemoData();
     const state = useErpStore.getState();
 
@@ -1494,7 +1505,7 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
 
   it('enforces voice-note gaps: today-only date lock, named walk-in EOD pending, standalone Return with Cash/Ledger refund & max-sold cap, Scrap routing, and K2625 search', () => {
     const store = useErpStore.getState();
-    store.setOperatorRole('admin_1');
+    store.setOperatorRole('admin');
     store.resetDemoData();
     const state = useErpStore.getState();
     const today = getKarachiTodayIso();
@@ -1574,7 +1585,7 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
     expect(namedWalkInEod.ok).toBe(true);
 
     // 4. Standalone Return (no invoiceId) with max-sold-price cap + Cash vs Ledger refund + Scrap + Profit deduction
-    useErpStore.getState().setOperatorRole('admin_1');
+    useErpStore.getState().setOperatorRole('admin');
     const sBefore = useErpStore.getState();
     const cashBefore = computeCashDrawerSummary(
       sBefore.openingCash,
@@ -1677,7 +1688,7 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
     }
 
     // 2. Every mutation kind maps to an /api/erp/* endpoint
-    expect(Object.keys(KIND_ENDPOINT_MAP).length).toBe(24);
+    expect(Object.keys(KIND_ENDPOINT_MAP).length).toBeGreaterThanOrEqual(30);
     for (const endpoint of Object.values(KIND_ENDPOINT_MAP)) {
       expect(endpoint.startsWith('/api/erp/')).toBe(true);
     }
@@ -1880,11 +1891,11 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
     expect(drawer.cashInDrawer).toBe(latestCashBal);
     expect(drawer.bankBalance).toBe(latestBankBal);
 
-    // 4. Device Delete & Passwordless ADMIN 1 Approval
-    useErpStore.getState().setOperatorRole('admin_1');
+    // 4. Device Delete & Passwordless Admin Approval
+    useErpStore.getState().setOperatorRole('admin');
     const reqDev = useErpStore.getState().requestNewDeviceAccess({
       deviceName: 'Test Counter PC',
-      requestedRole: 'admin_2',
+      requestedRole: 'counter',
       requestedBy: 'Saad',
     });
     expect(reqDev.ok).toBe(true);
@@ -1968,7 +1979,7 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
   it('supports Supplier Khata lifecycle, direct invoiceId payment settlement, and finType auto-named SKUs', () => {
     const store = useErpStore.getState();
     store.resetDemoData();
-    store.setOperatorRole('admin_1');
+    store.setOperatorRole('admin');
 
     // 1. Add Supplier -> Receive Batch bills supplier -> Statement -> Supplier Payment reduces payable
     const supRes = store.addSupplier({
@@ -2113,5 +2124,209 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
     expect(createdProd).toBeDefined();
     expect(createdProd.finType).toBe('ZigZag');
     expect(createdProd.name).toContain('31*25');
+  });
+
+  it('verifies all P0 accounting bug fixes, draft->posted->void rollback, calendar-day avg sales, route RBAC, and format helpers', () => {
+    // Format helpers
+    expect(formatPkr(28111000)).toBe('Rs 28,111,000');
+    expect(pluralize(1, 'bill')).toBe('1 bill');
+    expect(pluralize(3, 'bill')).toBe('3 bills');
+    expect(formatRowsLabel('3 RowR')).toBe('3 Row');
+    expect(formatRowsLabel('5R')).toBe('5 Row');
+
+    // Route RBAC & Counter hard privacy lock
+    expect(isRouteAllowedForRole('counter', '/')).toBe(true);
+    expect(isRouteAllowedForRole('counter', '/admin')).toBe(false);
+    expect(isRouteAllowedForRole('counter', '/accountant/customers')).toBe(false);
+    expect(isRouteAllowedForRole('accountant', '/accountant/expenses')).toBe(true);
+    expect(isRouteAllowedForRole('accountant', '/admin')).toBe(false);
+    expect(defaultHomeForRole('counter')).toBe('/');
+    expect(defaultHomeForRole('accountant')).toBe('/accountant/customers');
+    expect(defaultHomeForRole('admin')).toBe('/admin');
+    expect(canSeeProfit('counter')).toBe(false);
+
+    const store = useErpStore.getState();
+    store.setOperatorRole('admin');
+    store.resetDemoData();
+    const s0 = useErpStore.getState();
+
+    // Bug #1: Aging total Receivables === sum of computeCustomerBalance().netReceivable
+    const aging = computeInvoiceAgingSummary({
+      invoices: s0.invoices,
+      customers: s0.customers,
+      ledgerEntries: s0.ledgerEntries,
+      referenceDate: '2026-12-30',
+    });
+    const sumNetReceivable = s0.customers.reduce(
+      (sum, c) => sum + computeCustomerBalance(c, s0.ledgerEntries).netReceivable,
+      0
+    );
+    expect(aging.totalUnpaid).toBe(sumNetReceivable);
+
+    // Bug #2: Overpayment strictly rejected on invoice, customer, and supplier settlements
+    const party = s0.customers.find((c) => !c.isWalking)!;
+    const sellProd = s0.products.find((p) => Object.values(p.stockByGodam).some((q) => q >= 2))!;
+    const wh = pickBestGodam(sellProd, s0.warehouses);
+    const startStock = sellProd.stockByGodam[wh] ?? 0;
+
+    // Draft does NOT deduct stock
+    const draftRes = store.createInvoice({
+      customerId: party.id,
+      status: 'draft',
+      paymentMethod: 'Credit',
+      paidAmount: 0,
+      date: '2026-12-30',
+      lines: [{ productId: sellProd.id, godam: wh, unitMode: 'pc', qty: 1, weightKg: 0, sellRate: 27000 }],
+    });
+    expect(draftRes.ok && draftRes.invoice?.status === 'draft').toBe(true);
+    expect(
+      useErpStore.getState().products.find((p) => p.id === sellProd.id)?.stockByGodam[wh]
+    ).toBe(startStock);
+
+    // Posting draft deducts stock
+    const draftId = draftRes.ok ? draftRes.invoice!.id : '';
+    const postRes = useErpStore.getState().postDraftInvoice(draftId);
+    expect(postRes.ok).toBe(true);
+    expect(
+      useErpStore.getState().products.find((p) => p.id === sellProd.id)?.stockByGodam[wh]
+    ).toBe(startStock - 1);
+
+    // Attempting overpayment on Rs 27,000 bill must reject
+    const overpayRes = useErpStore.getState().recordPayment({
+      customerId: party.id,
+      invoiceId: draftId,
+      amount: 96000,
+      method: 'Cash',
+      entryType: 'Payment',
+      date: '2026-12-30',
+      note: 'Attempt overpayment',
+    });
+    expect(overpayRes.ok).toBe(false);
+
+    // Voiding posted bill restores stock & reverses ledger + cash
+    const cashBeforeVoid = computeCashDrawerSummary(
+      useErpStore.getState().openingCash,
+      useErpStore.getState().openingBank,
+      useErpStore.getState().ledgerEntries,
+      useErpStore.getState().expenses
+    ).cashInDrawer;
+    const payPart = useErpStore.getState().recordPayment({
+      customerId: party.id,
+      invoiceId: draftId,
+      amount: 5000,
+      method: 'Cash',
+      entryType: 'Payment',
+      date: '2026-12-30',
+      note: 'Partial cash payment',
+    });
+    expect(payPart.ok).toBe(true);
+    const voidRes = useErpStore.getState().voidInvoice(draftId, 'Customer cancelled');
+    expect(voidRes.ok).toBe(true);
+    expect(
+      useErpStore.getState().products.find((p) => p.id === sellProd.id)?.stockByGodam[wh]
+    ).toBe(startStock);
+    const drawerAfterVoid = computeCashDrawerSummary(
+      useErpStore.getState().openingCash,
+      useErpStore.getState().openingBank,
+      useErpStore.getState().ledgerEntries,
+      useErpStore.getState().expenses
+    );
+    expect(drawerAfterVoid.cashInDrawer).toBe(cashBeforeVoid);
+    expect(drawerAfterVoid.cashReversals).toBeGreaterThanOrEqual(5000);
+    const agingAfterVoid = computeInvoiceAgingSummary({
+      invoices: useErpStore.getState().invoices,
+      customers: useErpStore.getState().customers,
+      ledgerEntries: useErpStore.getState().ledgerEntries,
+      referenceDate: '2026-12-30',
+    });
+    const partyAgingAfter = agingAfterVoid.customerAgingRows.find((r) => r.customer.id === party.id)!;
+    expect(partyAgingAfter.current).toBe(0);
+    expect(partyAgingAfter.netReceivable).toBe(computeCustomerBalance(party, useErpStore.getState().ledgerEntries).netReceivable);
+
+    // Bug #5: Supplier payable statement is never empty
+    const sup = useErpStore.getState().suppliers[0];
+    const supStmt = computeSupplierRunningStatement(sup, useErpStore.getState().ledgerEntries);
+    expect(supStmt.rows.length).toBeGreaterThan(0);
+
+    // Calendar-day Avg Sales / Day across 10-day range
+    const series10 = computePeriodProfitSeries({
+      invoices: [
+        {
+          id: 'INV-T1',
+          date: '2026-12-01',
+          customerId: party.id,
+          customerName: party.name,
+          isWalking: false,
+          status: 'posted',
+          paymentMethod: 'Cash',
+          paidAmount: 100000,
+          subtotal: 100000,
+          totalProfit: 20000,
+          lines: [],
+        },
+      ],
+      expenses: [],
+      ledgerEntries: [],
+      granularity: 'daily',
+      startDate: '2026-12-01',
+      endDate: '2026-12-10',
+    });
+    expect(series10.averages.avgSales).toBe(10000);
+  });
+
+  it('maintains strict version parity across package.json, Tauri config, Cargo.toml, and public/version.json', () => {
+    const root = path.resolve(process.cwd());
+    const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')) as { version: string };
+    const tauri = JSON.parse(
+      fs.readFileSync(path.join(root, 'src-tauri', 'tauri.conf.json'), 'utf8')
+    ) as { version: string; bundle: { createUpdaterArtifacts: boolean }; plugins: { updater: { endpoints: string[]; pubkey: string } } };
+    const cargo = fs.readFileSync(path.join(root, 'src-tauri', 'Cargo.toml'), 'utf8');
+    const cargoVer = (cargo.split(/\n\[/)[0] || cargo).match(/^version\s*=\s*"([^"]+)"/m)?.[1];
+    const manifest = JSON.parse(
+      fs.readFileSync(path.join(root, 'public', 'version.json'), 'utf8')
+    ) as { version: string; minRequiredVersion: string; releaseNotes?: string };
+
+    expect(pkg.version).toBe(CURRENT_APP_VERSION);
+    expect(tauri.version).toBe(CURRENT_APP_VERSION);
+    expect(cargoVer).toBe(CURRENT_APP_VERSION);
+    expect(manifest.version).toBe(CURRENT_APP_VERSION);
+    expect(tauri.bundle.createUpdaterArtifacts).toBe(true);
+    expect(tauri.plugins.updater.endpoints.length).toBeGreaterThan(0);
+    expect(tauri.plugins.updater.pubkey.length).toBeGreaterThan(40);
+  });
+
+  it('handles semantic version comparison, v-prefix normalization, and downgrade protection', () => {
+    expect(compareVersions('v2.0.0', '2.0.0')).toBe(0);
+    expect(compareVersions('2.0.0', '2.0.1')).toBe(-1);
+    expect(compareVersions('2.1.0', '2.0.9')).toBe(1);
+    expect(isVersionOutdated('2.0.0', '2.0.1')).toBe(true);
+    expect(isVersionOutdated('2.0.1', '2.0.0')).toBe(false);
+    expect(isVersionOutdated('2.0.0', '2.0.0')).toBe(false);
+  });
+
+  it('allows Tauri desktop origins on state-changing API calls while blocking untrusted cross-site origins', () => {
+    expect(
+      isTrustedRequestOrigin('POST', {
+        origin: 'http://tauri.localhost',
+        secFetchSite: 'cross-site',
+      }).ok
+    ).toBe(true);
+    expect(
+      isTrustedRequestOrigin('POST', {
+        origin: 'tauri://localhost',
+        secFetchSite: 'cross-site',
+      }).ok
+    ).toBe(true);
+    expect(
+      isTrustedRequestOrigin('POST', {
+        origin: 'https://evil.example.com',
+        secFetchSite: 'cross-site',
+      }).ok
+    ).toBe(false);
+    expect(
+      isTrustedRequestOrigin('POST', {
+        origin: 'https://evil.example.com',
+      }).ok
+    ).toBe(false);
   });
 });

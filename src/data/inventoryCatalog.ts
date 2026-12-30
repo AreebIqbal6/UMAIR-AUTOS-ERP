@@ -1023,6 +1023,17 @@ function compileCatalog(): {
     const id = `p-${slugifyPart(entry.brand)}-${slugifyPart(entry.name)}-${idx + 1}`;
     const batches = entry.batches.map((b) => ({ ...b, unitCost: pricing.avgCost }));
 
+    const totalQty = Object.values(entry.stockByGodam).reduce((s, q) => s + q, 0);
+    const smartReorder =
+      entry.category === 'Scrap'
+        ? 0
+        : totalQty <= 0
+          ? 0
+          : totalQty <= 4
+            ? 1
+            : totalQty <= 14
+              ? 2
+              : 4;
     products.push({
       id,
       sku: generateSmartSku(entry.brand, entry.name, usedSkus),
@@ -1035,7 +1046,7 @@ function compileCatalog(): {
       avgCost: pricing.avgCost,
       sellPrice: pricing.sellPrice,
       kgPerPc: pricing.kgPerPc,
-      reorderPoint: pricing.reorderPoint,
+      reorderPoint: smartReorder,
       stockByGodam: entry.stockByGodam,
       batches,
     });

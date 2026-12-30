@@ -79,9 +79,16 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
   onShowToast,
 }) => {
   const warehouses = useErpStore((s) => s.warehouses);
+  const shopSettings = useErpStore((s) => s.shopSettings);
   const sheetRef = useRef<HTMLDivElement>(null);
   const [downloading, setDownloading] = useState(false);
-  const [layoutMode, setLayoutMode] = useState<'a4' | 'parchi'>('a4');
+  const [layoutMode, setLayoutMode] = useState<'a4' | 'thermal80' | 'thermal58' | 'parchi'>(() =>
+    shopSettings.receiptFormat === '58mm'
+      ? 'thermal58'
+      : shopSettings.receiptFormat === '80mm'
+        ? 'thermal80'
+        : 'a4'
+  );
 
   const chunks = useMemo(() => {
     if (!invoice) return [];
@@ -185,7 +192,29 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                     : 'text-[var(--text-secondary)]'
                 }`}
               >
-                A4 Invoice
+                A4
+              </button>
+              <button
+                type="button"
+                onClick={() => setLayoutMode('thermal80')}
+                className={`px-2.5 py-0.5 rounded-full font-semibold cursor-pointer ${
+                  layoutMode === 'thermal80'
+                    ? 'bg-[var(--brand-navy)] text-white'
+                    : 'text-[var(--text-secondary)]'
+                }`}
+              >
+                80mm
+              </button>
+              <button
+                type="button"
+                onClick={() => setLayoutMode('thermal58')}
+                className={`px-2.5 py-0.5 rounded-full font-semibold cursor-pointer ${
+                  layoutMode === 'thermal58'
+                    ? 'bg-[var(--brand-navy)] text-white'
+                    : 'text-[var(--text-secondary)]'
+                }`}
+              >
+                58mm
               </button>
               <button
                 type="button"
@@ -197,8 +226,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                     : 'text-[var(--text-secondary)]'
                 }`}
               >
-                Godown Parchi (80mm){' '}
-                <span className="opacity-65 text-[9.5px] hidden sm:inline">[T]</span>
+                Godown Parchi
               </button>
             </div>
           </div>
@@ -268,7 +296,82 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
 
         {/* Printable Document Area */}
         <div className="p-3 sm:p-5 max-h-[78vh] overflow-y-auto bg-[#e5e7eb]">
-          {layoutMode === 'parchi' ? (
+          {layoutMode === 'thermal80' || layoutMode === 'thermal58' ? (
+            <div
+              ref={sheetRef}
+              id="umair-receipt-sheet"
+              className={`mx-auto bg-white text-[#111827] border border-[#d1d5db] shadow-xs space-y-2 ${
+                layoutMode === 'thermal58' ? 'w-[228px] p-2.5 text-[10px]' : 'w-[310px] p-4 text-[11px]'
+              }`}
+            >
+              <div className="text-center border-b-2 border-[#181b20] pb-2 space-y-0.5">
+                <img
+                  src={shopSettings.logoUrl || '/brand/umair-autos-logo.png'}
+                  alt={shopSettings.shopName}
+                  className={`${layoutMode === 'thermal58' ? 'h-5' : 'h-6'} w-auto mx-auto object-contain`}
+                />
+                <div className="text-[9.5px] font-semibold text-[#374151]">{shopSettings.address}</div>
+                <div className="text-[9.5px] text-[#4b5563]">
+                  {shopSettings.phone}
+                  {shopSettings.secondaryPhone ? ` · ${shopSettings.secondaryPhone}` : ''}
+                </div>
+                {(shopSettings.ntn || shopSettings.strn) && (
+                  <div className="text-[9px] text-[#6b7280]">
+                    {shopSettings.ntn ? `NTN: ${shopSettings.ntn}` : ''}
+                    {shopSettings.ntn && shopSettings.strn ? ' · ' : ''}
+                    {shopSettings.strn ? `STRN: ${shopSettings.strn}` : ''}
+                  </div>
+                )}
+              </div>
+              <div className="flex justify-between text-[10px] border-b border-dashed border-[#d1d5db] pb-1.5 tabular-nums">
+                <span><strong>{invoice.id}</strong></span>
+                <span>{invoice.date}</span>
+              </div>
+              <div className="text-[10px]">
+                <strong>Customer:</strong> {invoice.customerName} ({invoice.paymentMethod})
+              </div>
+              <table className="w-full text-left border-collapse text-[10px]">
+                <thead>
+                  <tr className="border-y border-[#181b20] font-bold">
+                    <th className="py-1">Item</th>
+                    <th className="py-1 text-center">Qty</th>
+                    <th className="py-1 text-right">Amt</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-dashed divide-[#e5e7eb] tabular-nums">
+                  {invoice.lines.map((line, i) => (
+                    <tr key={`${line.productId}-${i}`}>
+                      <td className="py-1 pr-1">
+                        <div className="font-semibold leading-tight">{line.brand} {line.productName}</div>
+                        <div className="text-[9px] text-[#6b7280]">@ Rs {line.sellRate.toLocaleString('en-PK')}</div>
+                      </td>
+                      <td className="py-1 text-center">{line.qty}</td>
+                      <td className="py-1 text-right font-semibold">Rs {line.lineTotal.toLocaleString('en-PK')}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <div className="border-t-2 border-[#181b20] pt-1.5 space-y-0.5 tabular-nums">
+                <div className="flex justify-between text-[10px]">
+                  <span>Total Pieces</span>
+                  <strong>{totalPieces} pcs</strong>
+                </div>
+                <div className="flex justify-between text-[12.5px] font-bold">
+                  <span>BILL TOTAL</span>
+                  <span>Rs {invoice.subtotal.toLocaleString('en-PK')}</span>
+                </div>
+                {invoice.paymentMethod === 'Credit' && (
+                  <div className="flex justify-between text-[10px] font-semibold">
+                    <span>Paid / Due</span>
+                    <span>Rs {invoice.paidAmount.toLocaleString('en-PK')} / Rs {Math.max(0, invoice.subtotal - invoice.paidAmount).toLocaleString('en-PK')}</span>
+                  </div>
+                )}
+              </div>
+              <div className="text-center text-[9px] text-[#6b7280] pt-1.5 border-t border-dashed border-[#d1d5db]">
+                Thank you for your business!
+              </div>
+            </div>
+          ) : layoutMode === 'parchi' ? (
             <div
               ref={sheetRef}
               id="umair-receipt-sheet"

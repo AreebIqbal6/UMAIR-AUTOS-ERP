@@ -117,7 +117,7 @@ export function generateWarehouseStockWhatsAppText(
 }
 
 /**
- * Daily Closing Summary WhatsApp digest for Owner / ADMIN 1.
+ * Daily Closing Summary WhatsApp digest for Owner / Admin.
  */
 export function generateDailyOwnerDigestText(input: {
   date: string;

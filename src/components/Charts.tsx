@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import type { CashFlowPoint } from '../engine/ledger';
+import { formatPkr } from '../utils/format';
 
 export const Sparkline: React.FC<{
   points: number[];
@@ -88,15 +89,18 @@ export const CashFlowBars: React.FC<{ timeline: readonly CashFlowPoint[] }> = ({
               )}
               {isHovered && (
                 <div className="pointer-events-none absolute -top-9 left-1/2 -translate-x-1/2 z-20 px-2.5 py-1 rounded-lg bg-[var(--bg-dock)] text-white text-[10px] font-medium whitespace-nowrap shadow-[var(--shadow-tooltip)] tabular-nums">
-                  {bar.label}: +{(totalIn / 1000).toFixed(0)}k / -{(totalOut / 1000).toFixed(0)}k
+                  {bar.label}: +{formatPkr(totalIn)} / -{formatPkr(totalOut)}
                 </div>
               )}
+              <span className="absolute -bottom-4 left-0 right-0 text-center text-[9px] text-[var(--text-muted)] tabular-nums truncate">
+                {bar.label}
+              </span>
             </div>
           );
         })}
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 mt-2.5 text-[11px] font-medium text-[var(--text-secondary)]">
+      <div className="flex flex-wrap items-center justify-between gap-2 mt-6 text-[11px] font-medium text-[var(--text-secondary)]">
         <div className="flex items-center gap-4">
           <span className="inline-flex items-center gap-1.5">
             <span className="w-2 h-2 rounded-full bg-[var(--accent-emerald)]" />
@@ -177,8 +181,8 @@ export const RevenueCostSpline: React.FC<{
           return (
             <g key={t}>
               <line x1={padL} x2={width - padR} y1={y} y2={y} stroke="var(--chart-grid)" strokeWidth={1} />
-              <text x={padL - 8} y={y + 3.5} textAnchor="end" fill="var(--text-muted)" fontSize={10.5} className="tabular-nums">
-                {t > 0 ? `${t}k` : '0'}
+              <text x={padL - 8} y={y + 3.5} textAnchor="end" fill="var(--text-muted)" fontSize={9.5} className="tabular-nums">
+                {t > 0 ? formatPkr(t * 1000) : '0'}
               </text>
             </g>
           );
@@ -219,13 +223,13 @@ export const RevenueCostSpline: React.FC<{
             <span className="inline-flex items-center gap-1.5 text-[var(--text-secondary)]">
               <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent-blue)]" /> Sales
             </span>
-            <span className="font-semibold text-[var(--text-primary)]">Rs {activePoint.rev}k</span>
+            <span className="font-semibold text-[var(--text-primary)]">{formatPkr(activePoint.rev * 1000)}</span>
           </div>
           <div className="flex items-center justify-between gap-4 tabular-nums mt-0.5">
             <span className="inline-flex items-center gap-1.5 text-[var(--text-secondary)]">
               <span className="w-1.5 h-1.5 rounded-full bg-[var(--text-muted)]" /> Cost basis
             </span>
-            <span className="font-semibold text-[var(--text-primary)]">Rs {activePoint.cost}k</span>
+            <span className="font-semibold text-[var(--text-primary)]">{formatPkr(activePoint.cost * 1000)}</span>
           </div>
         </div>
       )}

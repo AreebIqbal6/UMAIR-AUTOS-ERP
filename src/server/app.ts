@@ -8,6 +8,8 @@ import { type ErpDatabase, getDb, isDatabaseConfigured } from '../db/index.js';
 import { getAuth } from '../db/auth.js';
 import {
   approvals,
+  auditLogs,
+  bankAccounts,
   brands,
   customers,
   deviceTerminals,
@@ -20,12 +22,14 @@ import {
   products,
   profilePermissions,
   shifts,
+  shopSettings,
   suppliers,
   warehouses,
 } from '../db/schema.js';
-import { computeCashDrawerSummary } from '../engine/ledger.js';
+import { computeCashDrawerSummary, computeCustomerBalance } from '../engine/ledger.js';
 import { generateSmartSku, getBrandInitialCode } from '../data/inventoryCatalog.js';
 import {
+  BankAccountSchema,
   BulkUpdatePricingSchema,
   CreateApprovalSchema,
   CreateBrandSchema,
@@ -39,16 +43,20 @@ import {
   DecideDeviceSchema,
   ExpenseEntrySchema,
   LedgerAdjustmentSchema,
+  LedgerEntry,
   OpeningBalanceSchema,
   OpeningStockUpdateSchema,
   PaymentEntrySchema,
   ProcessReturnSchema,
   RequestDeviceAccessSchema,
   ShiftClosingSchema,
+  ShopSettingsSchema,
   StockIntakeSchema,
   SupplierPaymentSchema,
   TransferStockSchema,
   UpdateProfilePermissionsSchema,
+  UpdateSupplierSchema,
+  VoidDocumentSchema,
 } from '../schemas/erpSchemas.js';
 import { getKarachiTodayIso } from '../utils/date.js';
 import {
@@ -59,13 +67,18 @@ import {
 } from './middleware/deviceContext.js';
 import {
   fetchBootstrapSnapshot,
+  logServerAudit,
   txAddStockIntake,
   txCreateInvoice,
   txLedgerAdjustment,
+  txPostDraftInvoice,
   txProcessReturn,
   txReceiveBatchInvoice,
   txScanOverdueInvoices,
   txTransferGodam,
+  txVoidExpense,
+  txVoidInvoice,
+  txVoidTransfer,
 } from './services/erpTransactions.js';
 
 type AppVariables = {
@@ -78,11 +91,14 @@ type AppContext = Context<{ Variables: AppVariables }>;
 const RATE_BUCKETS = new Map<string, { count: number; resetAt: number }>();
 const STATE_CHANGING_METHODS = new Set(['POST', 'PATCH', 'PUT', 'DELETE']);
 
+const TAURI_ORIGINS = ['http://tauri.localhost', 'tauri://localhost'];
+
 function getAllowedOrigins(): string[] {
   return [
     'http://localhost:5173',
     'http://localhost:4173',
     'https://umairautoserp.vercel.app',
+    ...TAURI_ORIGINS,
     ...(process.env.VERCEL_URL ? [`https://${process.env.VERCEL_URL}`] : []),
   ];
 }
@@ -92,6 +108,10 @@ export function isTrustedRequestOrigin(
   headers: { origin?: string; referer?: string; secFetchSite?: string }
 ): { ok: true } | { ok: false; error: string } {
   if (!STATE_CHANGING_METHODS.has(method)) return { ok: true };
+  // Desktop Tauri WebView2 sends Sec-Fetch-Site: cross-site from tauri.localhost to the cloud API.
+  if (headers.origin && TAURI_ORIGINS.includes(headers.origin)) {
+    return { ok: true };
+  }
   if (headers.secFetchSite === 'cross-site') {
     return { ok: false, error: 'Cross-site request blocked' };
   }
@@ -240,8 +260,8 @@ export function createErpApp() {
     });
   });
 
-  // Better Auth handler (rate limited)
-  app.use('/auth/*', rateLimit(30, 60_000));
+  // Better Auth handler (tightened login rate limit: 15 req / 60s)
+  app.use('/auth/*', rateLimit(15, 60_000));
   app.all('/auth/*', async (c) => {
     const auth = getAuth();
     if (!auth) {
@@ -282,7 +302,7 @@ export function createErpApp() {
     return c.json({ ok: true, data: snapshot });
   });
 
-  erp.post('/invoices', requireRoles('admin_1', 'admin_2', 'accountant'), async (c) => {
+  erp.post('/invoices', requireRoles('admin', 'accountant', 'counter'), async (c) => {
     const parsed = await parseBody(c.req.raw, CreateInvoiceSchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
     const db = c.get('db');
@@ -290,6 +310,7 @@ export function createErpApp() {
     const actor = c.get('actor');
     const result = await txCreateInvoice(db, {
       ...parsed.data,
+      paymentMethod: parsed.data.paymentMethod as 'Cash' | 'Bank' | 'Bank Transfer' | 'JazzCash' | 'Easypaisa' | 'Credit',
       deviceName: actor.deviceName,
       actorRole: actor.role,
       actorName: actor.userName,
@@ -302,7 +323,41 @@ export function createErpApp() {
     return c.json(result, 201);
   });
 
-  erp.post('/intake', requireRoles('admin_1', 'admin_2', 'accountant'), async (c) => {
+  erp.post('/invoices/post', requireRoles('admin', 'accountant', 'counter'), async (c) => {
+    const raw = (await c.req.json().catch(() => null)) as { invoiceId?: string } | null;
+    if (!raw?.invoiceId) {
+      return c.json({ ok: false, error: 'Invoice ID is required' }, 400);
+    }
+    const actor = c.get('actor');
+    const result = await txPostDraftInvoice(c.get('db'), {
+      invoiceId: raw.invoiceId,
+      deviceName: actor.deviceName,
+      actorRole: actor.role,
+      actorName: actor.userName,
+    });
+    if (!result.ok) return c.json(result, result.status);
+    return c.json(result, 200);
+  });
+
+  erp.post('/invoices/void', requireRoles('admin', 'accountant', 'counter'), async (c) => {
+    const raw = (await c.req.json().catch(() => null)) as { invoiceId?: string; reason?: unknown } | null;
+    const parsed = VoidDocumentSchema.safeParse({ reason: raw?.reason });
+    if (!raw?.invoiceId || !parsed.success) {
+      return c.json({ ok: false, error: 'Invoice ID and reason are required' }, 400);
+    }
+    const actor = c.get('actor');
+    const result = await txVoidInvoice(c.get('db'), {
+      invoiceId: raw.invoiceId,
+      reason: parsed.data.reason,
+      deviceName: actor.deviceName,
+      actorRole: actor.role,
+      actorName: actor.userName,
+    });
+    if (!result.ok) return c.json(result, result.status);
+    return c.json(result, 200);
+  });
+
+  erp.post('/intake', requireRoles('admin'), async (c) => {
     const parsed = await parseBody(c.req.raw, StockIntakeSchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
     const db = c.get('db');
@@ -318,7 +373,7 @@ export function createErpApp() {
     return c.json(result, 200);
   });
 
-  erp.post('/transfer', requireRoles('admin_1', 'admin_2', 'accountant'), async (c) => {
+  erp.post('/transfer', requireRoles('admin', 'accountant', 'counter'), async (c) => {
     const parsed = await parseBody(c.req.raw, TransferStockSchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
     const db = c.get('db');
@@ -334,7 +389,25 @@ export function createErpApp() {
     return c.json(result, 200);
   });
 
-  erp.post('/payments', requireRoles('admin_1', 'admin_2', 'accountant'), async (c) => {
+  erp.post('/transfers/void', requireRoles('admin', 'counter'), async (c) => {
+    const raw = (await c.req.json().catch(() => null)) as { transferId?: string; reason?: unknown } | null;
+    const parsed = VoidDocumentSchema.safeParse({ reason: raw?.reason });
+    if (!raw?.transferId || !parsed.success) {
+      return c.json({ ok: false, error: 'Transfer ID and reason are required' }, 400);
+    }
+    const actor = c.get('actor');
+    const result = await txVoidTransfer(c.get('db'), {
+      transferId: raw.transferId,
+      reason: parsed.data.reason,
+      deviceName: actor.deviceName,
+      actorRole: actor.role,
+      actorName: actor.userName,
+    });
+    if (!result.ok) return c.json(result, result.status);
+    return c.json(result, 200);
+  });
+
+  erp.post('/payments', requireRoles('admin', 'accountant', 'counter'), async (c) => {
     const parsed = await parseBody(c.req.raw, PaymentEntrySchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
     const db = c.get('db');
@@ -346,21 +419,74 @@ export function createErpApp() {
     if (!customer) return c.json({ ok: false, error: 'Customer not found' }, 404);
 
     const actor = c.get('actor');
-    const entryId = sanitizeIdempotencyId('lg', c.req.header('idempotency-key'));
-    const existing = await db.select().from(ledgerEntries).where(eq(ledgerEntries.id, entryId));
-    if (existing[0]) {
-      return c.json({ ok: true, id: entryId, deduplicated: true }, 200);
-    }
+    const idemKey = c.req.header('idempotency-key') || null;
+    const baseMethod: 'Cash' | 'Bank' = parsed.data.method === 'Cash' ? 'Cash' : 'Bank';
 
-    await db.transaction(async (tx) => {
+    const result = await db.transaction(async (tx) => {
       if (parsed.data.invoiceId) {
+        const invRes = await tx.execute(
+          sql`SELECT id, subtotal, paid_amount, status FROM invoices WHERE id = ${parsed.data.invoiceId} FOR UPDATE`
+        );
+        const inv = invRes.rows[0] as
+          | { id: string; subtotal: number; paid_amount: number; status: string }
+          | undefined;
+        if (!inv || inv.status === 'void' || inv.status === 'draft') {
+          return { ok: false as const, status: 404 as const, error: 'Valid posted invoice not found' };
+        }
+        const remaining = Math.max(0, Number(inv.subtotal) - Number(inv.paid_amount));
+        if (parsed.data.amount > remaining) {
+          return {
+            ok: false as const,
+            status: 400 as const,
+            error: `Overpayment blocked: Rs ${parsed.data.amount.toLocaleString()} exceeds due Rs ${remaining.toLocaleString()}.`,
+          };
+        }
         await tx
           .update(invoices)
-          .set({
-            paidAmount: sql`LEAST(${invoices.subtotal}, ${invoices.paidAmount} + ${parsed.data.amount})`,
-          })
-          .where(eq(invoices.id, parsed.data.invoiceId));
+          .set({ paidAmount: Number(inv.paid_amount) + parsed.data.amount })
+          .where(eq(invoices.id, inv.id));
+      } else if (parsed.data.entryType === 'Payment') {
+        const custLedger = await tx
+          .select()
+          .from(ledgerEntries)
+          .where(eq(ledgerEntries.partyId, customer.id));
+        const bal = computeCustomerBalance(
+          {
+            id: customer.id,
+            name: customer.name,
+            city: customer.city,
+            phone: customer.phone ?? undefined,
+            isWalking: customer.isWalking,
+            openingReceivable: customer.openingReceivable,
+          },
+          custLedger.map((l) => ({
+            id: l.id,
+            date: l.date,
+            partyId: l.partyId,
+            partyName: l.partyName,
+            partyType: l.partyType as LedgerEntry['partyType'],
+            entryType: l.entryType as LedgerEntry['entryType'],
+            method: l.method as LedgerEntry['method'],
+            bankAccountId: l.bankAccountId ?? undefined,
+            debit: l.debit,
+            credit: l.credit,
+            note: l.note,
+          }))
+        );
+        if (parsed.data.amount > bal.netReceivable) {
+          return {
+            ok: false as const,
+            status: 400 as const,
+            error: `Overpayment blocked: Rs ${parsed.data.amount.toLocaleString()} exceeds balance due Rs ${bal.netReceivable.toLocaleString()}.`,
+          };
+        }
       }
+
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(7042103)`);
+      const maxRes = await tx.execute(
+        sql`SELECT COALESCE(MAX(NULLIF(regexp_replace(id, '[^0-9]', '', 'g'), '')::int), 0) AS max_num FROM ledger_entries WHERE id LIKE 'PAY-%'`
+      );
+      const entryId = `PAY-${String(Number((maxRes.rows[0] as { max_num?: number })?.max_num ?? 0) + 1).padStart(4, '0')}`;
 
       await tx.insert(ledgerEntries).values({
         id: entryId,
@@ -369,10 +495,12 @@ export function createErpApp() {
         partyName: customer.name,
         partyType: customer.isWalking ? 'Walking' : 'Customer',
         entryType: parsed.data.entryType,
-        method: parsed.data.method,
+        method: baseMethod,
+        bankAccountId: baseMethod === 'Bank' ? (parsed.data.bankAccountId ?? null) : null,
         debit: 0,
         credit: parsed.data.amount,
         note: parsed.data.note || `${parsed.data.entryType} via ${parsed.data.method}`,
+        idempotencyKey: idemKey,
         deviceName: actor.deviceName,
       });
 
@@ -387,30 +515,42 @@ export function createErpApp() {
         refId: entryId,
         idempotencyKey: `pay:${entryId}`,
       });
+      return { ok: true as const, id: entryId };
     });
 
-    return c.json({ ok: true, id: entryId }, 201);
+    if (!result.ok) return c.json({ ok: false, error: result.error }, result.status);
+    return c.json(result, 201);
   });
 
-  erp.post('/expenses', requireRoles('admin_1', 'admin_2', 'accountant'), async (c) => {
+  erp.post('/expenses', requireRoles('admin', 'accountant'), async (c) => {
     const parsed = await parseBody(c.req.raw, ExpenseEntrySchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
     const db = c.get('db');
-
     const actor = c.get('actor');
-    const expenseId = sanitizeIdempotencyId('ex', c.req.header('idempotency-key'));
-    const existing = await db.select().from(expenses).where(eq(expenses.id, expenseId));
-    if (existing[0]) {
-      return c.json({ ok: true, id: expenseId, deduplicated: true }, 200);
+    const isCash = parsed.data.method === 'Cash';
+    if (!isCash && !parsed.data.bankAccountId) {
+      return c.json({ ok: false, error: 'Select a bank/wallet account for non-cash expenses.' }, 400);
     }
 
-    await db.transaction(async (tx) => {
+    const expenseId = await db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(7042104)`);
+      const maxRes = await tx.execute(
+        sql`SELECT COALESCE(MAX(NULLIF(regexp_replace(id, '[^0-9]', '', 'g'), '')::int), 0) AS max_num FROM expenses WHERE id LIKE 'EXP-%'`
+      );
+      const id = `EXP-${String(Number((maxRes.rows[0] as { max_num?: number })?.max_num ?? 0) + 1).padStart(4, '0')}`;
       await tx.insert(expenses).values({
-        id: expenseId,
-        ...parsed.data,
+        id,
+        date: parsed.data.date,
+        title: parsed.data.title,
+        category: parsed.data.category,
+        amount: parsed.data.amount,
+        method: isCash ? 'Cash' : 'Bank',
+        paymentLabel: isCash ? 'Cash' : parsed.data.method === 'Bank' ? 'Bank Transfer' : parsed.data.method,
+        bankAccountId: isCash ? null : (parsed.data.bankAccountId ?? null),
+        status: 'posted',
+        idempotencyKey: c.req.header('idempotency-key') || null,
         deviceName: actor.deviceName,
       });
-
       await emitOwnerAlert(tx, {
         category: 'device_activity',
         severity: 'info',
@@ -419,15 +559,34 @@ export function createErpApp() {
         actorName: actor.userName,
         title: `Expense entered · ${parsed.data.title}`,
         detail: `Rs ${parsed.data.amount.toLocaleString()} (${parsed.data.category})`,
-        refId: expenseId,
-        idempotencyKey: `exp:${expenseId}`,
+        refId: id,
+        idempotencyKey: `exp:${id}`,
       });
+      return id;
     });
 
     return c.json({ ok: true, id: expenseId }, 201);
   });
 
-  erp.post('/shifts', requireRoles('admin_1', 'admin_2', 'accountant'), async (c) => {
+  erp.post('/expenses/void', requireRoles('admin', 'accountant'), async (c) => {
+    const raw = (await c.req.json().catch(() => null)) as { expenseId?: string; reason?: unknown } | null;
+    const parsed = VoidDocumentSchema.safeParse({ reason: raw?.reason });
+    if (!raw?.expenseId || !parsed.success) {
+      return c.json({ ok: false, error: 'Expense ID and reason are required' }, 400);
+    }
+    const actor = c.get('actor');
+    const result = await txVoidExpense(c.get('db'), {
+      expenseId: raw.expenseId,
+      reason: parsed.data.reason,
+      deviceName: actor.deviceName,
+      actorRole: actor.role,
+      actorName: actor.userName,
+    });
+    if (!result.ok) return c.json(result, result.status);
+    return c.json(result, 200);
+  });
+
+  erp.post('/shifts', requireRoles('admin', 'accountant', 'counter'), async (c) => {
     const parsed = await parseBody(c.req.raw, ShiftClosingSchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
     const db = c.get('db');
@@ -453,9 +612,10 @@ export function createErpApp() {
         date: l.date,
         partyId: l.partyId,
         partyName: l.partyName,
-        partyType: l.partyType as 'Customer' | 'Walking' | 'Supplier',
-        entryType: l.entryType as 'Opening' | 'Bill' | 'Payment' | 'Advance' | 'Payable',
-        method: l.method as 'Cash' | 'Bank' | 'Ledger',
+        partyType: l.partyType as LedgerEntry['partyType'],
+        entryType: l.entryType as LedgerEntry['entryType'],
+        method: l.method as LedgerEntry['method'],
+        bankAccountId: l.bankAccountId ?? undefined,
         debit: l.debit,
         credit: l.credit,
         note: l.note,
@@ -472,6 +632,7 @@ export function createErpApp() {
           | 'Rent & Overhead',
         amount: e.amount,
         method: e.method as 'Cash' | 'Bank',
+        status: (e.status === 'void' ? 'void' : 'posted') as 'posted' | 'void',
       }))
     );
     const variance = parsed.data.countedCash - drawerSummary.cashInDrawer;
@@ -505,7 +666,7 @@ export function createErpApp() {
     return c.json({ ok: true, id: shiftId }, 201);
   });
 
-  erp.post('/opening-stock', requireRoles('admin_1', 'admin_2'), async (c) => {
+  erp.post('/opening-stock', requireRoles('admin'), async (c) => {
     const parsed = await parseBody(c.req.raw, OpeningStockUpdateSchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
     const db = c.get('db');
@@ -551,7 +712,7 @@ export function createErpApp() {
     return c.json({ ok: true }, 200);
   });
 
-  erp.post('/warehouses', requireRoles('admin_1', 'admin_2'), async (c) => {
+  erp.post('/warehouses', requireRoles('admin'), async (c) => {
     const parsed = await parseBody(c.req.raw, CreateWarehouseSchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
     const db = c.get('db');
@@ -597,7 +758,7 @@ export function createErpApp() {
     return c.json({ ok: true, id: code }, 201);
   });
 
-  erp.post('/brands', requireRoles('admin_1', 'admin_2', 'accountant'), async (c) => {
+  erp.post('/brands', requireRoles('admin'), async (c) => {
     const parsed = await parseBody(c.req.raw, CreateBrandSchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
     const db = c.get('db');
@@ -633,7 +794,7 @@ export function createErpApp() {
     return c.json({ ok: true, id, name: parsed.data.name, code }, 201);
   });
 
-  erp.post('/brands/extract-image', requireRoles('admin_1', 'admin_2', 'accountant'), async (c) => {
+  erp.post('/brands/extract-image', requireRoles('admin'), async (c) => {
     const body = (await c.req.json().catch(() => null)) as {
       imageBase64?: string;
       mimeType?: string;
@@ -704,7 +865,7 @@ export function createErpApp() {
     }
   });
 
-  erp.post('/customers', requireRoles('admin_1', 'admin_2', 'accountant'), async (c) => {
+  erp.post('/customers', requireRoles('admin', 'accountant', 'counter'), async (c) => {
     const parsed = await parseBody(c.req.raw, CreateCustomerSchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
     const db = c.get('db');
@@ -724,7 +885,7 @@ export function createErpApp() {
     return c.json({ ok: true, id: customerId }, 201);
   });
 
-  erp.post('/products', requireRoles('admin_1', 'admin_2'), async (c) => {
+  erp.post('/products', requireRoles('admin'), async (c) => {
     const parsed = await parseBody(c.req.raw, CreateProductSchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
     const db = c.get('db');
@@ -782,7 +943,52 @@ export function createErpApp() {
     return c.json({ ok: true, id: productId, sku: finalSku }, 201);
   });
 
-  erp.post('/pricing', requireRoles('admin_1', 'admin_2'), async (c) => {
+  erp.post('/products/update', requireRoles('admin'), async (c) => {
+    const raw = (await c.req.json().catch(() => null)) as {
+      productId?: string;
+      name?: string;
+      size?: string;
+      rows?: string;
+      reorderPoint?: number;
+      avgCost?: number;
+      sellPrice?: number;
+    } | null;
+    if (!raw?.productId || !raw.name?.trim() || !raw.size?.trim()) {
+      return c.json({ ok: false, error: 'Product ID, name, and size are required' }, 400);
+    }
+    const db = c.get('db');
+    await db
+      .update(products)
+      .set({
+        name: raw.name.trim(),
+        size: raw.size.trim(),
+        rows: raw.rows?.trim() || null,
+        reorderPoint: Math.max(0, Math.round(Number(raw.reorderPoint) || 0)),
+        avgCost: Math.max(0, Math.round(Number(raw.avgCost) || 0)),
+        sellPrice: Math.max(0, Math.round(Number(raw.sellPrice) || 0)),
+        updatedAt: new Date(),
+      })
+      .where(eq(products.id, raw.productId));
+    return c.json({ ok: true, id: raw.productId });
+  });
+
+  erp.post('/products/archive', requireRoles('admin'), async (c) => {
+    const raw = (await c.req.json().catch(() => null)) as {
+      productId?: string;
+      archived?: boolean;
+    } | null;
+    if (!raw?.productId) {
+      return c.json({ ok: false, error: 'Product ID is required' }, 400);
+    }
+    await c
+      .get('db')
+      .update(products)
+      .set({ archivedAt: raw.archived ? new Date() : null, updatedAt: new Date() })
+      .where(eq(products.id, raw.productId));
+    return c.json({ ok: true, id: raw.productId });
+  });
+
+  erp.post('/pricing', requireRoles('admin'), async (c) => {
     const parsed = await parseBody(c.req.raw, BulkUpdatePricingSchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
     const db = c.get('db');
@@ -801,7 +1007,7 @@ export function createErpApp() {
 
   erp.post(
     '/receiving-batches',
-    requireRoles('admin_1', 'admin_2', 'accountant'),
+    requireRoles('admin'),
     async (c) => {
       const parsed = await parseBody(c.req.raw, CreateReceivingBatchSchema);
       if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
@@ -914,13 +1120,13 @@ export function createErpApp() {
     return c.json({ ok: true, status: decision }, 200);
   };
 
-  erp.post('/approvals/:id/decide', requireRoles('admin_1'), async (c) => {
+  erp.post('/approvals/:id/decide', requireRoles('admin'), async (c) => {
     const parsed = await parseBody(c.req.raw, DecideApprovalSchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
     return handleApprovalDecision(c, c.req.param('id') ?? '', parsed.data.decision);
   });
 
-  erp.post('/approvals/decide', requireRoles('admin_1'), async (c) => {
+  erp.post('/approvals/decide', requireRoles('admin'), async (c) => {
     const raw = (await c.req.json().catch(() => null)) as { id?: string; decision?: unknown } | null;
     const parsed = DecideApprovalSchema.safeParse({ decision: raw?.decision });
     if (!raw?.id || !parsed.success) {
@@ -929,7 +1135,7 @@ export function createErpApp() {
     return handleApprovalDecision(c, raw.id, parsed.data.decision);
   });
 
-  erp.post('/alerts/:id/read', requireRoles('admin_1'), async (c) => {
+  erp.post('/alerts/:id/read', requireRoles('admin'), async (c) => {
     const db = c.get('db');
     const alertId = c.req.param('id') ?? '';
     if (!alertId) return c.json({ ok: false, error: 'Missing alert ID' }, 400);
@@ -937,24 +1143,25 @@ export function createErpApp() {
     return c.json({ ok: true });
   });
 
-  erp.get('/backup/export', requireRoles('admin_1'), async (c) => {
+  erp.get('/backup/export', requireRoles('admin'), async (c) => {
     const db = c.get('db');
     const snapshot = await fetchBootstrapSnapshot(db, c.get('actor').role);
     return c.json({
       schemaVersion: 2,
       exportedAt: new Date().toISOString(),
-      source: 'neon-postgres',
+      source: 'cloud-database',
       ...snapshot,
     });
   });
 
-  erp.post('/ledger-adjustments', requireRoles('admin_1', 'admin_2', 'accountant'), async (c) => {
+  erp.post('/ledger-adjustments', requireRoles('admin', 'accountant'), async (c) => {
     const parsed = await parseBody(c.req.raw, LedgerAdjustmentSchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
     const db = c.get('db');
     const actor = c.get('actor');
     const result = await txLedgerAdjustment(db, {
       ...parsed.data,
+      method: parsed.data.method === 'Cash' ? 'Cash' : 'Bank',
       deviceName: actor.deviceName,
       actorRole: actor.role,
       actorName: actor.userName,
@@ -963,7 +1170,7 @@ export function createErpApp() {
     return c.json(result, 201);
   });
 
-  erp.post('/returns', requireRoles('admin_1', 'admin_2', 'accountant'), async (c) => {
+  erp.post('/returns', requireRoles('admin', 'accountant', 'counter'), async (c) => {
     const parsed = await parseBody(c.req.raw, ProcessReturnSchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
     const db = c.get('db');
@@ -988,7 +1195,7 @@ export function createErpApp() {
     return c.json(result, 201);
   });
 
-  erp.get('/devices', async (c) => {
+  erp.get('/devices', requireRoles('admin'), async (c) => {
     const db = c.get('db');
     const rows = await db.select().from(deviceTerminals);
     return c.json({
@@ -1056,13 +1263,13 @@ export function createErpApp() {
     return c.json({ ok: true, status: nextStatus });
   };
 
-  erp.post('/devices/:id/decide', requireRoles('admin_1'), async (c) => {
+  erp.post('/devices/:id/decide', requireRoles('admin'), async (c) => {
     const parsed = await parseBody(c.req.raw, DecideDeviceSchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
     return handleDeviceDecision(c, c.req.param('id') ?? '', parsed.data.status);
   });
 
-  erp.post('/devices/decide', requireRoles('admin_1'), async (c) => {
+  erp.post('/devices/decide', requireRoles('admin'), async (c) => {
     const raw = (await c.req.json().catch(() => null)) as { deviceId?: string; status?: unknown } | null;
     const parsed = DecideDeviceSchema.safeParse({ status: raw?.status });
     if (!raw?.deviceId || !parsed.success) {
@@ -1091,18 +1298,18 @@ export function createErpApp() {
         actorRole: actor.role,
         actorName: actor.userName,
         title: `Device removed · ${existing.deviceName}`,
-        detail: `Deleted permanently by ADMIN 1`,
+        detail: 'Deleted permanently by Owner / Admin',
         refId: deviceId,
       });
     });
     return c.json({ ok: true, deletedId: deviceId });
   };
 
-  erp.delete('/devices/:id', requireRoles('admin_1'), async (c) => {
+  erp.delete('/devices/:id', requireRoles('admin'), async (c) => {
     return handleDeleteDevice(c, c.req.param('id') ?? '');
   });
 
-  erp.post('/devices/delete', requireRoles('admin_1'), async (c) => {
+  erp.post('/devices/delete', requireRoles('admin'), async (c) => {
     const raw = (await c.req.json().catch(() => null)) as { deviceId?: string } | null;
     if (!raw?.deviceId) return c.json({ ok: false, error: 'Missing deviceId' }, 400);
     return handleDeleteDevice(c, raw.deviceId);
@@ -1136,10 +1343,10 @@ export function createErpApp() {
     return c.json({ ok: true });
   };
 
-  erp.patch('/permissions', requireRoles('admin_1'), handlePermissionsUpdate);
-  erp.post('/permissions', requireRoles('admin_1'), handlePermissionsUpdate);
+  erp.patch('/permissions', requireRoles('admin'), handlePermissionsUpdate);
+  erp.post('/permissions', requireRoles('admin'), handlePermissionsUpdate);
 
-  erp.post('/opening-balances', requireRoles('admin_1', 'admin_2'), async (c) => {
+  erp.post('/opening-balances', requireRoles('admin'), async (c) => {
     const parsed = await parseBody(c.req.raw, OpeningBalanceSchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
     const db = c.get('db');
@@ -1179,7 +1386,7 @@ export function createErpApp() {
     return c.json({ ok: true }, 200);
   });
 
-  erp.post('/suppliers', requireRoles('admin_1', 'admin_2', 'accountant'), async (c) => {
+  erp.post('/suppliers', requireRoles('admin', 'accountant'), async (c) => {
     const parsed = await parseBody(c.req.raw, CreateSupplierSchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
     const db = c.get('db');
@@ -1231,49 +1438,119 @@ export function createErpApp() {
     return c.json({ ok: true, id: supId }, 201);
   });
 
-  erp.post('/supplier-payments', requireRoles('admin_1', 'admin_2', 'accountant'), async (c) => {
+  erp.post('/suppliers/update', requireRoles('admin', 'accountant'), async (c) => {
+    const parsed = await parseBody(c.req.raw, UpdateSupplierSchema);
+    if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
+    const db = c.get('db');
+    await db
+      .update(suppliers)
+      .set({
+        vendorName: parsed.data.vendorName,
+        city: parsed.data.city,
+        phone: parsed.data.phone ?? null,
+        note: parsed.data.note ?? '',
+      })
+      .where(eq(suppliers.id, parsed.data.id));
+    return c.json({ ok: true, id: parsed.data.id });
+  });
+
+  erp.post('/suppliers/delete', requireRoles('admin', 'accountant'), async (c) => {
+    const raw = (await c.req.json().catch(() => null)) as { id?: string } | null;
+    if (!raw?.id) return c.json({ ok: false, error: 'Supplier ID required' }, 400);
+    await c.get('db').update(suppliers).set({ deletedAt: new Date() }).where(eq(suppliers.id, raw.id));
+    return c.json({ ok: true, id: raw.id });
+  });
+
+  erp.post('/settings', requireRoles('admin'), async (c) => {
+    const parsed = await parseBody(c.req.raw, ShopSettingsSchema);
+    if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
+    const db = c.get('db');
+    await db
+      .insert(shopSettings)
+      .values({ id: 'default', ...parsed.data, updatedAt: new Date() })
+      .onConflictDoUpdate({ target: shopSettings.id, set: { ...parsed.data, updatedAt: new Date() } });
+    const actor = c.get('actor');
+    await logServerAudit(db, {
+      actorName: actor.userName,
+      actorRole: actor.role,
+      deviceName: actor.deviceName,
+      action: 'settings',
+      entityType: 'settings',
+      entityId: 'default',
+      summary: `Updated shop settings (${parsed.data.receiptFormat})`,
+    });
+    return c.json({ ok: true });
+  });
+
+  erp.post('/bank-accounts', requireRoles('admin'), async (c) => {
+    const parsed = await parseBody(c.req.raw, BankAccountSchema);
+    if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
+    const db = c.get('db');
+    const id = parsed.data.id || sanitizeIdempotencyId('ba', undefined);
+    await db
+      .insert(bankAccounts)
+      .values({ id, ...parsed.data })
+      .onConflictDoUpdate({ target: bankAccounts.id, set: { ...parsed.data } });
+    return c.json({ ok: true, id });
+  });
+
+  erp.post('/bank-accounts/delete', requireRoles('admin'), async (c) => {
+    const raw = (await c.req.json().catch(() => null)) as { id?: string } | null;
+    if (!raw?.id) return c.json({ ok: false, error: 'Account ID required' }, 400);
+    await c.get('db').delete(bankAccounts).where(eq(bankAccounts.id, raw.id));
+    return c.json({ ok: true });
+  });
+
+  erp.get('/audit', requireRoles('admin'), async (c) => {
+    const rows = await c.get('db').select().from(auditLogs).limit(200);
+    return c.json({ ok: true, logs: rows });
+  });
+
+  erp.post('/supplier-payments', requireRoles('admin', 'accountant'), async (c) => {
     const parsed = await parseBody(c.req.raw, SupplierPaymentSchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
     const db = c.get('db');
     const actor = c.get('actor');
     const d = parsed.data;
-    const ledId = sanitizeIdempotencyId('lg-sup', c.req.header('idempotency-key'));
+    const baseMethod: 'Cash' | 'Bank' = d.method === 'Cash' ? 'Cash' : 'Bank';
     const result = await db.transaction(async (tx) => {
-      const [sup] = await tx.select().from(suppliers).where(eq(suppliers.id, d.supplierId));
+      const supRes = await tx.execute(
+        sql`SELECT id, vendor_name, total_billed, total_paid FROM suppliers WHERE id = ${d.supplierId} FOR UPDATE`
+      );
+      const sup = supRes.rows[0] as
+        | { id: string; vendor_name: string; total_billed: number; total_paid: number }
+        | undefined;
       if (!sup) return { ok: false as const, status: 404 as const, error: 'Supplier not found' };
-
+      const payable = Math.max(0, Number(sup.total_billed) - Number(sup.total_paid));
+      if (d.amount > payable) {
+        return {
+          ok: false as const,
+          status: 400 as const,
+          error: `Overpayment blocked: Rs ${d.amount.toLocaleString()} exceeds payable Rs ${payable.toLocaleString()}.`,
+        };
+      }
+      const ledId = sanitizeIdempotencyId('SPY', c.req.header('idempotency-key'));
       await tx
         .update(suppliers)
-        .set({ totalPaid: sql`${suppliers.totalPaid} + ${d.amount}` })
+        .set({ totalPaid: Number(sup.total_paid) + d.amount })
         .where(eq(suppliers.id, sup.id));
-
       await tx
         .insert(ledgerEntries)
         .values({
           id: ledId,
           date: d.date,
           partyId: sup.id,
-          partyName: sup.vendorName,
+          partyName: sup.vendor_name,
           partyType: 'Supplier',
           entryType: 'Payable',
-          method: d.method,
+          method: baseMethod,
+          bankAccountId: baseMethod === 'Bank' ? (d.bankAccountId ?? null) : null,
           debit: d.amount,
           credit: 0,
           note: d.note || `Supplier payment via ${d.method}`,
           deviceName: actor.deviceName,
         })
         .onConflictDoNothing();
-
-      await emitOwnerAlert(tx, {
-        category: 'device_activity',
-        severity: 'info',
-        deviceName: actor.deviceName,
-        actorRole: actor.role,
-        actorName: actor.userName,
-        title: `Supplier paid · ${sup.vendorName}`,
-        detail: `Rs ${d.amount.toLocaleString()} via ${d.method}`,
-        refId: ledId,
-      });
       return { ok: true as const, id: ledId };
     });
     if (!result.ok) return c.json({ ok: false, error: result.error }, result.status);

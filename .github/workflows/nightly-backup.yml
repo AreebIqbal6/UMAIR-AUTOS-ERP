@@ -11,28 +11,33 @@ permissions:
 
 jobs:
   backup-neon:
+    name: Export Neon Postgres Backup
     runs-on: ubuntu-latest
-    if: ${{ secrets.DATABASE_URL != '' }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-
-      - name: Install PostgreSQL 17 client
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y postgresql-client
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Export compressed SQL snapshot
+        id: dump
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: |
+          if [ -z "$DATABASE_URL" ]; then
+            echo "DATABASE_URL secret is not configured; skipping nightly pg_dump cleanly."
+            echo "created=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
           STAMP=$(date -u +%Y-%m-%d_%H%M)
           mkdir -p backups
           pg_dump "$DATABASE_URL" --no-owner --no-acl --clean --if-exists | gzip > "backups/umair-autos-erp-${STAMP}.sql.gz"
           ls -lh backups/
+          echo "created=true" >> "$GITHUB_OUTPUT"
 
       - name: Upload 30-day GitHub Actions Backup Artifact
-        uses: actions/upload-artifact@ea165f8d65b6db9a8b9f2a4d0fe1225601bd1e24 # v4.6.2
+        if: steps.dump.outputs.created == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6db9a8b9f2a4d0fe1225601bd1e24 # v4
         with:
           name: umair-autos-erp-postgres-backup-${{ github.run_id }}
           path: backups/*.sql.gz

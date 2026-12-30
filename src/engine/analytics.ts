@@ -4,10 +4,19 @@ import {
   Invoice,
   LedgerEntry,
   Product,
+  SupplierPayable,
 } from '../schemas/erpSchemas.js';
 import { getStockValuation } from './inventory.js';
-import { computeCustomerBalance } from './ledger.js';
+import { computeCustomerBalance, computeSupplierBalance } from './ledger.js';
 import { getKarachiTodayIso } from '../utils/date.js';
+
+function isPostedInvoice(inv: Invoice): boolean {
+  return inv.status !== 'draft' && inv.status !== 'void';
+}
+
+function isPostedExpense(ex: ExpenseRecord): boolean {
+  return ex.status !== 'void';
+}
 
 export interface CustomerProfitRow {
   customerId: string;
@@ -28,6 +37,7 @@ export function computeCustomerProfitAnalysis(
   const map = new Map<string, CustomerProfitRow>();
 
   for (const inv of invoices) {
+    if (!isPostedInvoice(inv)) continue;
     if (monthPrefix && !inv.date.startsWith(monthPrefix)) continue;
     const displayName = inv.walkInName?.trim() || inv.customerName;
     const key = inv.isWalking
@@ -35,7 +45,7 @@ export function computeCustomerProfitAnalysis(
       : inv.customerId;
     const existing = map.get(key) ?? {
       customerId: inv.customerId,
-      customerName: inv.isWalking && !inv.walkInName ? 'Walking / Retail (Cash)' : displayName,
+      customerName: inv.isWalking && !inv.walkInName ? 'Walking Customer (Cash)' : displayName,
       invoiceCount: 0,
       revenue: 0,
       profit: 0,
@@ -71,6 +81,7 @@ export function computeBrandProfitAnalysis(
   const map = new Map<string, BrandProfitRow>();
 
   for (const inv of invoices) {
+    if (!isPostedInvoice(inv)) continue;
     if (monthPrefix && !inv.date.startsWith(monthPrefix)) continue;
     for (const line of inv.lines) {
       const existing = map.get(line.brand) ?? {
@@ -117,6 +128,7 @@ export function computeProductForecasting(
   const map = new Map<string, ProductForecastRow>();
 
   for (const inv of invoices) {
+    if (!isPostedInvoice(inv)) continue;
     if (startDate && inv.date < startDate) continue;
     if (endDate && inv.date > endDate) continue;
 
@@ -156,6 +168,7 @@ export function computeMonthlySummary(params: {
   invoices: Invoice[];
   products: Product[];
   customers: Customer[];
+  suppliers?: SupplierPayable[];
   ledgerEntries: LedgerEntry[];
   expenses: ExpenseRecord[];
   openingPayable: number;
@@ -165,18 +178,19 @@ export function computeMonthlySummary(params: {
     invoices,
     products,
     customers,
+    suppliers,
     ledgerEntries,
     expenses,
     openingPayable,
     monthPrefix,
   } = params;
 
-  const filteredInvoices = monthPrefix
-    ? invoices.filter((i) => i.date.startsWith(monthPrefix))
-    : invoices;
-  const filteredExpenses = monthPrefix
-    ? expenses.filter((e) => e.date.startsWith(monthPrefix))
-    : expenses;
+  const filteredInvoices = invoices.filter(
+    (i) => isPostedInvoice(i) && (!monthPrefix || i.date.startsWith(monthPrefix))
+  );
+  const filteredExpenses = expenses.filter(
+    (e) => isPostedExpense(e) && (!monthPrefix || e.date.startsWith(monthPrefix))
+  );
 
   const filteredReturns = monthPrefix
     ? ledgerEntries.filter((l) => l.entryType === 'Return' && l.date.startsWith(monthPrefix))
@@ -193,9 +207,17 @@ export function computeMonthlySummary(params: {
     0
   );
 
-  const supplierPayables = ledgerEntries
-    .filter((e) => e.partyType === 'Supplier')
-    .reduce((s, e) => s + e.credit - e.debit, openingPayable);
+  const totalPayables =
+    suppliers && suppliers.length > 0
+      ? suppliers
+          .filter((sup) => !sup.deletedAt)
+          .reduce((s, sup) => s + computeSupplierBalance(sup, ledgerEntries).netPayable, 0)
+      : Math.max(
+          0,
+          ledgerEntries
+            .filter((e) => e.partyType === 'Supplier')
+            .reduce((s, e) => s + e.credit - e.debit, openingPayable)
+        );
 
   const hotProducts = computeProductForecasting(filteredInvoices, products, {});
 
@@ -206,7 +228,7 @@ export function computeMonthlySummary(params: {
     netProfit: grossProfit - totalExpenses,
     stockEvaluation: valuation.totalAmount,
     totalReceivables,
-    totalPayables: Math.max(0, supplierPayables),
+    totalPayables,
     hotProducts,
   };
 }
@@ -280,8 +302,10 @@ export function computePeriodProfitSeries(params: {
   expenses: readonly ExpenseRecord[];
   ledgerEntries: readonly LedgerEntry[];
   granularity: PeriodGranularity;
+  startDate?: string;
+  endDate?: string;
 }): PeriodProfitSeries {
-  const { invoices, expenses, ledgerEntries, granularity } = params;
+  const { invoices, expenses, ledgerEntries, granularity, startDate, endDate } = params;
 
   const keyFor = (dateIso: string): { key: string; label: string } => {
     if (granularity === 'daily') return { key: dateIso, label: dateIso };
@@ -319,6 +343,7 @@ export function computePeriodProfitSeries(params: {
   };
 
   for (const inv of invoices) {
+    if (!isPostedInvoice(inv)) continue;
     const row = ensure(inv.date);
     row.invoiceCount += 1;
     row.unitsSold += inv.lines.reduce((s, l) => s + l.qty, 0);
@@ -331,6 +356,7 @@ export function computePeriodProfitSeries(params: {
     row.returnsAmount += le.credit;
   }
   for (const ex of expenses) {
+    if (!isPostedExpense(ex)) continue;
     const row = ensure(ex.date);
     row.expenses += ex.amount;
   }
@@ -383,7 +409,15 @@ export function computePeriodProfitSeries(params: {
   totals.marginPct =
     totals.totalSales > 0 ? Number(((totals.netProfit / totals.totalSales) * 100).toFixed(1)) : 0;
 
-  const divisor = Math.max(1, rows.length);
+  let divisor = Math.max(1, rows.length);
+  if (granularity === 'daily') {
+    const sortedDates = rows.map((r) => r.periodKey).sort();
+    const rangeStart = startDate || sortedDates[0];
+    const rangeEnd = endDate || sortedDates[sortedDates.length - 1];
+    if (rangeStart && rangeEnd && rangeEnd >= rangeStart) {
+      divisor = diffDaysUtc(rangeEnd, rangeStart) + 1;
+    }
+  }
   return {
     granularity,
     rows,
@@ -453,8 +487,8 @@ export function computeProfitAndLossStatement(params: {
     return true;
   };
 
-  const filteredInvoices = invoices.filter((i) => matchesPeriod(i.date));
-  const filteredExpenses = expenses.filter((e) => matchesPeriod(e.date));
+  const filteredInvoices = invoices.filter((i) => isPostedInvoice(i) && matchesPeriod(i.date));
+  const filteredExpenses = expenses.filter((e) => isPostedExpense(e) && matchesPeriod(e.date));
   const filteredReturns = ledgerEntries.filter(
     (l) => l.entryType === 'Return' && matchesPeriod(l.date)
   );
@@ -563,6 +597,17 @@ export interface InvoiceAgingDetail {
   ageDays: number;
 }
 
+export interface CustomerAgingRow {
+  customer: Customer;
+  totalBilled: number;
+  totalPaid: number;
+  current: number;
+  aging8to15: number;
+  overdue16Plus: number;
+  netReceivable: number;
+  advanceCredit: number;
+}
+
 export interface InvoiceAgingSummary {
   totalUnpaid: number;
   totalBilled: number;
@@ -578,6 +623,7 @@ export interface InvoiceAgingSummary {
     overdue16PlusPct: number;
   };
   invoiceStatuses: Record<string, InvoiceAgingDetail>;
+  customerAgingRows: CustomerAgingRow[];
 }
 
 export interface ReceivablesHealthMetric {
@@ -595,29 +641,35 @@ function diffDaysUtc(laterIso: string, earlierIso: string): number {
   return Math.max(0, Math.round((t1 - t2) / 86_400_000));
 }
 
-/**
- * Derive per-invoice settlement status & aging buckets by allocating party credits FIFO against bills.
- */
 export function computeInvoiceAgingSummary(params: {
   invoices: Invoice[];
   customers: Customer[];
   ledgerEntries: LedgerEntry[];
   referenceDate?: string;
+  startDate?: string;
 }): InvoiceAgingSummary {
-  const { invoices, customers, ledgerEntries, referenceDate = getKarachiTodayIso() } = params;
+  const {
+    invoices,
+    customers,
+    ledgerEntries,
+    referenceDate = getKarachiTodayIso(),
+    startDate = '2026-11-01',
+  } = params;
 
-  const extraCreditPoolByCustomer = new Map<string, number>();
-  for (const c of customers) {
-    const netRec = computeCustomerBalance(c, ledgerEntries).netReceivable;
-    const custInvoices = invoices.filter((i) => i.customerId === c.id);
-    const totalBilledByCust = custInvoices.reduce((s, i) => s + i.subtotal, 0);
-    const sumDirectPaid = custInvoices.reduce((s, i) => s + Math.min(i.subtotal, i.paidAmount), 0);
-    const totalPaidTowardInvoices = Math.max(0, totalBilledByCust - netRec);
-    extraCreditPoolByCustomer.set(c.id, Math.max(0, totalPaidTowardInvoices - sumDirectPaid));
-  }
+  const postedInvoices = invoices.filter(isPostedInvoice);
+  const voidInvoiceIds = invoices
+    .filter((i) => i.status === 'void')
+    .map((i) => i.id);
+  const agingLedgerEntries =
+    voidInvoiceIds.length > 0
+      ? ledgerEntries.filter((e) => !voidInvoiceIds.some((id) => e.note.includes(id)))
+      : ledgerEntries;
+  const orderedAsc = [...postedInvoices].sort(
+    (a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id)
+  );
 
-  const orderedAsc = [...invoices].sort((a, b) => a.date.localeCompare(b.date));
   const invoiceStatuses: Record<string, InvoiceAgingDetail> = {};
+  const customerAgingRows: CustomerAgingRow[] = [];
 
   let totalBilled = 0;
   let totalUnpaid = 0;
@@ -630,48 +682,149 @@ export function computeInvoiceAgingSummary(params: {
   let dayWeightedPaid = 0;
   let paidCount = 0;
 
-  for (const inv of orderedAsc) {
-    totalBilled += inv.subtotal;
-    const directPaid = Math.min(inv.subtotal, inv.paidAmount);
-    const availExtra = extraCreditPoolByCustomer.get(inv.customerId) ?? 0;
-    const extraApplied = Math.min(Math.max(0, inv.subtotal - directPaid), availExtra);
-    extraCreditPoolByCustomer.set(inv.customerId, Math.max(0, availExtra - extraApplied));
-    const applied = Math.min(inv.subtotal, directPaid + extraApplied);
+  for (const c of customers) {
+    const bal = computeCustomerBalance(c, agingLedgerEntries);
+    const custInvoices = orderedAsc.filter((i) => i.customerId === c.id);
+    const openingAmt = Math.max(0, Math.round(c.openingReceivable));
 
-    const balanceDue = Math.max(0, inv.subtotal - applied);
-    const ageDays = diffDaysUtc(referenceDate, inv.date);
-
-    let status: InvoiceAgingDetail['status'] = 'paid';
-    if (balanceDue > 0) {
-      totalUnpaid += balanceDue;
-      const isOverdue = inv.dueDate ? referenceDate > inv.dueDate : ageDays >= 3;
-      if (isOverdue) {
-        status = 'overdue';
-        overdueAmount += balanceDue;
-        overdueCount += 1;
-      } else if (applied > 0) {
-        status = 'partial';
-        currentDueAmount += balanceDue;
-        currentDueCount += 1;
-      } else {
-        status = 'current';
-        currentDueAmount += balanceDue;
-        currentDueCount += 1;
+    // Pass 1: allocate payments that explicitly reference a posted invoice ID first
+    const directPaidByInv = new Map<string, number>();
+    let directAllocatedTotal = 0;
+    for (const e of agingLedgerEntries) {
+      if (e.partyId !== c.id || e.entryType !== 'Payment' || e.credit <= 0) continue;
+      const match = custInvoices.find((inv) => e.note.includes(inv.id));
+      if (match) {
+        const prev = directPaidByInv.get(match.id) ?? 0;
+        const canApply = Math.min(Math.max(0, match.subtotal - prev), Math.round(e.credit));
+        if (canApply > 0) {
+          directPaidByInv.set(match.id, prev + canApply);
+          directAllocatedTotal += canApply;
+        }
       }
-
-      if (ageDays >= 16) overdue16PlusAmount += balanceDue;
-      else if (ageDays >= 8) aging8to15Amount += balanceDue;
-    } else {
-      paidCount += 1;
-      dayWeightedPaid += Math.max(1, ageDays || 2);
     }
 
-    invoiceStatuses[inv.id] = {
-      status,
-      paidForInvoice: applied,
-      balanceDue,
-      ageDays,
-    };
+    // Pass 2: remaining unallocated payments settle opening balance first, then invoices FIFO
+    let creditPool = Math.max(0, bal.totalPaid - directAllocatedTotal);
+    const openingPaid = Math.min(openingAmt, creditPool);
+    creditPool -= openingPaid;
+    const openingDue = Math.max(0, openingAmt - openingPaid);
+
+    let cCurrent = 0;
+    let cAging8to15 = 0;
+    let cOverdue16Plus = 0;
+
+    if (openingDue > 0) {
+      totalBilled += openingAmt;
+      totalUnpaid += openingDue;
+      const openAge = diffDaysUtc(referenceDate, startDate);
+      overdueAmount += openingDue;
+      overdueCount += 1;
+      if (openAge >= 16) {
+        cOverdue16Plus += openingDue;
+        overdue16PlusAmount += openingDue;
+      } else if (openAge >= 8) {
+        cAging8to15 += openingDue;
+        aging8to15Amount += openingDue;
+      } else {
+        cCurrent += openingDue;
+        currentDueAmount += openingDue;
+      }
+    } else if (openingAmt > 0) {
+      totalBilled += openingAmt;
+    }
+
+    for (const inv of custInvoices) {
+      totalBilled += inv.subtotal;
+      const directPaid = directPaidByInv.get(inv.id) ?? 0;
+      const remAfterDirect = Math.max(0, inv.subtotal - directPaid);
+      const fifoApplied = Math.min(remAfterDirect, creditPool);
+      creditPool = Math.max(0, creditPool - fifoApplied);
+      const applied = directPaid + fifoApplied;
+      const balanceDue = Math.max(0, inv.subtotal - applied);
+      const ageDays = diffDaysUtc(referenceDate, inv.date);
+
+      let status: InvoiceAgingDetail['status'] = 'paid';
+      if (balanceDue > 0) {
+        totalUnpaid += balanceDue;
+        const isOverdue = inv.dueDate ? referenceDate > inv.dueDate : ageDays >= 3;
+        if (isOverdue) {
+          status = 'overdue';
+          overdueAmount += balanceDue;
+          overdueCount += 1;
+        } else if (applied > 0) {
+          status = 'partial';
+          currentDueAmount += balanceDue;
+          currentDueCount += 1;
+        } else {
+          status = 'current';
+          currentDueAmount += balanceDue;
+          currentDueCount += 1;
+        }
+
+        if (ageDays >= 16) {
+          cOverdue16Plus += balanceDue;
+          overdue16PlusAmount += balanceDue;
+        } else if (ageDays >= 8) {
+          cAging8to15 += balanceDue;
+          aging8to15Amount += balanceDue;
+        } else {
+          cCurrent += balanceDue;
+        }
+      } else {
+        paidCount += 1;
+        dayWeightedPaid += Math.max(1, ageDays || 2);
+      }
+
+      invoiceStatuses[inv.id] = {
+        status,
+        paidForInvoice: applied,
+        balanceDue,
+        ageDays,
+      };
+    }
+
+    const bucketSum = cCurrent + cAging8to15 + cOverdue16Plus;
+    const residualDue = bal.netReceivable - bucketSum;
+    if (residualDue > 0) {
+      cCurrent += residualDue;
+      totalUnpaid += residualDue;
+      currentDueAmount += residualDue;
+    } else if (residualDue < 0) {
+      let trim = Math.abs(residualDue);
+      const t1 = Math.min(cOverdue16Plus, trim);
+      cOverdue16Plus -= t1;
+      overdue16PlusAmount -= t1;
+      trim -= t1;
+      const t2 = Math.min(cAging8to15, trim);
+      cAging8to15 -= t2;
+      aging8to15Amount -= t2;
+      trim -= t2;
+      const t3 = Math.min(cCurrent, trim);
+      cCurrent -= t3;
+      totalUnpaid = Math.max(0, totalUnpaid - Math.abs(residualDue));
+    }
+
+    customerAgingRows.push({
+      customer: c,
+      totalBilled: bal.totalBilled,
+      totalPaid: bal.totalPaid,
+      current: cCurrent,
+      aging8to15: cAging8to15,
+      overdue16Plus: cOverdue16Plus,
+      netReceivable: bal.netReceivable,
+      advanceCredit: bal.advanceCredit,
+    });
+  }
+
+  for (const inv of invoices) {
+    if (!invoiceStatuses[inv.id]) {
+      invoiceStatuses[inv.id] = {
+        status: inv.status === 'void' ? 'paid' : 'current',
+        paidForInvoice: 0,
+        balanceDue: 0,
+        ageDays: diffDaysUtc(referenceDate, inv.date),
+      };
+    }
   }
 
   const denom = Math.max(1, totalBilled);
@@ -693,6 +846,7 @@ export function computeInvoiceAgingSummary(params: {
       overdue16PlusPct: Math.round((overdue16PlusAmount / denom) * 100),
     },
     invoiceStatuses,
+    customerAgingRows,
   };
 }
 

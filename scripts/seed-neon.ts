@@ -5,6 +5,8 @@ import { closeDb, getDb, isDatabaseConfigured, type ErpDatabase } from '../src/d
 import * as schema from '../src/db/schema';
 import {
   approvals,
+  auditLogs,
+  bankAccounts,
   brands,
   customers,
   deviceTerminals,
@@ -19,6 +21,7 @@ import {
   receivingBatchLines,
   receivingBatches,
   shifts,
+  shopSettings,
   stockBatches,
   suppliers,
   user,
@@ -28,6 +31,8 @@ import { INITIAL_BRAND_CONFIGS } from '../src/data/inventoryCatalog';
 import { DEFAULT_PROFILE_VISIBILITY, PROFILE_CLOUD_EMAILS } from '../src/schemas/erpSchemas';
 import {
   INITIAL_APPROVALS,
+  INITIAL_AUDIT_LOGS,
+  INITIAL_BANK_ACCOUNTS,
   INITIAL_BRANDS,
   INITIAL_CUSTOMERS,
   INITIAL_DEVICES,
@@ -37,6 +42,7 @@ import {
   INITIAL_PRODUCTS,
   INITIAL_RECEIVING_BATCHES,
   INITIAL_SHIFTS,
+  INITIAL_SHOP_SETTINGS,
   INITIAL_SUPPLIERS,
   INITIAL_WAREHOUSES,
 } from '../src/data/seedData';
@@ -63,29 +69,29 @@ async function seedOperatorAccounts(db: ErpDatabase): Promise<number> {
     emailAndPassword: { enabled: true, disableSignUp: false },
     user: {
       additionalFields: {
-        role: { type: 'string', required: false, defaultValue: 'accountant', input: false },
+        role: { type: 'string', required: false, defaultValue: 'counter', input: false },
       },
     },
   });
 
   const accounts = [
     {
-      email: PROFILE_CLOUD_EMAILS.admin_1,
-      name: 'ADMIN 1 (Main)',
-      role: 'admin_1' as const,
-      password: process.env.SEED_ADMIN1_PASSWORD ?? 'umair123',
-    },
-    {
-      email: PROFILE_CLOUD_EMAILS.admin_2,
-      name: 'ADMIN 2',
-      role: 'admin_2' as const,
-      password: process.env.SEED_ADMIN2_PASSWORD ?? 'admin2123',
+      email: PROFILE_CLOUD_EMAILS.admin,
+      name: 'Owner / Admin',
+      role: 'admin' as const,
+      password: process.env.SEED_ADMIN_PASSWORD ?? process.env.SEED_ADMIN1_PASSWORD ?? 'umair123',
     },
     {
       email: PROFILE_CLOUD_EMAILS.accountant,
       name: 'Accountant',
       role: 'accountant' as const,
       password: process.env.SEED_ACCOUNTANT_PASSWORD ?? 'accounts123',
+    },
+    {
+      email: PROFILE_CLOUD_EMAILS.counter,
+      name: 'Counter / Cashier',
+      role: 'counter' as const,
+      password: process.env.SEED_COUNTER_PASSWORD ?? 'counter123',
     },
   ];
 
@@ -185,16 +191,36 @@ async function main() {
     .insert(profilePermissions)
     .values([
       {
-        role: 'admin_2',
-        modulesJson: JSON.stringify(DEFAULT_PROFILE_VISIBILITY.admin_2.modules),
-        canViewProfit: DEFAULT_PROFILE_VISIBILITY.admin_2.viewProfitAndCost,
-      },
-      {
         role: 'accountant',
         modulesJson: JSON.stringify(DEFAULT_PROFILE_VISIBILITY.accountant.modules),
         canViewProfit: DEFAULT_PROFILE_VISIBILITY.accountant.viewProfitAndCost,
       },
+      {
+        role: 'counter',
+        modulesJson: JSON.stringify(DEFAULT_PROFILE_VISIBILITY.counter.modules),
+        canViewProfit: false,
+      },
     ])
+    .onConflictDoNothing();
+
+  await db
+    .insert(bankAccounts)
+    .values(INITIAL_BANK_ACCOUNTS)
+    .onConflictDoNothing();
+
+  await db
+    .insert(shopSettings)
+    .values({ id: 'default', ...INITIAL_SHOP_SETTINGS })
+    .onConflictDoNothing();
+
+  await db
+    .insert(auditLogs)
+    .values(
+      INITIAL_AUDIT_LOGS.map((a) => ({
+        ...a,
+        createdAt: new Date(a.createdAt),
+      }))
+    )
     .onConflictDoNothing();
 
   await insertInChunks(

@@ -3,10 +3,12 @@ import { createJSONStorage, persist } from 'zustand/middleware';
 import { ERP_VAULT_STORAGE_KEY, zustandIdbStorage } from '../utils/idbStorage';
 import {
   ApprovalItem,
+  AuditLogEntry,
+  BankAccount,
+  BankAccountSchema,
   BrandMeta,
   BulkUpdatePricingSchema,
   canApproveDevices,
-  canEditRecords,
   CreateApprovalSchema,
   CreateBrandSchema,
   CreateInvoiceSchema,
@@ -38,18 +40,29 @@ import {
   ReceivingBatchLine,
   RegisteredDevice,
   RequestDeviceAccessSchema,
+  ROLE_LABELS,
   ShiftClosing,
   ShiftClosingSchema,
+  ShopSettings,
+  ShopSettingsSchema,
   StockIntakeSchema,
+  StockTransferRecord,
   SupplierPayable,
   SupplierPaymentSchema,
   TransferStockSchema,
   UpdateProductPricingSchema,
+  UpdateSupplierSchema,
   Warehouse,
 } from '../schemas/erpSchemas';
-import { generateSmartSku, getBrandInitialCode, INITIAL_BRAND_CONFIGS } from '../data/inventoryCatalog';
+import {
+  generateSmartSku,
+  getBrandInitialCode,
+  INITIAL_BRAND_CONFIGS,
+} from '../data/inventoryCatalog';
 import {
   INITIAL_APPROVALS,
+  INITIAL_AUDIT_LOGS,
+  INITIAL_BANK_ACCOUNTS,
   INITIAL_BRANDS,
   INITIAL_CUSTOMERS,
   INITIAL_DEVICES,
@@ -59,6 +72,8 @@ import {
   INITIAL_PRODUCTS,
   INITIAL_RECEIVING_BATCHES,
   INITIAL_SHIFTS,
+  INITIAL_SHOP_SETTINGS,
+  INITIAL_STOCK_TRANSFERS,
   INITIAL_SUPPLIERS,
   INITIAL_WAREHOUSES,
 } from '../data/seedData';
@@ -69,7 +84,11 @@ import {
   getStockValuation,
   getTotalStock,
 } from '../engine/inventory';
-import { computeCashDrawerSummary } from '../engine/ledger';
+import {
+  computeCashDrawerSummary,
+  computeCustomerBalance,
+  computeSupplierBalance,
+} from '../engine/ledger';
 import { getRegisteredDeviceName, setRegisteredDeviceName } from '../lib/apiClient';
 import {
   broadcastSecurityEvent,
@@ -79,9 +98,11 @@ import {
 import { enqueueSyncMutation, flushSyncQueue, getPendingSyncQueue } from '../utils/safeSync';
 import { FullErpBackupPayload, recordRollingSnapshot } from '../utils/autoBackup';
 import { getKarachiTodayIso } from '../utils/date';
+import { formatPkr, isCashMethod, normalizeBaseMethod } from '../utils/format';
 import {
   applyApprovalMutation,
   createAlertEntry,
+  createAuditLogEntry,
   makeUniqueId,
   nextSequentialId,
   revertApprovalMutation,
@@ -95,19 +116,20 @@ export type ActionResult =
       customer?: Customer;
       supplier?: SupplierPayable;
       batch?: ReceivingBatch;
+      transfer?: StockTransferRecord;
     }
   | { ok: false; error: string };
 
-const ADMIN1_EDIT_ONLY_ERR =
-  'Only ADMIN 1 (Main) has Edit & Device Approval permissions.';
+const ADMIN_ONLY_ERR = 'Only Owner / Admin has permission for this action.';
 
 const DEFAULT_PROFILE_PASSWORDS: Record<OperatorRole, string> = {
-  admin_1: 'umair123',
-  admin_2: 'admin2123',
+  admin: 'umair123',
   accountant: 'accounts123',
+  counter: 'counter123',
 };
 
 const currentFp = getOrCreateDeviceFingerprint();
+const WAREHOUSE_ACCENT_PALETTE = ['#0f2a4d', '#0d7a4e', '#b45309', '#6d28d9', '#be123c', '#0369a1'];
 
 interface ErpState {
   warehouses: Warehouse[];
@@ -117,6 +139,10 @@ interface ErpState {
   customers: Customer[];
   suppliers: SupplierPayable[];
   receivingBatches: ReceivingBatch[];
+  stockTransfers: StockTransferRecord[];
+  bankAccounts: BankAccount[];
+  shopSettings: ShopSettings;
+  auditLogs: AuditLogEntry[];
   shifts: ShiftClosing[];
   invoices: Invoice[];
   ledgerEntries: LedgerEntry[];
@@ -124,14 +150,16 @@ interface ErpState {
   approvals: ApprovalItem[];
   registeredDevices: RegisteredDevice[];
   currentDeviceId: string;
-  profileVisibility: Record<'admin_2' | 'accountant', ProfileVisibilityConfig>;
+  profileVisibility: Record<'accountant' | 'counter', ProfileVisibilityConfig>;
   localProfilePassHashes: Record<OperatorRole, string>;
   authenticatedLocally: boolean;
+  counterPrivacyHidden: boolean;
   openingCash: number;
   openingBank: number;
   openingPayable: number;
   startDate: string;
   operatorRole: OperatorRole;
+  operatorName: string;
   deviceName: string;
   ownerAlerts: OwnerAlert[];
   pendingSyncCount: number;
@@ -139,18 +167,22 @@ interface ErpState {
 
   setOperatorRole: (role: OperatorRole) => void;
   setDeviceName: (name: string) => void;
-  authenticateLocalProfile: (role: OperatorRole, password: string) => Promise<ActionResult>;
+  setCounterPrivacyHidden: (hidden: boolean) => void;
+  authenticateLocalProfile: (role: OperatorRole, password: string, actorName?: string) => Promise<ActionResult>;
   signOutLocalProfile: () => void;
-  verifyAdmin1Password: (password: string) => Promise<boolean>;
+  verifyAdminPassword: (password: string) => Promise<boolean>;
   changeProfilePassword: (
     targetRole: OperatorRole,
-    admin1Password: string,
+    adminPassword: string,
     newPassword: string
   ) => Promise<ActionResult>;
   updateProfileVisibility: (
-    targetRole: 'admin_2' | 'accountant',
+    targetRole: 'accountant' | 'counter',
     config: ProfileVisibilityConfig
   ) => ActionResult;
+  updateShopSettings: (input: ShopSettings) => ActionResult;
+  upsertBankAccount: (input: Omit<BankAccount, 'id'> & { id?: string }) => ActionResult;
+  deleteBankAccount: (id: string) => ActionResult;
   ensureCurrentDeviceRegistered: () => void;
   requestNewDeviceAccess: (input: {
     deviceName: string;
@@ -160,7 +192,7 @@ interface ErpState {
   decideDeviceAccess: (
     deviceId: string,
     status: 'active' | 'revoked',
-    admin1Password?: string
+    adminPassword?: string
   ) => Promise<ActionResult>;
   deleteDevice: (deviceId: string) => ActionResult;
   markAlertRead: (id: string) => void;
@@ -195,6 +227,18 @@ interface ErpState {
     avgCost: number;
     sellPrice: number;
   }) => ActionResult;
+
+  updateProductDetails: (input: {
+    productId: string;
+    name: string;
+    size: string;
+    rows?: string;
+    reorderPoint: number;
+    avgCost: number;
+    sellPrice: number;
+  }) => ActionResult;
+
+  archiveProduct: (productId: string, archived: boolean) => ActionResult;
 
   bulkUpdateProductPricing: (
     updates: { productId: string; avgCost: number; sellPrice: number }[],
@@ -234,6 +278,16 @@ interface ErpState {
     note?: string;
   }) => ActionResult;
 
+  updateSupplier: (input: {
+    id: string;
+    vendorName: string;
+    city?: string;
+    phone?: string;
+    note?: string;
+  }) => ActionResult;
+
+  deleteSupplier: (id: string) => ActionResult;
+
   addStockIntake: (input: {
     productId: string;
     godam: GodamId;
@@ -259,6 +313,8 @@ interface ErpState {
     qty: number;
   }) => ActionResult;
 
+  voidTransfer: (transferId: string, reason: string) => ActionResult;
+
   processInvoiceReturn: (input: {
     invoiceId?: string;
     customerId?: string;
@@ -274,10 +330,13 @@ interface ErpState {
   }) => ActionResult;
 
   createInvoice: (input: {
+    draftId?: string;
     customerId: string;
     walkInName?: string;
     comment?: string;
-    paymentMethod: 'Cash' | 'Bank' | 'Credit';
+    status?: 'draft' | 'posted';
+    paymentMethod: 'Cash' | 'Bank' | 'Bank Transfer' | 'JazzCash' | 'Easypaisa' | 'Credit';
+    bankAccountId?: string;
     paidAmount: number;
     date: string;
     dueDate?: string;
@@ -291,11 +350,15 @@ interface ErpState {
     }[];
   }) => ActionResult;
 
+  postDraftInvoice: (invoiceId: string) => ActionResult;
+  voidInvoice: (invoiceId: string, reason: string) => ActionResult;
+
   recordPayment: (input: {
     customerId: string;
     invoiceId?: string;
     amount: number;
-    method: 'Cash' | 'Bank';
+    method: 'Cash' | 'Bank' | 'Bank Transfer' | 'JazzCash' | 'Easypaisa';
+    bankAccountId?: string;
     entryType: 'Payment' | 'Advance';
     date: string;
     note: string;
@@ -305,7 +368,8 @@ interface ErpState {
     customerId: string;
     entryType: 'Loan' | 'Cash Reversal';
     amount: number;
-    method: 'Cash' | 'Bank';
+    method: 'Cash' | 'Bank' | 'Bank Transfer' | 'JazzCash' | 'Easypaisa';
+    bankAccountId?: string;
     date: string;
     note: string;
   }) => ActionResult;
@@ -313,7 +377,8 @@ interface ErpState {
   recordSupplierPayment: (input: {
     supplierId: string;
     amount: number;
-    method: 'Cash' | 'Bank';
+    method: 'Cash' | 'Bank' | 'Bank Transfer' | 'JazzCash' | 'Easypaisa';
+    bankAccountId?: string;
     date: string;
     note: string;
   }) => ActionResult;
@@ -322,9 +387,12 @@ interface ErpState {
     title: string;
     category: ExpenseRecord['category'];
     amount: number;
-    method: 'Cash' | 'Bank';
+    method: 'Cash' | 'Bank' | 'Bank Transfer' | 'JazzCash' | 'Easypaisa';
+    bankAccountId?: string;
     date: string;
   }) => ActionResult;
+
+  voidExpense: (expenseId: string, reason: string) => ActionResult;
 
   recordShiftClosing: (input: {
     operatorName: string;
@@ -347,7 +415,13 @@ interface ErpState {
     avgCost: number;
   }) => ActionResult;
 
-  addCustomer: (name: string, city: string, openingReceivable: number, phone?: string) => ActionResult;
+  addCustomer: (
+    name: string,
+    city: string,
+    openingReceivable: number,
+    phone?: string
+  ) => ActionResult;
+
   createApprovalRequest: (input: {
     type: ApprovalItem['type'];
     title: string;
@@ -367,886 +441,1139 @@ interface ErpState {
     requestedSellPrice?: number;
     expenseCategory?: ExpenseRecord['category'];
   }) => ActionResult;
+
   decideApproval: (id: string, decision: 'approved' | 'rejected') => ActionResult;
   undoApprovalDecision: (id: string) => ActionResult;
   restoreFromBackup: (payload: FullErpBackupPayload) => ActionResult;
-  hydrateFromCloud: (snapshot: Partial<FullErpBackupPayload> & {
-    warehouses?: Warehouse[];
-    brands?: string[];
-    brandConfigs?: Record<string, BrandMeta>;
-    approvals?: ApprovalItem[];
-    registeredDevices?: RegisteredDevice[];
-    profileVisibility?: Record<'admin_2' | 'accountant', ProfileVisibilityConfig>;
-    receivingBatches?: ReceivingBatch[];
-    ownerAlerts?: OwnerAlert[];
-  }) => void;
+  hydrateFromCloud: (
+    snapshot: Partial<FullErpBackupPayload> & {
+      warehouses?: Warehouse[];
+      brands?: string[];
+      brandConfigs?: Record<string, BrandMeta>;
+      approvals?: ApprovalItem[];
+      registeredDevices?: RegisteredDevice[];
+      profileVisibility?: Record<'accountant' | 'counter', ProfileVisibilityConfig>;
+      receivingBatches?: ReceivingBatch[];
+      stockTransfers?: StockTransferRecord[];
+      bankAccounts?: BankAccount[];
+      shopSettings?: ShopSettings;
+      auditLogs?: AuditLogEntry[];
+      ownerAlerts?: OwnerAlert[];
+    }
+  ) => void;
   resetDemoData: () => void;
 }
 
-const WAREHOUSE_ACCENT_PALETTE = ['#0f2a4d', '#0d7a4e', '#b45309', '#6d28d9', '#be123c', '#0369a1'];
-
 export const useErpStore = create<ErpState>()(
   persist(
-    (set, get) => ({
-      warehouses: INITIAL_WAREHOUSES,
-      brands: INITIAL_BRANDS,
-      brandConfigs: INITIAL_BRAND_CONFIGS,
-      products: INITIAL_PRODUCTS,
-      customers: INITIAL_CUSTOMERS,
-      suppliers: INITIAL_SUPPLIERS,
-      receivingBatches: INITIAL_RECEIVING_BATCHES,
-      shifts: INITIAL_SHIFTS,
-      invoices: INITIAL_INVOICES,
-      ledgerEntries: INITIAL_LEDGER_ENTRIES,
-      expenses: INITIAL_EXPENSES,
-      approvals: INITIAL_APPROVALS,
-      registeredDevices: INITIAL_DEVICES,
-      currentDeviceId: INITIAL_DEVICES[0].id,
-      profileVisibility: DEFAULT_PROFILE_VISIBILITY,
-      localProfilePassHashes: { admin_1: '', admin_2: '', accountant: '' },
-      authenticatedLocally: false,
-      openingCash: 185000,
-      openingBank: 420000,
-      openingPayable: 115000,
-      startDate: '2026-11-01',
-      operatorRole: 'admin_1',
-      deviceName: getRegisteredDeviceName(),
-      ownerAlerts: [],
-      pendingSyncCount: 0,
-      lastBackupAt: null,
-
-      setOperatorRole: (role) => {
-        const normalized = normalizeOperatorRole(role);
-        set({ operatorRole: normalized });
-        broadcastSecurityEvent({
-          type: 'ROLE_CHANGED',
-          role: normalized,
-          deviceName: get().deviceName,
-          ts: Date.now(),
-        });
-      },
-
-      setDeviceName: (name) => {
-        const clean = setRegisteredDeviceName(name);
-        set((s) => ({
-          deviceName: clean,
-          registeredDevices: s.registeredDevices.map((d) =>
-            d.id === s.currentDeviceId ? { ...d, deviceName: clean } : d
-          ),
-        }));
-      },
-
-      verifyAdmin1Password: async (password) => {
-        const storedHash = get().localProfilePassHashes.admin_1;
-        if (!storedHash) {
-          return password === DEFAULT_PROFILE_PASSWORDS.admin_1;
-        }
-        const candidate = await hashProfilePassword(password);
-        return candidate === storedHash;
-      },
-
-      authenticateLocalProfile: async (role, password) => {
-        const normalized = normalizeOperatorRole(role);
-        const storedHash = get().localProfilePassHashes[normalized];
-        const ok = storedHash
-          ? (await hashProfilePassword(password)) === storedHash
-          : password === DEFAULT_PROFILE_PASSWORDS[normalized];
-        if (!ok) {
-          return { ok: false, error: 'Incorrect password for selected profile.' };
-        }
-        set({ operatorRole: normalized, authenticatedLocally: true });
-        broadcastSecurityEvent({
-          type: 'ROLE_CHANGED',
-          role: normalized,
-          deviceName: get().deviceName,
-          ts: Date.now(),
-        });
-        return { ok: true, message: `Signed in as ${normalized.replace('_', ' ').toUpperCase()}` };
-      },
-
-      signOutLocalProfile: () => {
-        set({ authenticatedLocally: false });
-        broadcastSecurityEvent({
-          type: 'SESSION_REVOKED',
-          reason: 'Operator signed out',
-          ts: Date.now(),
-        });
-      },
-
-      changeProfilePassword: async (targetRole, admin1Password, newPassword) => {
-        if (!canEditRecords(get().operatorRole)) {
-          return { ok: false, error: ADMIN1_EDIT_ONLY_ERR };
-        }
-        if (newPassword.trim().length < 6) {
-          return { ok: false, error: 'New password must be at least 6 characters.' };
-        }
-        const valid = await get().verifyAdmin1Password(admin1Password);
-        if (!valid) {
-          return { ok: false, error: 'Current ADMIN 1 password is incorrect.' };
-        }
-        const hashed = await hashProfilePassword(newPassword.trim());
-        set((s) => ({
-          localProfilePassHashes: {
-            ...s.localProfilePassHashes,
-            [targetRole]: hashed,
-          },
-        }));
-        return {
-          ok: true,
-          message: `Updated login password for ${targetRole.replace('_', ' ').toUpperCase()}`,
-        };
-      },
-
-      updateProfileVisibility: (targetRole, config) => {
-        if (!canEditRecords(get().operatorRole)) {
-          return { ok: false, error: ADMIN1_EDIT_ONLY_ERR };
-        }
-        set((s) => ({
-          profileVisibility: {
-            ...s.profileVisibility,
-            [targetRole]: config,
-          },
-        }));
-        void enqueueSyncMutation('PROFILE_PERMISSIONS', `Update ${targetRole} visibility`, {
-          role: targetRole,
-          ...config,
-        }).then((count) => set({ pendingSyncCount: count }));
-        return {
-          ok: true,
-          message: `Updated visibility permissions for ${targetRole === 'admin_2' ? 'ADMIN 2' : 'Accountant'}`,
-        };
-      },
-
-      ensureCurrentDeviceRegistered: () => {
+    (set, get) => {
+      const appendAudit = (
+        action: AuditLogEntry['action'],
+        entityType: AuditLogEntry['entityType'],
+        entityId: string,
+        summary: string
+      ): AuditLogEntry[] => {
         const s = get();
-        const nowIso = new Date().toISOString();
-        const existing = s.registeredDevices.find(
-          (d) =>
-            d.id === s.currentDeviceId ||
-            d.fingerprint === currentFp.fingerprint ||
-            d.deviceName.toLowerCase() === s.deviceName.toLowerCase()
-        );
-        if (existing) {
-          set({
-            currentDeviceId: existing.id,
+        const entry = createAuditLogEntry({
+          existingIds: s.auditLogs.map((a) => a.id),
+          actorName: s.operatorName || ROLE_LABELS[s.operatorRole],
+          actorRole: s.operatorRole,
+          deviceName: s.deviceName,
+          action,
+          entityType,
+          entityId,
+          summary,
+        });
+        return [entry, ...s.auditLogs].slice(0, 500);
+      };
+
+      const resolvePaymentLabel = (
+        method: 'Cash' | 'Bank' | 'Bank Transfer' | 'JazzCash' | 'Easypaisa'
+      ): ExpenseRecord['paymentLabel'] => {
+        if (method === 'Cash') return 'Cash';
+        if (method === 'JazzCash') return 'JazzCash';
+        if (method === 'Easypaisa') return 'Easypaisa';
+        return 'Bank Transfer';
+      };
+
+      return {
+        warehouses: INITIAL_WAREHOUSES,
+        brands: INITIAL_BRANDS,
+        brandConfigs: INITIAL_BRAND_CONFIGS,
+        products: INITIAL_PRODUCTS,
+        customers: INITIAL_CUSTOMERS,
+        suppliers: INITIAL_SUPPLIERS,
+        receivingBatches: INITIAL_RECEIVING_BATCHES,
+        stockTransfers: INITIAL_STOCK_TRANSFERS,
+        bankAccounts: INITIAL_BANK_ACCOUNTS,
+        shopSettings: INITIAL_SHOP_SETTINGS,
+        auditLogs: INITIAL_AUDIT_LOGS,
+        shifts: INITIAL_SHIFTS,
+        invoices: INITIAL_INVOICES,
+        ledgerEntries: INITIAL_LEDGER_ENTRIES,
+        expenses: INITIAL_EXPENSES,
+        approvals: INITIAL_APPROVALS,
+        registeredDevices: INITIAL_DEVICES,
+        currentDeviceId: INITIAL_DEVICES[0].id,
+        profileVisibility: DEFAULT_PROFILE_VISIBILITY,
+        localProfilePassHashes: { admin: '', accountant: '', counter: '' },
+        authenticatedLocally: false,
+        counterPrivacyHidden: true,
+        openingCash: 185000,
+        openingBank: 420000,
+        openingPayable: 115000,
+        startDate: '2026-11-01',
+        operatorRole: 'counter',
+        operatorName: 'Shop Operator',
+        deviceName: getRegisteredDeviceName(),
+        ownerAlerts: [],
+        pendingSyncCount: 0,
+        lastBackupAt: null,
+
+        setOperatorRole: (role) => {
+          const normalized = normalizeOperatorRole(role);
+          set({ operatorRole: normalized, operatorName: ROLE_LABELS[normalized] });
+          broadcastSecurityEvent({
+            type: 'ROLE_CHANGED',
+            role: normalized,
+            deviceName: get().deviceName,
+            ts: Date.now(),
+          });
+        },
+
+        setDeviceName: (name) => {
+          const clean = setRegisteredDeviceName(name);
+          set((s) => ({
+            deviceName: clean,
             registeredDevices: s.registeredDevices.map((d) =>
-              d.id === existing.id ? { ...d, lastSeenAt: nowIso } : d
+              d.id === s.currentDeviceId ? { ...d, deviceName: clean } : d
+            ),
+          }));
+        },
+
+        setCounterPrivacyHidden: (hidden) => set({ counterPrivacyHidden: hidden }),
+
+        verifyAdminPassword: async (password) => {
+          const storedHash = get().localProfilePassHashes.admin;
+          if (!storedHash) return password === DEFAULT_PROFILE_PASSWORDS.admin;
+          return (await hashProfilePassword(password)) === storedHash;
+        },
+
+        authenticateLocalProfile: async (role, password, actorName) => {
+          const normalized = normalizeOperatorRole(role);
+          const storedHash = get().localProfilePassHashes[normalized];
+          const ok = storedHash
+            ? (await hashProfilePassword(password)) === storedHash
+            : password === DEFAULT_PROFILE_PASSWORDS[normalized];
+          if (!ok) return { ok: false, error: 'Incorrect username/email or password.' };
+          set({
+            operatorRole: normalized,
+            operatorName: actorName?.trim() || ROLE_LABELS[normalized],
+            authenticatedLocally: true,
+          });
+          broadcastSecurityEvent({
+            type: 'ROLE_CHANGED',
+            role: normalized,
+            deviceName: get().deviceName,
+            ts: Date.now(),
+          });
+          return { ok: true, message: `Signed in as ${ROLE_LABELS[normalized]}` };
+        },
+
+        signOutLocalProfile: () => {
+          set({ authenticatedLocally: false });
+          broadcastSecurityEvent({
+            type: 'SESSION_REVOKED',
+            reason: 'Operator signed out',
+            ts: Date.now(),
+          });
+        },
+
+        changeProfilePassword: async (targetRole, adminPassword, newPassword) => {
+          if (get().operatorRole !== 'admin') return { ok: false, error: ADMIN_ONLY_ERR };
+          if (newPassword.trim().length < 6) {
+            return { ok: false, error: 'New password must be at least 6 characters.' };
+          }
+          const valid = await get().verifyAdminPassword(adminPassword);
+          if (!valid) return { ok: false, error: 'Current Owner password is incorrect.' };
+          const hashed = await hashProfilePassword(newPassword.trim());
+          set((s) => ({
+            localProfilePassHashes: { ...s.localProfilePassHashes, [targetRole]: hashed },
+            auditLogs: appendAudit(
+              'settings',
+              'settings',
+              targetRole,
+              `Changed password for ${ROLE_LABELS[targetRole]}`
+            ),
+          }));
+          return { ok: true, message: `Updated password for ${ROLE_LABELS[targetRole]}` };
+        },
+
+        updateProfileVisibility: (targetRole, config) => {
+          if (get().operatorRole !== 'admin') return { ok: false, error: ADMIN_ONLY_ERR };
+          const safeConfig: ProfileVisibilityConfig =
+            targetRole === 'counter' ? { ...config, viewProfitAndCost: false } : config;
+          set((s) => ({
+            profileVisibility: { ...s.profileVisibility, [targetRole]: safeConfig },
+            auditLogs: appendAudit(
+              'settings',
+              'settings',
+              targetRole,
+              `Updated permissions for ${ROLE_LABELS[targetRole]}`
+            ),
+          }));
+          void enqueueSyncMutation('PROFILE_PERMISSIONS', `Update ${targetRole} visibility`, {
+            role: targetRole,
+            ...safeConfig,
+          }).then((count) => set({ pendingSyncCount: count }));
+          return { ok: true, message: `Saved permissions for ${ROLE_LABELS[targetRole]}` };
+        },
+
+        updateShopSettings: (raw) => {
+          if (get().operatorRole !== 'admin') return { ok: false, error: ADMIN_ONLY_ERR };
+          const parsed = ShopSettingsSchema.safeParse(raw);
+          if (!parsed.success) {
+            return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid shop settings' };
+          }
+          set({
+            shopSettings: parsed.data,
+            auditLogs: appendAudit(
+              'settings',
+              'settings',
+              'default',
+              `Updated shop profile & receipt format (${parsed.data.receiptFormat})`
             ),
           });
-          return;
-        }
-        const isAdmin1Terminal = s.operatorRole === 'admin_1';
-        const newDevice: RegisteredDevice = {
-          id: currentFp.id,
-          deviceName: s.deviceName,
-          fingerprint: currentFp.fingerprint,
-          browserInfo: currentFp.browserInfo,
-          requestedRole: s.operatorRole,
-          requestedBy: isAdmin1Terminal ? 'ADMIN 1 (Main)' : 'New System Terminal',
-          requestedAt: nowIso,
-          lastSeenAt: nowIso,
-          status: isAdmin1Terminal ? 'active' : 'pending',
-        };
-        set({
-          currentDeviceId: newDevice.id,
-          registeredDevices: [newDevice, ...s.registeredDevices],
-        });
-        if (!isAdmin1Terminal) {
-          void enqueueSyncMutation('DEVICE_REQUEST', `Device request ${newDevice.deviceName}`, {
-            ...newDevice,
-          }).then((count) => set({ pendingSyncCount: count }));
-        }
-      },
+          void enqueueSyncMutation('SAVE_SETTINGS', 'Save shop settings', parsed.data).then(
+            (count) => set({ pendingSyncCount: count })
+          );
+          return { ok: true, message: 'Shop settings saved.' };
+        },
 
-      requestNewDeviceAccess: (raw) => {
-        const parsed = RequestDeviceAccessSchema.safeParse({
-          ...raw,
-          fingerprint: currentFp.fingerprint,
-          browserInfo: currentFp.browserInfo,
-        });
-        if (!parsed.success) {
-          return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid device details' };
-        }
-        const nowIso = new Date().toISOString();
-        const newDev: RegisteredDevice = {
-          id: `dev-${Date.now().toString(36)}`,
-          deviceName: parsed.data.deviceName,
-          fingerprint: parsed.data.fingerprint,
-          browserInfo: parsed.data.browserInfo,
-          requestedRole: parsed.data.requestedRole,
-          requestedBy: parsed.data.requestedBy,
-          requestedAt: nowIso,
-          lastSeenAt: nowIso,
-          status: 'pending',
-        };
-        set((s) => ({
-          currentDeviceId: newDev.id,
-          deviceName: parsed.data.deviceName,
-          registeredDevices: [newDev, ...s.registeredDevices],
-          ownerAlerts: [
-            createAlertEntry({
-              deviceName: parsed.data.deviceName,
-              actorRole: parsed.data.requestedRole,
-              severity: 'warning',
-              category: 'approval',
-              title: `New device awaiting ADMIN 1 approval`,
-              detail: `${parsed.data.deviceName} (${parsed.data.requestedBy})`,
-              refId: newDev.id,
-            }),
-            ...s.ownerAlerts,
-          ].slice(0, 60),
-        }));
-        void enqueueSyncMutation('DEVICE_REQUEST', `Device request ${parsed.data.deviceName}`, {
-          ...newDev,
-        }).then((count) => set({ pendingSyncCount: count }));
-        return {
-          ok: true,
-          message: `Device "${parsed.data.deviceName}" submitted for ADMIN 1 approval`,
-        };
-      },
-
-      decideDeviceAccess: async (deviceId, status, admin1Password) => {
-        if (!canApproveDevices(get().operatorRole)) {
-          return { ok: false, error: ADMIN1_EDIT_ONLY_ERR };
-        }
-        const parsed = DecideDeviceSchema.safeParse({
-          status,
-          ...(admin1Password ? { adminPassword: admin1Password } : {}),
-        });
-        if (!parsed.success) {
-          return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid approval input' };
-        }
-        if (admin1Password) {
-          const valid = await get().verifyAdmin1Password(admin1Password);
-          if (!valid) {
-            return { ok: false, error: 'Incorrect ADMIN 1 password — device decision blocked.' };
+        upsertBankAccount: (raw) => {
+          if (get().operatorRole !== 'admin') return { ok: false, error: ADMIN_ONLY_ERR };
+          const parsed = BankAccountSchema.safeParse(raw);
+          if (!parsed.success) {
+            return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid bank account' };
           }
-        }
-        const target = get().registeredDevices.find((d) => d.id === deviceId);
-        if (!target) return { ok: false, error: 'Device not found' };
+          const d = parsed.data;
+          const id = d.id || makeUniqueId('ba');
+          const account: BankAccount = { ...d, id };
+          set((s) => {
+            const exists = s.bankAccounts.some((b) => b.id === id);
+            const nextAccounts = exists
+              ? s.bankAccounts.map((b) => (b.id === id ? account : b))
+              : [...s.bankAccounts, account];
+            const nextOpeningBank = nextAccounts
+              .filter((b) => b.isActive)
+              .reduce((sum, b) => sum + b.openingBalance, 0);
+            return {
+              bankAccounts: nextAccounts,
+              openingBank: nextOpeningBank,
+              auditLogs: appendAudit(
+                exists ? 'edit' : 'create',
+                'settings',
+                id,
+                `${exists ? 'Updated' : 'Added'} account ${account.name} (${account.type})`
+              ),
+            };
+          });
+          void enqueueSyncMutation('UPSERT_BANK_ACCOUNT', `Save bank account ${account.name}`, {
+            ...account,
+          }).then((count) => set({ pendingSyncCount: count }));
+          return { ok: true, message: `Saved account "${account.name}".` };
+        },
 
-        const today = getKarachiTodayIso();
-        set((s) => ({
-          registeredDevices: s.registeredDevices.map((d) =>
-            d.id === deviceId
-              ? {
-                  ...d,
-                  status,
-                  approvedBy: 'ADMIN 1 (Main)',
-                  approvedAt: today,
-                }
-              : d
-          ),
-          ownerAlerts: [
-            createAlertEntry({
-              deviceName: s.deviceName,
-              actorRole: s.operatorRole,
-              severity: status === 'active' ? 'info' : 'warning',
-              category: 'approval',
-              title: `Device ${status === 'active' ? 'Approved' : 'Revoked'} · ${target.deviceName}`,
-              detail: `Authorized by ADMIN 1 (${today})`,
-              refId: target.id,
-            }),
-            ...s.ownerAlerts,
-          ].slice(0, 60),
-        }));
-        void enqueueSyncMutation(
-          'DEVICE_DECIDE',
-          `Device ${status} · ${target.deviceName}`,
-          { deviceId, status }
-        ).then((count) => set({ pendingSyncCount: count }));
+        deleteBankAccount: (id) => {
+          if (get().operatorRole !== 'admin') return { ok: false, error: ADMIN_ONLY_ERR };
+          const s = get();
+          if (s.bankAccounts.length <= 1) {
+            return { ok: false, error: 'At least one active bank account must remain.' };
+          }
+          const target = s.bankAccounts.find((b) => b.id === id);
+          if (!target) return { ok: false, error: 'Bank account not found.' };
+          const used =
+            s.expenses.some((e) => e.bankAccountId === id && e.status !== 'void') ||
+            s.ledgerEntries.some((l) => l.bankAccountId === id);
+          if (used) {
+            return {
+              ok: false,
+              error: 'Cannot delete an account with posted transactions. Deactivate it instead.',
+            };
+          }
+          const nextAccounts = s.bankAccounts.filter((b) => b.id !== id);
+          set({
+            bankAccounts: nextAccounts,
+            openingBank: nextAccounts
+              .filter((b) => b.isActive)
+              .reduce((sum, b) => sum + b.openingBalance, 0),
+            auditLogs: appendAudit(
+              'delete',
+              'settings',
+              id,
+              `Deleted bank account ${target.name}`
+            ),
+          });
+          void enqueueSyncMutation('DELETE_BANK_ACCOUNT', `Delete account ${target.name}`, {
+            id,
+          }).then((count) => set({ pendingSyncCount: count }));
+          return { ok: true, message: `Removed "${target.name}".` };
+        },
 
-        return {
-          ok: true,
-          message:
-            status === 'active'
-              ? `Approved device "${target.deviceName}"`
-              : `Revoked access for "${target.deviceName}"`,
-        };
-      },
+        ensureCurrentDeviceRegistered: () => {
+          const s = get();
+          const nowIso = new Date().toISOString();
+          const existing = s.registeredDevices.find(
+            (d) =>
+              d.id === s.currentDeviceId ||
+              d.fingerprint === currentFp.fingerprint ||
+              d.deviceName.toLowerCase() === s.deviceName.toLowerCase()
+          );
+          if (existing) {
+            set({
+              currentDeviceId: existing.id,
+              registeredDevices: s.registeredDevices.map((d) =>
+                d.id === existing.id ? { ...d, lastSeenAt: nowIso } : d
+              ),
+            });
+            return;
+          }
+          const isAdminTerminal = s.operatorRole === 'admin';
+          const newDevice: RegisteredDevice = {
+            id: currentFp.id,
+            deviceName: s.deviceName,
+            fingerprint: currentFp.fingerprint,
+            browserInfo: currentFp.browserInfo,
+            requestedRole: s.operatorRole,
+            requestedBy: ROLE_LABELS[s.operatorRole],
+            requestedAt: nowIso,
+            lastSeenAt: nowIso,
+            status: isAdminTerminal ? 'active' : 'pending',
+          };
+          set({
+            currentDeviceId: newDevice.id,
+            registeredDevices: [newDevice, ...s.registeredDevices],
+          });
+          if (!isAdminTerminal) {
+            void enqueueSyncMutation('DEVICE_REQUEST', `Device request ${newDevice.deviceName}`, {
+              ...newDevice,
+            }).then((count) => set({ pendingSyncCount: count }));
+          }
+        },
 
-      deleteDevice: (deviceId) => {
-        if (!canApproveDevices(get().operatorRole)) {
-          return { ok: false, error: ADMIN1_EDIT_ONLY_ERR };
-        }
-        const s = get();
-        if (deviceId === s.currentDeviceId) {
-          return { ok: false, error: 'Cannot delete the currently active ADMIN 1 terminal.' };
-        }
-        const target = s.registeredDevices.find((d) => d.id === deviceId);
-        if (!target) return { ok: false, error: 'Device not found' };
+        requestNewDeviceAccess: (raw) => {
+          const parsed = RequestDeviceAccessSchema.safeParse({
+            ...raw,
+            fingerprint: currentFp.fingerprint,
+            browserInfo: currentFp.browserInfo,
+          });
+          if (!parsed.success) {
+            return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid device details' };
+          }
+          const nowIso = new Date().toISOString();
+          const newDev: RegisteredDevice = {
+            id: `dev-${Date.now().toString(36)}`,
+            deviceName: parsed.data.deviceName,
+            fingerprint: parsed.data.fingerprint,
+            browserInfo: parsed.data.browserInfo,
+            requestedRole: parsed.data.requestedRole,
+            requestedBy: parsed.data.requestedBy,
+            requestedAt: nowIso,
+            lastSeenAt: nowIso,
+            status: 'pending',
+          };
+          set((s) => ({
+            currentDeviceId: newDev.id,
+            deviceName: parsed.data.deviceName,
+            registeredDevices: [newDev, ...s.registeredDevices],
+            ownerAlerts: [
+              createAlertEntry({
+                deviceName: parsed.data.deviceName,
+                actorRole: parsed.data.requestedRole,
+                severity: 'warning',
+                category: 'approval',
+                title: 'New device awaiting Owner approval',
+                detail: `${parsed.data.deviceName} (${parsed.data.requestedBy})`,
+                refId: newDev.id,
+              }),
+              ...s.ownerAlerts,
+            ].slice(0, 60),
+          }));
+          void enqueueSyncMutation('DEVICE_REQUEST', `Device request ${parsed.data.deviceName}`, {
+            ...newDev,
+          }).then((count) => set({ pendingSyncCount: count }));
+          return {
+            ok: true,
+            message: `Device "${parsed.data.deviceName}" submitted for approval`,
+          };
+        },
 
-        set((cur) => ({
-          registeredDevices: cur.registeredDevices.filter((d) => d.id !== deviceId),
-          ownerAlerts: [
-            createAlertEntry({
-              deviceName: cur.deviceName,
-              actorRole: cur.operatorRole,
-              severity: 'warning',
-              category: 'approval',
-              title: `Device deleted · ${target.deviceName}`,
-              detail: `Removed permanently by ADMIN 1`,
-              refId: deviceId,
-            }),
-            ...cur.ownerAlerts,
-          ].slice(0, 60),
-        }));
-        void enqueueSyncMutation('DELETE_DEVICE', `Delete device ${target.deviceName}`, {
-          deviceId,
-        }).then((count) => set({ pendingSyncCount: count }));
+        decideDeviceAccess: async (deviceId, status, adminPassword) => {
+          if (!canApproveDevices(get().operatorRole)) return { ok: false, error: ADMIN_ONLY_ERR };
+          const parsed = DecideDeviceSchema.safeParse({
+            status,
+            ...(adminPassword ? { adminPassword } : {}),
+          });
+          if (!parsed.success) {
+            return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid approval input' };
+          }
+          if (adminPassword) {
+            const valid = await get().verifyAdminPassword(adminPassword);
+            if (!valid) return { ok: false, error: 'Incorrect Owner password.' };
+          }
+          const target = get().registeredDevices.find((d) => d.id === deviceId);
+          if (!target) return { ok: false, error: 'Device not found' };
+          const today = getKarachiTodayIso();
+          set((s) => ({
+            registeredDevices: s.registeredDevices.map((d) =>
+              d.id === deviceId
+                ? { ...d, status, approvedBy: s.operatorName || 'Owner / Admin', approvedAt: today }
+                : d
+            ),
+            auditLogs: appendAudit(
+              status === 'active' ? 'approve' : 'reject',
+              'device',
+              deviceId,
+              `${status === 'active' ? 'Approved' : 'Revoked'} device ${target.deviceName}`
+            ),
+          }));
+          void enqueueSyncMutation('DEVICE_DECIDE', `Device ${status} · ${target.deviceName}`, {
+            deviceId,
+            status,
+          }).then((count) => set({ pendingSyncCount: count }));
+          return {
+            ok: true,
+            message:
+              status === 'active'
+                ? `Approved device "${target.deviceName}"`
+                : `Revoked access for "${target.deviceName}"`,
+          };
+        },
 
-        return { ok: true, message: `Deleted device "${target.deviceName}"` };
-      },
+        deleteDevice: (deviceId) => {
+          if (!canApproveDevices(get().operatorRole)) return { ok: false, error: ADMIN_ONLY_ERR };
+          const s = get();
+          if (deviceId === s.currentDeviceId) {
+            return { ok: false, error: 'Cannot delete the active terminal.' };
+          }
+          const target = s.registeredDevices.find((d) => d.id === deviceId);
+          if (!target) return { ok: false, error: 'Device not found' };
+          set((cur) => ({
+            registeredDevices: cur.registeredDevices.filter((d) => d.id !== deviceId),
+            auditLogs: appendAudit(
+              'delete',
+              'device',
+              deviceId,
+              `Deleted device ${target.deviceName}`
+            ),
+          }));
+          void enqueueSyncMutation('DELETE_DEVICE', `Delete device ${target.deviceName}`, {
+            deviceId,
+          }).then((count) => set({ pendingSyncCount: count }));
+          return { ok: true, message: `Deleted device "${target.deviceName}"` };
+        },
 
-      markAlertRead: (id) =>
-        set((s) => ({
-          ownerAlerts: s.ownerAlerts.map((a) => (a.id === id ? { ...a, read: true } : a)),
-        })),
-
-      markAllAlertsRead: () =>
-        set((s) => ({
-          ownerAlerts: s.ownerAlerts.map((a) => ({ ...a, read: true })),
-        })),
-
-      refreshSyncCount: async () => {
-        const q = await getPendingSyncQueue();
-        set({ pendingSyncCount: q.length });
-      },
-
-      runSyncFlush: async () => {
-        const res = await flushSyncQueue();
-        set({ pendingSyncCount: res.remaining });
-        return res;
-      },
-
-      addWarehouse: (raw) => {
-        const parsed = CreateWarehouseSchema.safeParse(raw);
-        if (!parsed.success) {
-          return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid warehouse details' };
-        }
-        const d = parsed.data;
-        const code = d.code.toUpperCase();
-        const existing = get().warehouses;
-        if (existing.some((w) => w.id.toUpperCase() === code || w.code.toUpperCase() === code)) {
-          return { ok: false, error: `Warehouse code ${code} already exists` };
-        }
-        if (existing.some((w) => w.name.toLowerCase() === d.name.toLowerCase())) {
-          return { ok: false, error: `Warehouse "${d.name}" already exists` };
-        }
-        const newWh: Warehouse = {
-          id: code,
-          code,
-          name: d.name,
-          subtitle: d.subtitle || `Karachi Warehouse · ${d.name}`,
-          accentColor:
-            d.accentColor || WAREHOUSE_ACCENT_PALETTE[existing.length % WAREHOUSE_ACCENT_PALETTE.length],
-          capacityBins: d.capacityBins,
-          cols: d.capacityBins >= 200 ? 20 : 15,
-        };
-        const state = get();
-        set({
-          warehouses: [...state.warehouses, newWh],
-          products: state.products.map((p) => ({
-            ...p,
-            stockByGodam: { ...p.stockByGodam, [code]: p.stockByGodam[code] ?? 0 },
+        markAlertRead: (id) =>
+          set((s) => ({
+            ownerAlerts: s.ownerAlerts.map((a) => (a.id === id ? { ...a, read: true } : a)),
           })),
-          ownerAlerts: [
-            createAlertEntry({
-              deviceName: state.deviceName,
-              actorRole: state.operatorRole,
-              title: `New warehouse added · ${newWh.code}`,
-              detail: `${newWh.name} (${newWh.capacityBins} bays)`,
-              refId: newWh.id,
+
+        markAllAlertsRead: () =>
+          set((s) => ({ ownerAlerts: s.ownerAlerts.map((a) => ({ ...a, read: true })) })),
+
+        refreshSyncCount: async () => {
+          const q = await getPendingSyncQueue();
+          set({ pendingSyncCount: q.length });
+        },
+
+        runSyncFlush: async () => {
+          const res = await flushSyncQueue();
+          set({ pendingSyncCount: res.remaining });
+          return res;
+        },
+
+        addWarehouse: (raw) => {
+          if (get().operatorRole !== 'admin') return { ok: false, error: ADMIN_ONLY_ERR };
+          const parsed = CreateWarehouseSchema.safeParse(raw);
+          if (!parsed.success) {
+            return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid warehouse' };
+          }
+          const d = parsed.data;
+          const code = d.code.toUpperCase();
+          const existing = get().warehouses;
+          if (existing.some((w) => w.id.toUpperCase() === code || w.code.toUpperCase() === code)) {
+            return { ok: false, error: `Warehouse code ${code} already exists` };
+          }
+          const newWh: Warehouse = {
+            id: code,
+            code,
+            name: d.name,
+            subtitle: d.subtitle || `Karachi Warehouse · ${d.name}`,
+            accentColor:
+              d.accentColor ||
+              WAREHOUSE_ACCENT_PALETTE[existing.length % WAREHOUSE_ACCENT_PALETTE.length],
+            capacityBins: d.capacityBins,
+            cols: d.capacityBins >= 200 ? 20 : 15,
+          };
+          set((s) => ({
+            warehouses: [...s.warehouses, newWh],
+            products: s.products.map((p) => ({
+              ...p,
+              stockByGodam: { ...p.stockByGodam, [code]: p.stockByGodam[code] ?? 0 },
+            })),
+            auditLogs: appendAudit('create', 'settings', code, `Added warehouse ${code} · ${d.name}`),
+          }));
+          void enqueueSyncMutation('ADD_WAREHOUSE', `Added ${newWh.code}`, {
+            code: newWh.code,
+            name: newWh.name,
+            subtitle: newWh.subtitle,
+            capacityBins: newWh.capacityBins,
+            accentColor: newWh.accentColor,
+          }).then((count) => set({ pendingSyncCount: count }));
+          return { ok: true, message: `Added warehouse ${newWh.code} · ${newWh.name}` };
+        },
+
+        addBrand: (rawInput) => {
+          const payload = typeof rawInput === 'string' ? { name: rawInput } : rawInput;
+          const parsed = CreateBrandSchema.safeParse(payload);
+          if (!parsed.success) {
+            return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid brand details' };
+          }
+          const clean = parsed.data.name;
+          if (get().brands.some((b) => b.toLowerCase() === clean.toLowerCase())) {
+            return { ok: false, error: `Brand "${clean}" already exists` };
+          }
+          const usedCodes = new Set(
+            Object.values(get().brandConfigs)
+              .map((c) => c.code?.toUpperCase())
+              .filter((c): c is string => Boolean(c))
+          );
+          const code =
+            parsed.data.code?.trim().toUpperCase() || getBrandInitialCode(clean, usedCodes);
+          const brandMeta: BrandMeta = {
+            name: clean,
+            code,
+            finTypes: parsed.data.finTypes,
+            minRows: Math.min(parsed.data.minRows, parsed.data.maxRows),
+            maxRows: Math.max(parsed.data.minRows, parsed.data.maxRows),
+            finRowConfig: parsed.data.finRowConfig,
+            sizes: parsed.data.sizes,
+          };
+          set((s) => ({
+            brands: [...s.brands, clean].sort(),
+            brandConfigs: { ...s.brandConfigs, [clean]: brandMeta },
+            auditLogs: appendAudit('create', 'product', code, `Added brand ${clean} (${code})`),
+          }));
+          void enqueueSyncMutation('ADD_BRAND', `Add brand ${clean}`, { ...brandMeta }).then(
+            (count) => set({ pendingSyncCount: count })
+          );
+          return { ok: true, message: `Added brand "${clean}" (${code})` };
+        },
+
+        updateProductPricing: (raw) => {
+          if (get().operatorRole !== 'admin') return { ok: false, error: ADMIN_ONLY_ERR };
+          const parsed = UpdateProductPricingSchema.safeParse(raw);
+          if (!parsed.success) {
+            return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid price details' };
+          }
+          const { productId, avgCost, sellPrice } = parsed.data;
+          const target = get().products.find((p) => p.id === productId);
+          if (!target) return { ok: false, error: 'Product not found' };
+          const cInt = Math.round(avgCost);
+          const sInt = Math.round(sellPrice);
+          set((s) => ({
+            products: s.products.map((p) =>
+              p.id === productId ? { ...p, avgCost: cInt, sellPrice: sInt } : p
+            ),
+            auditLogs: appendAudit(
+              'edit',
+              'product',
+              target.sku,
+              `Updated ${target.sku} rates: Cost ${formatPkr(cInt)} · Sell ${formatPkr(sInt)}`
+            ),
+          }));
+          void enqueueSyncMutation('UPDATE_PRICING', `Update pricing · ${target.sku}`, [
+            { productId, avgCost: cInt, sellPrice: sInt },
+          ]).then((count) => set({ pendingSyncCount: count }));
+          return { ok: true, message: `Updated ${target.sku} pricing.` };
+        },
+
+        updateProductDetails: (input) => {
+          if (get().operatorRole !== 'admin') return { ok: false, error: ADMIN_ONLY_ERR };
+          const target = get().products.find((p) => p.id === input.productId);
+          if (!target) return { ok: false, error: 'Product not found' };
+          const name = input.name.trim();
+          const size = input.size.trim();
+          if (name.length < 2 || !size) {
+            return { ok: false, error: 'Name and size are required.' };
+          }
+          const avgCost = Math.max(0, Math.round(input.avgCost));
+          const sellPrice = Math.max(0, Math.round(input.sellPrice));
+          const reorderPoint = Math.max(0, Math.round(input.reorderPoint));
+          set((s) => ({
+            products: s.products.map((p) =>
+              p.id === input.productId
+                ? {
+                    ...p,
+                    name,
+                    size,
+                    rows: input.rows?.trim() || undefined,
+                    reorderPoint,
+                    avgCost,
+                    sellPrice,
+                  }
+                : p
+            ),
+            auditLogs: appendAudit(
+              'edit',
+              'product',
+              target.sku,
+              `Edited SKU ${target.sku}: ${name} (reorder ${reorderPoint}, sell ${formatPkr(sellPrice)})`
+            ),
+          }));
+          void enqueueSyncMutation('UPDATE_PRODUCT', `Edit SKU ${target.sku}`, {
+            ...input,
+            name,
+            size,
+            avgCost,
+            sellPrice,
+            reorderPoint,
+          }).then((count) => set({ pendingSyncCount: count }));
+          return { ok: true, message: `Updated ${target.sku}.` };
+        },
+
+        archiveProduct: (productId, archived) => {
+          if (get().operatorRole !== 'admin') return { ok: false, error: ADMIN_ONLY_ERR };
+          const target = get().products.find((p) => p.id === productId);
+          if (!target) return { ok: false, error: 'Product not found' };
+          const archivedAt = archived ? new Date().toISOString() : undefined;
+          set((s) => ({
+            products: s.products.map((p) =>
+              p.id === productId ? { ...p, archivedAt } : p
+            ),
+            auditLogs: appendAudit(
+              archived ? 'delete' : 'edit',
+              'product',
+              target.sku,
+              `${archived ? 'Archived' : 'Restored'} SKU ${target.sku}`
+            ),
+          }));
+          void enqueueSyncMutation('ARCHIVE_PRODUCT', `${archived ? 'Archive' : 'Restore'} ${target.sku}`, {
+            productId,
+            archived,
+          }).then((count) => set({ pendingSyncCount: count }));
+          return {
+            ok: true,
+            message: `${archived ? 'Archived' : 'Restored'} ${target.sku}.`,
+          };
+        },
+
+        bulkUpdateProductPricing: (rawUpdates) => {
+          if (get().operatorRole !== 'admin') return { ok: false, error: ADMIN_ONLY_ERR };
+          const parsed = BulkUpdatePricingSchema.safeParse(rawUpdates);
+          if (!parsed.success) {
+            return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid bulk update' };
+          }
+          const byId = new Map(
+            parsed.data.map((u) => [
+              u.productId,
+              { productId: u.productId, avgCost: Math.round(u.avgCost), sellPrice: Math.round(u.sellPrice) },
+            ])
+          );
+          let updatedCount = 0;
+          set((s) => ({
+            products: s.products.map((p) => {
+              const u = byId.get(p.id);
+              if (!u) return p;
+              updatedCount += 1;
+              return { ...p, avgCost: u.avgCost, sellPrice: u.sellPrice };
             }),
-            ...state.ownerAlerts,
-          ].slice(0, 60),
-        });
-        void enqueueSyncMutation('ADD_WAREHOUSE', `Added ${newWh.code} · ${newWh.name}`, {
-          code: newWh.code,
-          name: newWh.name,
-          subtitle: newWh.subtitle,
-          capacityBins: newWh.capacityBins,
-          accentColor: newWh.accentColor,
-        }).then((count) => set({ pendingSyncCount: count }));
+            auditLogs: appendAudit(
+              'edit',
+              'product',
+              'bulk',
+              `Bulk updated pricing for ${updatedCount} SKUs`
+            ),
+          }));
+          void enqueueSyncMutation(
+            'UPDATE_PRICING',
+            `Bulk rate update (${updatedCount} SKUs)`,
+            [...byId.values()]
+          ).then((count) => set({ pendingSyncCount: count }));
+          return { ok: true, message: `Saved rates for ${updatedCount} SKU(s).` };
+        },
 
-        return { ok: true, message: `Added warehouse ${newWh.code} · ${newWh.name}` };
-      },
+        requestPriceChangeApproval: (input) => {
+          const target = get().products.find((p) => p.id === input.productId);
+          if (!target) return { ok: false, error: 'Product not found' };
+          const cleanSell = Math.round(Number(input.requestedSellPrice) || 0);
+          const cleanCost = Math.max(0, Math.round(Number(input.requestedCost) || target.avgCost));
+          if (cleanSell <= 0) return { ok: false, error: 'Sell rate must be positive' };
+          const state = get();
+          return get().createApprovalRequest({
+            type: 'Price Change',
+            title: `Sell Rate update — ${target.brand} ${target.name}`,
+            numericAmount: cleanSell,
+            amountLabel: `${formatPkr(target.sellPrice)} → ${formatPkr(cleanSell)}`,
+            targetPartyOrGodam: `${target.brand} ${target.name} (${target.sku})`,
+            reason: input.reason.trim() || 'Counter price update request',
+            requestedBy: input.requestedBy?.trim() || state.operatorName || state.deviceName,
+            requesterRole: state.operatorRole,
+            productId: target.id,
+            previousCost: target.avgCost,
+            previousSellPrice: target.sellPrice,
+            requestedCost: cleanCost,
+            requestedSellPrice: cleanSell,
+          });
+        },
 
-      addBrand: (rawInput) => {
-        const payload = typeof rawInput === 'string' ? { name: rawInput } : rawInput;
-        const parsed = CreateBrandSchema.safeParse(payload);
-        if (!parsed.success) {
-          return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid brand details' };
-        }
-        const clean = parsed.data.name;
-        if (get().brands.some((b) => b.toLowerCase() === clean.toLowerCase())) {
-          return { ok: false, error: `Brand "${clean}" already exists` };
-        }
-        const usedCodes = new Set(
-          Object.values(get().brandConfigs)
-            .map((c) => c.code?.toUpperCase())
-            .filter((c): c is string => Boolean(c))
-        );
-        const code =
-          parsed.data.code?.trim().toUpperCase() || getBrandInitialCode(clean, usedCodes);
-        const minRows = Math.min(parsed.data.minRows, parsed.data.maxRows);
-        const maxRows = Math.max(parsed.data.minRows, parsed.data.maxRows);
-        const brandMeta: BrandMeta = {
-          name: clean,
-          code,
-          finTypes: parsed.data.finTypes,
-          minRows,
-          maxRows,
-          finRowConfig: parsed.data.finRowConfig,
-          sizes: parsed.data.sizes,
-        };
-        set((s) => ({
-          brands: [...s.brands, clean].sort(),
-          brandConfigs: { ...s.brandConfigs, [clean]: brandMeta },
-        }));
-        void enqueueSyncMutation('ADD_BRAND', `Add brand ${clean} (${code})`, { ...brandMeta }).then(
-          (count) => set({ pendingSyncCount: count })
-        );
-        return { ok: true, message: `Added brand "${clean}" (${code})` };
-      },
+        addProduct: (raw) => {
+          if (get().operatorRole !== 'admin') return { ok: false, error: ADMIN_ONLY_ERR };
+          const parsed = CreateProductSchema.safeParse(raw);
+          if (!parsed.success) {
+            return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid product details' };
+          }
+          const d = parsed.data;
+          const usedSkus = new Set(get().products.map((p) => p.sku.toUpperCase()));
+          const resolvedName =
+            d.name?.trim() || [d.size, d.rows, d.finType].filter(Boolean).join(' ') || d.size;
+          const finalSku = d.sku
+            ? d.sku.toUpperCase()
+            : generateSmartSku(d.brand, resolvedName, usedSkus);
+          if (d.sku && usedSkus.has(finalSku)) {
+            return { ok: false, error: `SKU ${finalSku} already exists` };
+          }
+          const stockByGodam: Record<GodamId, number> = Object.fromEntries(
+            get().warehouses.map((w) => [w.id, 0])
+          );
+          stockByGodam[d.initialGodam] = d.initialQty;
+          const newProd: Product = {
+            id: makeUniqueId('p'),
+            sku: finalSku,
+            brand: d.brand,
+            name: resolvedName,
+            category: d.category,
+            size: d.size,
+            rows: d.rows || undefined,
+            finType: d.finType,
+            unitMode: d.unitMode,
+            avgCost: Math.round(d.avgCost),
+            sellPrice: Math.round(d.sellPrice),
+            kgPerPc: d.kgPerPc,
+            reorderPoint: d.reorderPoint,
+            stockByGodam,
+            batches:
+              d.initialQty > 0
+                ? [
+                    {
+                      id: makeUniqueId('b'),
+                      date: getKarachiTodayIso(),
+                      godam: d.initialGodam,
+                      qty: d.initialQty,
+                      unitCost: Math.round(d.avgCost),
+                    },
+                  ]
+                : [],
+          };
+          set((s) => ({
+            products: [newProd, ...s.products],
+            brands: s.brands.some((b) => b.toLowerCase() === newProd.brand.toLowerCase())
+              ? s.brands
+              : [...s.brands, newProd.brand].sort(),
+            auditLogs: appendAudit(
+              'create',
+              'product',
+              finalSku,
+              `Created SKU ${finalSku} (${newProd.brand} ${newProd.name})`
+            ),
+          }));
+          void enqueueSyncMutation('ADD_PRODUCT', `Add SKU ${newProd.sku}`, {
+            ...d,
+            id: newProd.id,
+            sku: finalSku,
+          }).then((count) => set({ pendingSyncCount: count }));
+          return { ok: true, message: `Added ${newProd.brand} ${newProd.name} (${newProd.sku})` };
+        },
 
-      updateProductPricing: (raw) => {
-        if (!canEditRecords(get().operatorRole)) {
-          return { ok: false, error: ADMIN1_EDIT_ONLY_ERR };
-        }
-        const parsed = UpdateProductPricingSchema.safeParse(raw);
-        if (!parsed.success) {
-          return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid price details' };
-        }
-        const { productId, avgCost, sellPrice } = parsed.data;
-        const target = get().products.find((p) => p.id === productId);
-        if (!target) return { ok: false, error: 'Product not found' };
+        addStockIntake: (raw) => {
+          if (get().operatorRole !== 'admin') return { ok: false, error: ADMIN_ONLY_ERR };
+          const parsed = StockIntakeSchema.safeParse(raw);
+          if (!parsed.success) {
+            return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid stock intake' };
+          }
+          const { productId, godam, qty, unitCost, date } = parsed.data;
+          const products = get().products;
+          const target = products.find((p) => p.id === productId);
+          if (!target) return { ok: false, error: 'Product not found' };
+          const cleanCost = Math.round(unitCost);
+          const newAvg = computeWeightedAverageCost(
+            getTotalStock(target),
+            target.avgCost,
+            qty,
+            cleanCost
+          );
+          set({
+            products: products.map((p) =>
+              p.id === productId
+                ? {
+                    ...p,
+                    avgCost: newAvg,
+                    stockByGodam: {
+                      ...p.stockByGodam,
+                      [godam]: (p.stockByGodam[godam] || 0) + qty,
+                    },
+                    batches: [
+                      ...p.batches,
+                      { id: makeUniqueId('b'), date, godam, qty, unitCost: cleanCost },
+                    ],
+                  }
+                : p
+            ),
+            auditLogs: appendAudit(
+              'create',
+              'batch',
+              target.sku,
+              `Added +${qty} pcs of ${target.sku} into ${godam} @ ${formatPkr(cleanCost)}`
+            ),
+          });
+          void enqueueSyncMutation(
+            'STOCK_INTAKE',
+            `${target.sku} +${qty} into ${godam}`,
+            { productId, godam, qty, unitCost: cleanCost, date }
+          ).then((count) => set({ pendingSyncCount: count }));
+          return {
+            ok: true,
+            message: `Added ${qty} pcs to ${godam}. New Avg Cost: ${formatPkr(newAvg)}`,
+          };
+        },
 
-        set((s) => ({
-          products: s.products.map((p) =>
-            p.id === productId ? { ...p, avgCost, sellPrice } : p
-          ),
-          ownerAlerts: [
-            createAlertEntry({
-              deviceName: s.deviceName,
-              actorRole: s.operatorRole,
-              title: `Rate updated · ${target.brand} ${target.name}`,
-              detail: `Cost Rs ${avgCost.toLocaleString()} · Sell Rs ${sellPrice.toLocaleString()}`,
-              refId: target.id,
-            }),
-            ...s.ownerAlerts,
-          ].slice(0, 60),
-        }));
-        void enqueueSyncMutation('UPDATE_PRICING', `Update pricing · ${target.sku}`, [
-          { productId, avgCost, sellPrice },
-        ]).then((count) => set({ pendingSyncCount: count }));
-        return {
-          ok: true,
-          message: `Updated ${target.brand} ${target.name} rates (Cost Rs ${avgCost.toLocaleString()} · Sell Rs ${sellPrice.toLocaleString()})`,
-        };
-      },
+        receiveBatchInvoice: (raw) => {
+          if (get().operatorRole !== 'admin') return { ok: false, error: ADMIN_ONLY_ERR };
+          const parsed = CreateReceivingBatchSchema.safeParse(raw);
+          if (!parsed.success) {
+            return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid receiving batch' };
+          }
+          const { supplierId, supplierName, godam, date, referenceNo, note, lines } = parsed.data;
+          const state = get();
+          const builtLines: ReceivingBatchLine[] = [];
+          const workingProducts = state.products.map((p) => ({
+            ...p,
+            stockByGodam: { ...p.stockByGodam },
+            batches: [...p.batches],
+          }));
+          for (const l of lines) {
+            const idx = workingProducts.findIndex((p) => p.id === l.productId);
+            if (idx === -1) return { ok: false, error: 'Selected SKU not found' };
+            const target = workingProducts[idx];
+            const cleanCost = Math.round(l.unitCost);
+            const newAvg = computeWeightedAverageCost(
+              getTotalStock(target),
+              target.avgCost,
+              l.qty,
+              cleanCost
+            );
+            target.avgCost = newAvg;
+            target.stockByGodam[godam] = (target.stockByGodam[godam] || 0) + l.qty;
+            target.batches.push({
+              id: makeUniqueId('b'),
+              date,
+              godam,
+              qty: l.qty,
+              unitCost: cleanCost,
+            });
+            builtLines.push({
+              productId: target.id,
+              sku: target.sku,
+              brand: target.brand,
+              productName: target.name,
+              size: target.size,
+              qty: l.qty,
+              unitCost: cleanCost,
+              lineTotal: Math.round(l.qty * cleanCost),
+            });
+          }
+          const totalQty = builtLines.reduce((s, l) => s + l.qty, 0);
+          const totalCost = builtLines.reduce((s, l) => s + l.lineTotal, 0);
+          const batchId = nextSequentialId(
+            state.receivingBatches.map((b) => b.id),
+            'RCV',
+            1000
+          );
+          const newBatch: ReceivingBatch = {
+            id: batchId,
+            date,
+            supplierId: supplierId || undefined,
+            supplierName,
+            godam,
+            referenceNo: referenceNo || undefined,
+            note: note || undefined,
+            totalQty,
+            totalCost,
+            lines: builtLines,
+          };
+          const nextSuppliers = supplierId
+            ? state.suppliers.map((sup) =>
+                sup.id === supplierId
+                  ? { ...sup, totalBilled: sup.totalBilled + totalCost }
+                  : sup
+              )
+            : state.suppliers;
+          const supBillEntry: LedgerEntry | null = supplierId
+            ? {
+                id: nextSequentialId(
+                  state.ledgerEntries.map((l) => l.id),
+                  'LGR',
+                  0,
+                  4
+                ),
+                date,
+                partyId: supplierId,
+                partyName: supplierName,
+                partyType: 'Supplier',
+                entryType: 'Bill',
+                method: 'Ledger',
+                debit: 0,
+                credit: totalCost,
+                note: `${batchId}${referenceNo ? ` (${referenceNo})` : ''} · ${totalQty} pcs → ${godam}`,
+              }
+            : null;
+          set({
+            products: workingProducts,
+            suppliers: nextSuppliers,
+            receivingBatches: [newBatch, ...state.receivingBatches],
+            ledgerEntries: supBillEntry ? [supBillEntry, ...state.ledgerEntries] : state.ledgerEntries,
+            auditLogs: appendAudit(
+              'create',
+              'batch',
+              batchId,
+              `Received ${batchId} (${totalQty} pcs into ${godam} · ${formatPkr(totalCost)})`
+            ),
+          });
+          void enqueueSyncMutation(
+            'RECEIVE_BATCH',
+            `${batchId} · ${totalQty} pcs into ${godam}`,
+            parsed.data as unknown as Record<string, unknown>
+          ).then((count) => set({ pendingSyncCount: count }));
+          return {
+            ok: true,
+            message: `Saved ${batchId}: +${totalQty} pcs into ${godam} (${formatPkr(totalCost)})`,
+            batch: newBatch,
+          };
+        },
 
-      bulkUpdateProductPricing: (rawUpdates) => {
-        if (!canEditRecords(get().operatorRole)) {
-          return { ok: false, error: ADMIN1_EDIT_ONLY_ERR };
-        }
-        const parsed = BulkUpdatePricingSchema.safeParse(rawUpdates);
-        if (!parsed.success) {
-          return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid bulk rate update' };
-        }
-
-        const byId = new Map(parsed.data.map((u) => [u.productId, u]));
-        let updatedCount = 0;
-        set((s) => ({
-          products: s.products.map((p) => {
-            const u = byId.get(p.id);
-            if (!u) return p;
-            updatedCount += 1;
-            return { ...p, avgCost: u.avgCost, sellPrice: u.sellPrice };
-          }),
-          ownerAlerts: [
-            createAlertEntry({
-              deviceName: s.deviceName,
-              actorRole: s.operatorRole,
-              title: `Bulk rate update · ${parsed.data.length} SKUs`,
-              detail: `Updated Cost & Sell rates across catalog`,
-            }),
-            ...s.ownerAlerts,
-          ].slice(0, 60),
-        }));
-        void enqueueSyncMutation(
-          'UPDATE_PRICING',
-          `Bulk rate update (${updatedCount} SKUs)`,
-          parsed.data
-        ).then((count) => set({ pendingSyncCount: count }));
-        return { ok: true, message: `Saved updated rates for ${updatedCount} SKU(s)` };
-      },
-
-      requestPriceChangeApproval: (input) => {
-        const target = get().products.find((p) => p.id === input.productId);
-        if (!target) return { ok: false, error: 'Product not found' };
-        const cleanSell = Math.round(Number(input.requestedSellPrice) || 0);
-        const cleanCost = Math.max(0, Math.round(Number(input.requestedCost) || target.avgCost));
-        if (cleanSell <= 0) return { ok: false, error: 'Sell rate must be positive' };
-
-        const state = get();
-        const res = get().createApprovalRequest({
-          type: 'Price Change',
-          title: `Sell Rate update — ${target.brand} ${target.name}`,
-          numericAmount: cleanSell,
-          amountLabel: `Rs ${target.sellPrice.toLocaleString()} -> Rs ${cleanSell.toLocaleString()}`,
-          targetPartyOrGodam: `${target.brand} ${target.name} (${target.sku})`,
-          reason: input.reason.trim() || 'Cashier counter price update request',
-          requestedBy: input.requestedBy?.trim() || state.deviceName || 'Counter Cashier',
-          requesterRole: state.operatorRole,
-          productId: target.id,
-          previousCost: target.avgCost,
-          previousSellPrice: target.sellPrice,
-          requestedCost: cleanCost,
-          requestedSellPrice: cleanSell,
-        });
-        return res;
-      },
-
-      addProduct: (raw) => {
-        const parsed = CreateProductSchema.safeParse(raw);
-        if (!parsed.success) {
-          return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid product details' };
-        }
-        const d = parsed.data;
-        const usedSkus = new Set(get().products.map((p) => p.sku.toUpperCase()));
-        const resolvedName =
-          d.name?.trim() || [d.size, d.rows, d.finType].filter(Boolean).join(' ') || d.size;
-        const finalSku = d.sku
-          ? d.sku.toUpperCase()
-          : generateSmartSku(d.brand, resolvedName, usedSkus);
-        if (d.sku && usedSkus.has(finalSku)) {
-          return { ok: false, error: `SKU ${finalSku} already exists` };
-        }
-        const stockByGodam: Record<GodamId, number> = Object.fromEntries(
-          get().warehouses.map((w) => [w.id, 0])
-        );
-        stockByGodam[d.initialGodam] = d.initialQty;
-        const newProd: Product = {
-          id: makeUniqueId('p'),
-          sku: finalSku,
-          brand: d.brand,
-          name: resolvedName,
-          category: d.category,
-          size: d.size,
-          rows: d.rows || undefined,
-          finType: d.finType,
-          unitMode: d.unitMode,
-          avgCost: d.avgCost,
-          sellPrice: d.sellPrice,
-          kgPerPc: d.kgPerPc,
-          reorderPoint: d.reorderPoint,
-          stockByGodam,
-          batches:
-            d.initialQty > 0
-              ? [
-                  {
-                    id: makeUniqueId('b'),
-                    date: getKarachiTodayIso(),
-                    godam: d.initialGodam,
-                    qty: d.initialQty,
-                    unitCost: d.avgCost,
-                  },
-                ]
-              : [],
-        };
-        set((s) => ({
-          products: [newProd, ...s.products],
-          brands: s.brands.some((b) => b.toLowerCase() === newProd.brand.toLowerCase())
-            ? s.brands
-            : [...s.brands, newProd.brand].sort(),
-        }));
-        void enqueueSyncMutation('ADD_PRODUCT', `Add SKU ${newProd.sku}`, {
-          ...d,
-          id: newProd.id,
-          sku: finalSku,
-        }).then((count) => set({ pendingSyncCount: count }));
-        return { ok: true, message: `Added ${newProd.brand} ${newProd.name} (${newProd.sku})` };
-      },
-
-      addStockIntake: (raw) => {
-        const parsed = StockIntakeSchema.safeParse(raw);
-        if (!parsed.success) {
-          return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid stock intake' };
-        }
-        const { productId, godam, qty, unitCost, date } = parsed.data;
-        const products = get().products;
-        const target = products.find((p) => p.id === productId);
-        if (!target) return { ok: false, error: 'Product not found' };
-
-        const existingQty = getTotalStock(target);
-        const newAvg = computeWeightedAverageCost(existingQty, target.avgCost, qty, unitCost);
-
-        const state = get();
-        set({
-          products: products.map((p) =>
-            p.id === productId
-              ? {
-                  ...p,
-                  avgCost: newAvg,
-                  stockByGodam: {
-                    ...p.stockByGodam,
-                    [godam]: (p.stockByGodam[godam] || 0) + qty,
-                  },
-                  batches: [
-                    ...p.batches,
-                    { id: makeUniqueId('b'), date, godam, qty, unitCost },
-                  ],
-                }
-              : p
-          ),
-          ownerAlerts: [
-            createAlertEntry({
-              deviceName: state.deviceName,
-              actorRole: state.operatorRole,
-              title: `Stock intake +${qty} pcs -> ${godam}`,
-              detail: `${target.brand} ${target.name} · New Avg Rs ${newAvg.toLocaleString()}`,
-              refId: target.id,
-            }),
-            ...state.ownerAlerts,
-          ].slice(0, 60),
-        });
-
-        void enqueueSyncMutation(
-          'STOCK_INTAKE',
-          `${target.sku} +${qty} into ${godam} @ Rs ${unitCost.toLocaleString()}`,
-          { productId, godam, qty, unitCost, date }
-        ).then((count) => set({ pendingSyncCount: count }));
-
-        return {
-          ok: true,
-          message: `Added ${qty} pcs to ${godam}. New weighted avg cost: Rs ${newAvg.toLocaleString()}`,
-        };
-      },
-
-      receiveBatchInvoice: (raw) => {
-        const parsed = CreateReceivingBatchSchema.safeParse(raw);
-        if (!parsed.success) {
-          return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid receiving batch' };
-        }
-        const { supplierId, supplierName, godam, date, referenceNo, note, lines } = parsed.data;
-        const state = get();
-        const builtLines: ReceivingBatchLine[] = [];
-        const workingProducts = state.products.map((p) => ({
-          ...p,
-          stockByGodam: { ...p.stockByGodam },
-          batches: [...p.batches],
-        }));
-
-        for (const l of lines) {
-          const idx = workingProducts.findIndex((p) => p.id === l.productId);
-          if (idx === -1) return { ok: false, error: 'Selected SKU not found in catalog' };
-          const target = workingProducts[idx];
-          const existingQty = getTotalStock(target);
-          const newAvg = computeWeightedAverageCost(existingQty, target.avgCost, l.qty, l.unitCost);
-          target.avgCost = newAvg;
-          target.stockByGodam[godam] = (target.stockByGodam[godam] || 0) + l.qty;
-          target.batches.push({ id: makeUniqueId('b'), date, godam, qty: l.qty, unitCost: l.unitCost });
-
-          builtLines.push({
+        transferStock: (raw) => {
+          const parsed = TransferStockSchema.safeParse(raw);
+          if (!parsed.success) {
+            return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid transfer' };
+          }
+          const { productId, fromGodam, toGodam, qty } = parsed.data;
+          const state = get();
+          const target = state.products.find((p) => p.id === productId);
+          if (!target) return { ok: false, error: 'Product not found' };
+          const available = target.stockByGodam[fromGodam] || 0;
+          if (available < qty) {
+            return {
+              ok: false,
+              error: `Insufficient stock in ${fromGodam}: ${available} available, ${qty} requested.`,
+            };
+          }
+          const transferId = nextSequentialId(
+            state.stockTransfers.map((t) => t.id),
+            'TRF',
+            0,
+            4
+          );
+          const record: StockTransferRecord = {
+            id: transferId,
+            date: getKarachiTodayIso(),
+            createdAt: new Date().toISOString(),
             productId: target.id,
             sku: target.sku,
-            brand: target.brand,
-            productName: target.name,
-            size: target.size,
-            qty: l.qty,
-            unitCost: l.unitCost,
-            lineTotal: Math.round(l.qty * l.unitCost),
+            productName: `${target.brand} ${target.name}`,
+            fromGodam,
+            toGodam,
+            qty,
+            status: 'posted',
+            actorName: state.operatorName || ROLE_LABELS[state.operatorRole],
+          };
+          set({
+            products: state.products.map((p) =>
+              p.id === productId
+                ? {
+                    ...p,
+                    stockByGodam: {
+                      ...p.stockByGodam,
+                      [fromGodam]: available - qty,
+                      [toGodam]: (p.stockByGodam[toGodam] || 0) + qty,
+                    },
+                  }
+                : p
+            ),
+            stockTransfers: [record, ...state.stockTransfers],
+            auditLogs: appendAudit(
+              'transfer',
+              'transfer',
+              transferId,
+              `Transferred ${qty} pcs of ${target.sku} (${fromGodam} → ${toGodam})`
+            ),
           });
-        }
+          void enqueueSyncMutation(
+            'TRANSFER_GODAM',
+            `${transferId}: ${target.sku} (${fromGodam} → ${toGodam})`,
+            { productId, fromGodam, toGodam, qty, id: transferId }
+          ).then((count) => set({ pendingSyncCount: count }));
+          return {
+            ok: true,
+            message: `${transferId}: Moved ${qty} pcs of ${target.sku} (${fromGodam} → ${toGodam})`,
+            transfer: record,
+          };
+        },
 
-        const totalQty = builtLines.reduce((s, l) => s + l.qty, 0);
-        const totalCost = builtLines.reduce((s, l) => s + l.lineTotal, 0);
-        const batchId = nextSequentialId(
-          state.receivingBatches.map((b) => b.id),
-          'RCV',
-          1000
-        );
+        voidTransfer: (transferId, reason) => {
+          const cleanReason = reason.trim();
+          if (cleanReason.length < 3) {
+            return { ok: false, error: 'Enter a short reason for reversing this transfer.' };
+          }
+          const s = get();
+          const tr = s.stockTransfers.find((t) => t.id === transferId);
+          if (!tr) return { ok: false, error: 'Transfer not found.' };
+          if (tr.status === 'void') return { ok: false, error: 'Transfer is already voided.' };
+          const prod = s.products.find((p) => p.id === tr.productId);
+          if (!prod) return { ok: false, error: 'Product not found.' };
+          const inDest = prod.stockByGodam[tr.toGodam] || 0;
+          if (inDest < tr.qty) {
+            return {
+              ok: false,
+              error: `Cannot reverse ${transferId}: ${tr.toGodam} only has ${inDest} pcs left.`,
+            };
+          }
+          set({
+            products: s.products.map((p) =>
+              p.id === tr.productId
+                ? {
+                    ...p,
+                    stockByGodam: {
+                      ...p.stockByGodam,
+                      [tr.toGodam]: inDest - tr.qty,
+                      [tr.fromGodam]: (p.stockByGodam[tr.fromGodam] || 0) + tr.qty,
+                    },
+                  }
+                : p
+            ),
+            stockTransfers: s.stockTransfers.map((t) =>
+              t.id === transferId
+                ? { ...t, status: 'void', voidReason: cleanReason, voidedAt: new Date().toISOString() }
+                : t
+            ),
+            auditLogs: appendAudit(
+              'void',
+              'transfer',
+              transferId,
+              `Voided ${transferId} (${tr.qty} pcs ${tr.toGodam} → ${tr.fromGodam}): ${cleanReason}`
+            ),
+          });
+          void enqueueSyncMutation('VOID_TRANSFER', `Void ${transferId}`, {
+            transferId,
+            reason: cleanReason,
+          }).then((count) => set({ pendingSyncCount: count }));
+          return { ok: true, message: `Reversed ${transferId} and restored stock.` };
+        },
 
-        const newBatch: ReceivingBatch = {
-          id: batchId,
-          date,
-          supplierId: supplierId || undefined,
-          supplierName,
-          godam,
-          referenceNo: referenceNo || undefined,
-          note: note || undefined,
-          totalQty,
-          totalCost,
-          lines: builtLines,
-        };
+        processInvoiceReturn: (raw) => {
+          const parsed = ProcessReturnSchema.safeParse(raw);
+          if (!parsed.success) {
+            return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid return request' };
+          }
+          const {
+            invoiceId,
+            customerId,
+            walkInName,
+            productId,
+            godam,
+            qty,
+            returnUnitAmount,
+            refundMethod,
+            date: returnDateRaw,
+            reason,
+            isLeak,
+          } = parsed.data;
+          const state = get();
+          const inv = invoiceId ? state.invoices.find((i) => i.id === invoiceId) : undefined;
+          if (invoiceId && (!inv || inv.status === 'void')) {
+            return { ok: false, error: 'Invoice not found or already voided' };
+          }
+          const origLine = inv ? inv.lines.find((l) => l.productId === productId) : undefined;
+          if (inv && !origLine) return { ok: false, error: 'Product line not found on invoice' };
+          if (origLine && qty > origLine.qty) {
+            return { ok: false, error: `Cannot return ${qty} pcs; only ${origLine.qty} pcs billed.` };
+          }
+          const resolvedCustomer = inv
+            ? state.customers.find((c) => c.id === inv.customerId)
+            : state.customers.find((c) => c.id === customerId);
+          if (!resolvedCustomer) return { ok: false, error: 'Customer party not found' };
 
-        const nextSuppliers = supplierId
-          ? state.suppliers.map((sup) =>
-              sup.id === supplierId ? { ...sup, totalBilled: sup.totalBilled + totalCost } : sup
-            )
-          : state.suppliers;
+          const origProd = state.products.find((p) => p.id === productId);
+          const maxSoldPrice = origProd
+            ? Math.max(origLine?.sellRate ?? 0, getProductMaxSellingPrice(state.invoices, origProd))
+            : (origLine?.sellRate ?? 0);
+          if (maxSoldPrice > 0 && returnUnitAmount > maxSoldPrice) {
+            return {
+              ok: false,
+              error: `Recheck amount: Return rate ${formatPkr(returnUnitAmount)} exceeds max sold price (${formatPkr(maxSoldPrice)}).`,
+            };
+          }
 
-        const supBillEntry: LedgerEntry | null = supplierId
-          ? {
-              id: makeUniqueId('lg-rcvb'),
-              date,
-              partyId: supplierId,
-              partyName: supplierName,
-              partyType: 'Supplier',
-              entryType: 'Bill',
-              method: 'Ledger',
-              debit: 0,
-              credit: totalCost,
-              note: `${batchId}${referenceNo ? ` (${referenceNo})` : ''} · ${totalQty} pcs -> ${godam}`,
+          const refundAmount = Math.round(returnUnitAmount * qty);
+          let nextProducts = state.products;
+          const returnDate = returnDateRaw ?? getKarachiTodayIso();
+          if (isLeak && origProd && !/\b(scrap|leak)\b/i.test(origProd.name)) {
+            const scrapName = `${origProd.name} Scrap / Leak`;
+            const existingScrap = state.products.find(
+              (p) =>
+                p.brand.toLowerCase() === origProd.brand.toLowerCase() &&
+                p.name.toLowerCase() === scrapName.toLowerCase()
+            );
+            if (existingScrap) {
+              nextProducts = state.products.map((p) =>
+                p.id === existingScrap.id
+                  ? {
+                      ...p,
+                      stockByGodam: {
+                        ...p.stockByGodam,
+                        [godam]: (p.stockByGodam[godam] || 0) + qty,
+                      },
+                    }
+                  : p
+              );
+            } else {
+              const usedSkus = new Set(state.products.map((p) => p.sku.toUpperCase()));
+              const stockByGodam: Record<GodamId, number> = Object.fromEntries(
+                state.warehouses.map((w) => [w.id, 0])
+              );
+              stockByGodam[godam] = qty;
+              nextProducts = [
+                {
+                  id: makeUniqueId('p'),
+                  sku: generateSmartSku(origProd.brand, scrapName, usedSkus),
+                  brand: origProd.brand,
+                  name: scrapName,
+                  category: 'Scrap',
+                  size: origProd.size,
+                  rows: origProd.rows,
+                  unitMode: origProd.unitMode,
+                  avgCost: 0,
+                  sellPrice: 0,
+                  kgPerPc: origProd.kgPerPc,
+                  reorderPoint: 0,
+                  stockByGodam,
+                  batches: [{ id: makeUniqueId('b'), date: returnDate, godam, qty, unitCost: 0 }],
+                },
+                ...state.products,
+              ];
             }
-          : null;
-
-        set({
-          products: workingProducts,
-          suppliers: nextSuppliers,
-          receivingBatches: [newBatch, ...state.receivingBatches],
-          ledgerEntries: supBillEntry ? [supBillEntry, ...state.ledgerEntries] : state.ledgerEntries,
-          ownerAlerts: [
-            createAlertEntry({
-              deviceName: state.deviceName,
-              actorRole: state.operatorRole,
-              title: `${batchId} received +${totalQty} pcs -> ${godam}`,
-              detail: `${supplierName} · Rs ${totalCost.toLocaleString()}`,
-              refId: batchId,
-            }),
-            ...state.ownerAlerts,
-          ].slice(0, 60),
-        });
-
-        void enqueueSyncMutation(
-          'RECEIVE_BATCH',
-          `${batchId} · ${totalQty} pcs into ${godam}`,
-          parsed.data as unknown as Record<string, unknown>
-        ).then((count) => set({ pendingSyncCount: count }));
-
-        return {
-          ok: true,
-          message: `Saved ${batchId}: +${totalQty} pcs into ${godam} (Rs ${totalCost.toLocaleString()})`,
-          batch: newBatch,
-        };
-      },
-
-      transferStock: (raw) => {
-        const parsed = TransferStockSchema.safeParse(raw);
-        if (!parsed.success) {
-          return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid transfer' };
-        }
-        const { productId, fromGodam, toGodam, qty } = parsed.data;
-        const products = get().products;
-        const target = products.find((p) => p.id === productId);
-        if (!target) return { ok: false, error: 'Product not found' };
-
-        const available = target.stockByGodam[fromGodam] || 0;
-        if (available < qty) {
-          return {
-            ok: false,
-            error: `Insufficient stock in ${fromGodam}: ${available} available, ${qty} requested.`,
-          };
-        }
-
-        const state = get();
-        set({
-          products: products.map((p) =>
-            p.id === productId
-              ? {
-                  ...p,
-                  stockByGodam: {
-                    ...p.stockByGodam,
-                    [fromGodam]: available - qty,
-                    [toGodam]: (p.stockByGodam[toGodam] || 0) + qty,
-                  },
-                }
-              : p
-          ),
-          ownerAlerts: [
-            createAlertEntry({
-              deviceName: state.deviceName,
-              actorRole: state.operatorRole,
-              title: `Godam Transfer ${qty} pcs (${fromGodam} -> ${toGodam})`,
-              detail: `${target.brand} ${target.name} (${target.sku})`,
-              refId: target.id,
-            }),
-            ...state.ownerAlerts,
-          ].slice(0, 60),
-        });
-
-        void enqueueSyncMutation(
-          'TRANSFER_GODAM',
-          `${target.sku}: ${qty} pcs (${fromGodam} → ${toGodam})`,
-          { productId, fromGodam, toGodam, qty }
-        ).then((count) => set({ pendingSyncCount: count }));
-
-        return {
-          ok: true,
-          message: `Transferred ${qty} pcs of ${target.brand} ${target.name} (${fromGodam} → ${toGodam})`,
-        };
-      },
-
-      processInvoiceReturn: (raw) => {
-        const parsed = ProcessReturnSchema.safeParse(raw);
-        if (!parsed.success) {
-          return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid return request' };
-        }
-        const {
-          invoiceId,
-          customerId,
-          walkInName,
-          productId,
-          godam,
-          qty,
-          returnUnitAmount,
-          refundMethod,
-          date: returnDateRaw,
-          reason,
-          isLeak,
-        } = parsed.data;
-        const state = get();
-        const inv = invoiceId ? state.invoices.find((i) => i.id === invoiceId) : undefined;
-        if (invoiceId && !inv) return { ok: false, error: 'Invoice not found' };
-        const origLine = inv ? inv.lines.find((l) => l.productId === productId) : undefined;
-        if (inv && !origLine) return { ok: false, error: 'Product line not found on invoice' };
-        if (origLine && qty > origLine.qty) {
-          return { ok: false, error: `Cannot return ${qty} pcs; only ${origLine.qty} pcs billed.` };
-        }
-
-        const resolvedCustomer = inv
-          ? state.customers.find((c) => c.id === inv.customerId)
-          : state.customers.find((c) => c.id === customerId);
-        if (!resolvedCustomer) {
-          return { ok: false, error: 'Customer party not found for return' };
-        }
-
-        const origProd = state.products.find((p) => p.id === productId);
-        const maxSoldPrice = origProd
-          ? Math.max(origLine?.sellRate ?? 0, getProductMaxSellingPrice(state.invoices, origProd))
-          : (origLine?.sellRate ?? 0);
-        if (maxSoldPrice > 0 && returnUnitAmount > maxSoldPrice) {
-          return {
-            ok: false,
-            error: `Recheck amount: Rs ${returnUnitAmount.toLocaleString()} exceeds max sold price (Rs ${maxSoldPrice.toLocaleString()}). Cannot accept return higher than selling price.`,
-          };
-        }
-
-        const refundAmount = Math.round(returnUnitAmount * qty);
-        let nextProducts = state.products;
-        const returnDate = returnDateRaw ?? getKarachiTodayIso();
-
-        if (isLeak && origProd && !/\b(scrap|leak)\b/i.test(origProd.name)) {
-          const scrapName = `${origProd.name} Scrap / Leak`;
-          const existingScrap = state.products.find(
-            (p) =>
-              p.brand.toLowerCase() === origProd.brand.toLowerCase() &&
-              p.name.toLowerCase() === scrapName.toLowerCase()
-          );
-          if (existingScrap) {
+          } else {
             nextProducts = state.products.map((p) =>
-              p.id === existingScrap.id
+              p.id === productId
                 ? {
                     ...p,
                     stockByGodam: {
@@ -1256,284 +1583,342 @@ export const useErpStore = create<ErpState>()(
                   }
                 : p
             );
-          } else {
-            const usedSkus = new Set(state.products.map((p) => p.sku.toUpperCase()));
-            const stockByGodam: Record<GodamId, number> = Object.fromEntries(
-              state.warehouses.map((w) => [w.id, 0])
-            );
-            stockByGodam[godam] = qty;
-            const newScrapProd: Product = {
-              id: makeUniqueId('p'),
-              sku: generateSmartSku(origProd.brand, scrapName, usedSkus),
-              brand: origProd.brand,
-              name: scrapName,
-              category: 'Scrap',
-              size: origProd.size,
-              rows: origProd.rows,
-              unitMode: origProd.unitMode,
-              avgCost: 0,
-              sellPrice: 0,
-              kgPerPc: origProd.kgPerPc,
-              reorderPoint: 0,
-              stockByGodam,
-              batches: [
-                {
-                  id: makeUniqueId('b'),
-                  date: returnDate,
-                  godam,
-                  qty,
-                  unitCost: 0,
-                },
-              ],
-            };
-            nextProducts = [newScrapProd, ...state.products];
           }
-        } else {
-          nextProducts = state.products.map((p) =>
-            p.id === productId
-              ? { ...p, stockByGodam: { ...p.stockByGodam, [godam]: (p.stockByGodam[godam] || 0) + qty } }
-              : p
+
+          const itemLabel = origLine
+            ? `${origLine.brand} ${origLine.productName}`
+            : origProd
+              ? `${origProd.brand} ${origProd.name}`
+              : productId;
+          const resolvedPartyName =
+            inv?.customerName ??
+            (resolvedCustomer.isWalking && walkInName?.trim()
+              ? `${resolvedCustomer.name} — ${walkInName.trim()}`
+              : resolvedCustomer.name);
+          const retId = nextSequentialId(
+            state.ledgerEntries.map((l) => l.id),
+            'RET',
+            0,
+            4
           );
-        }
-
-        const itemLabel = origLine
-          ? `${origLine.brand} ${origLine.productName}`
-          : origProd
-          ? `${origProd.brand} ${origProd.name}`
-          : productId;
-        const resolvedPartyName =
-          inv?.customerName ??
-          (resolvedCustomer.isWalking && walkInName?.trim()
-            ? `${resolvedCustomer.name} — ${walkInName.trim()}`
-            : resolvedCustomer.name);
-        const creditEntry: LedgerEntry = {
-          id: makeUniqueId('lg-ret'),
-          date: returnDate,
-          partyId: resolvedCustomer.id,
-          partyName: resolvedPartyName,
-          partyType: resolvedCustomer.isWalking ? 'Walking' : 'Customer',
-          entryType: 'Return',
-          method: refundMethod,
-          debit: 0,
-          credit: refundAmount,
-          note: `Return (${isLeak ? 'Defective Scrap' : 'Fresh'}) ${inv ? inv.id : 'Direct'} · ${itemLabel} (${qty} pcs @ Rs ${returnUnitAmount.toLocaleString()}): ${reason}`,
-        };
-
-        set({
-          products: nextProducts,
-          ledgerEntries: [creditEntry, ...state.ledgerEntries],
-          ownerAlerts: [
-            createAlertEntry({
-              deviceName: state.deviceName,
-              actorRole: state.operatorRole,
-              severity: 'warning',
-              title: `Return ${qty} pcs (${isLeak ? 'Scrap' : 'Fresh'}) · ${inv ? inv.id : resolvedCustomer.name}`,
-              detail: `${resolvedCustomer.name} · ${refundMethod} refund Rs ${refundAmount.toLocaleString()} (${godam})`,
-              refId: inv?.id ?? creditEntry.id,
-            }),
-            ...state.ownerAlerts,
-          ].slice(0, 60),
-        });
-
-        void enqueueSyncMutation(
-          'INVOICE_RETURN',
-          `Return ${qty}x ${itemLabel} (${isLeak ? 'Leak/Scrap' : 'Fresh'})`,
-          parsed.data
-        ).then((count) => set({ pendingSyncCount: count }));
-
-        return {
-          ok: true,
-          message: `Processed ${qty} pc ${isLeak ? 'Scrap/Defect' : 'fresh'} return (${godam}) · ${refundMethod} refund Rs ${refundAmount.toLocaleString()}`,
-        };
-      },
-
-      createInvoice: (raw) => {
-        const parsed = CreateInvoiceSchema.safeParse(raw);
-        if (!parsed.success) {
-          return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid invoice data' };
-        }
-        const { customerId, walkInName, comment, paymentMethod, paidAmount, date, dueDate, lines } =
-          parsed.data;
-        const state = get();
-        const todayIso = getKarachiTodayIso();
-        if (state.operatorRole !== 'admin_1' && date !== todayIso) {
-          return {
-            ok: false,
-            error: 'Invoice date is locked to today. Only ADMIN 1 can change invoice date.',
+          const creditEntry: LedgerEntry = {
+            id: retId,
+            date: returnDate,
+            partyId: resolvedCustomer.id,
+            partyName: resolvedPartyName,
+            partyType: resolvedCustomer.isWalking ? 'Walking' : 'Customer',
+            entryType: 'Return',
+            method: refundMethod,
+            debit: 0,
+            credit: refundAmount,
+            note: `Return (${isLeak ? 'Leak / Scrap' : 'Fresh'}) ${inv ? inv.id : 'Direct'} · ${itemLabel} (${qty} pcs @ ${formatPkr(returnUnitAmount)}): ${reason}`,
           };
-        }
-        const customer = state.customers.find((c) => c.id === customerId);
-        if (!customer) return { ok: false, error: 'Customer not found' };
+          set({
+            products: nextProducts,
+            ledgerEntries: [creditEntry, ...state.ledgerEntries],
+            auditLogs: appendAudit(
+              'return',
+              'invoice',
+              inv?.id ?? retId,
+              `Return ${qty} pcs (${isLeak ? 'Leak' : 'Fresh'}) · ${formatPkr(refundAmount)} (${refundMethod})`
+            ),
+          });
+          void enqueueSyncMutation('INVOICE_RETURN', `Return ${retId}`, parsed.data).then((count) =>
+            set({ pendingSyncCount: count })
+          );
+          return {
+            ok: true,
+            message: `Processed ${retId}: ${qty} pc return (${formatPkr(refundAmount)} via ${refundMethod}).`,
+          };
+        },
 
-        const workingStock = new Map<string, Record<GodamId, number>>();
-        for (const p of state.products) {
-          workingStock.set(p.id, { ...p.stockByGodam });
-        }
+        createInvoice: (raw) => {
+          const parsed = CreateInvoiceSchema.safeParse(raw);
+          if (!parsed.success) {
+            return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid invoice data' };
+          }
+          const {
+            draftId,
+            customerId,
+            walkInName,
+            comment,
+            status,
+            paymentMethod,
+            bankAccountId,
+            paidAmount,
+            date,
+            dueDate,
+            lines,
+          } = parsed.data;
+          const state = get();
+          const todayIso = getKarachiTodayIso();
+          if (state.operatorRole !== 'admin' && date !== todayIso) {
+            return { ok: false, error: 'Invoice date is locked to today for non-admin users.' };
+          }
+          const customer = state.customers.find((c) => c.id === customerId);
+          if (!customer) return { ok: false, error: 'Customer not found' };
 
-        const builtLines: InvoiceLine[] = [];
-        for (const line of lines) {
-          const prod = state.products.find((p) => p.id === line.productId);
-          if (!prod) return { ok: false, error: 'Selected product not found' };
-          if (line.unitMode === 'kg' && line.weightKg <= 0) {
-            return { ok: false, error: `Enter valid weight (kg) for ${prod.name}` };
+          const isCredit = paymentMethod === 'Credit';
+          const baseMethod: 'Cash' | 'Bank' | 'Credit' = isCredit
+            ? 'Credit'
+            : normalizeBaseMethod(paymentMethod);
+          const resolvedBankId =
+            baseMethod === 'Bank'
+              ? bankAccountId || state.bankAccounts.find((b) => b.isActive)?.id
+              : undefined;
+
+          if (baseMethod === 'Bank' && !resolvedBankId) {
+            return { ok: false, error: 'Select a bank or mobile wallet account.' };
           }
 
-          const currentStock = workingStock.get(prod.id)!;
-          const virtualProduct: Product = { ...prod, stockByGodam: currentStock };
-          const check = checkGodamStockAvailability(
-            virtualProduct,
-            line.godam,
-            line.qty,
-            state.warehouses.map((w) => w.id)
-          );
-          if (!check.canFulfillFromSelected) {
-            const altText =
-              check.alternateGodams.length > 0
-                ? ` Available in: ${check.alternateGodams
-                    .map((a) => `${a.godam} (${a.available} pcs)`)
-                    .join(', ')}.`
-                : ' No alternate godam holds stock.';
+          const workingStock = new Map<string, Record<GodamId, number>>();
+          for (const p of state.products) workingStock.set(p.id, { ...p.stockByGodam });
+
+          const builtLines: InvoiceLine[] = [];
+          for (const line of lines) {
+            const prod = state.products.find((p) => p.id === line.productId && !p.archivedAt);
+            if (!prod) return { ok: false, error: 'Selected product not found or archived' };
+            if (line.unitMode === 'kg' && line.weightKg <= 0) {
+              return { ok: false, error: `Enter valid weight (kg) for ${prod.name}` };
+            }
+            const currentStock = workingStock.get(prod.id)!;
+            if (status === 'posted') {
+              const check = checkGodamStockAvailability(
+                { ...prod, stockByGodam: currentStock },
+                line.godam,
+                line.qty,
+                state.warehouses.map((w) => w.id)
+              );
+              if (!check.canFulfillFromSelected) {
+                const alt =
+                  check.alternateGodams.length > 0
+                    ? ` Available in: ${check.alternateGodams
+                        .map((a) => `${a.godam} (${a.available})`)
+                        .join(', ')}.`
+                    : '';
+                return {
+                  ok: false,
+                  error: `Insufficient stock in ${line.godam} for ${prod.sku}: ${check.availableInSelected} available, ${line.qty} requested.${alt}`,
+                };
+              }
+              currentStock[line.godam] = Math.max(0, (currentStock[line.godam] || 0) - line.qty);
+            }
+            const amounts = computeLineAmounts({
+              unitMode: line.unitMode,
+              qty: line.qty,
+              weightKg: line.unitMode === 'kg' ? Number(line.weightKg.toFixed(2)) : 0,
+              sellRate: Math.round(line.sellRate),
+              avgCost: prod.avgCost,
+            });
+            builtLines.push({
+              productId: prod.id,
+              productName: prod.name,
+              brand: prod.brand,
+              size: prod.size,
+              godam: line.godam,
+              unitMode: line.unitMode,
+              qty: line.qty,
+              weightKg: line.unitMode === 'kg' ? Number(line.weightKg.toFixed(2)) : 0,
+              sellRate: Math.round(line.sellRate),
+              avgCostSnapshot: prod.avgCost,
+              lineTotal: amounts.lineTotal,
+              lineProfit: amounts.lineProfit,
+            });
+          }
+
+          const subtotal = builtLines.reduce((s, l) => s + l.lineTotal, 0);
+          const totalProfit = builtLines.reduce((s, l) => s + l.lineProfit, 0);
+          const hasNamedWalkIn = customer.isWalking && Boolean(walkInName?.trim());
+          const effectivePaid = isCredit
+            ? Math.min(subtotal, Math.max(0, Math.round(paidAmount)))
+            : Math.min(subtotal, paidAmount > 0 ? Math.round(paidAmount) : subtotal);
+
+          if (status === 'posted' && customer.isWalking && !hasNamedWalkIn && effectivePaid < subtotal) {
             return {
               ok: false,
-              error: `Insufficient stock in ${line.godam} for ${prod.brand} ${prod.name}: ${check.availableInSelected} available, ${line.qty} requested.${altText}`,
+              error: 'Walking Customer (Cash) requires full payment. Pick a party for credit billing.',
             };
           }
 
-          currentStock[line.godam] = Math.max(0, (currentStock[line.godam] || 0) - line.qty);
-          const amounts = computeLineAmounts({
-            unitMode: line.unitMode,
-            qty: line.qty,
-            weightKg: line.unitMode === 'kg' ? Number(line.weightKg.toFixed(2)) : 0,
-            sellRate: line.sellRate,
-            avgCost: prod.avgCost,
-          });
-          builtLines.push({
-            productId: prod.id,
-            productName: prod.name,
-            brand: prod.brand,
-            size: prod.size,
-            godam: line.godam,
-            unitMode: line.unitMode,
-            qty: line.qty,
-            weightKg: line.unitMode === 'kg' ? Number(line.weightKg.toFixed(2)) : 0,
-            sellRate: line.sellRate,
-            avgCostSnapshot: prod.avgCost,
-            lineTotal: amounts.lineTotal,
-            lineProfit: amounts.lineProfit,
-          });
-        }
-
-        const subtotal = builtLines.reduce((s, l) => s + l.lineTotal, 0);
-        const totalProfit = builtLines.reduce((s, l) => s + l.lineProfit, 0);
-        const hasNamedWalkIn = customer.isWalking && Boolean(walkInName?.trim());
-        const effectivePaid =
-          (customer.isWalking && !hasNamedWalkIn) || paymentMethod !== 'Credit'
-            ? paymentMethod === 'Credit'
-              ? 0
-              : Math.min(subtotal, paidAmount > 0 ? paidAmount : subtotal)
-            : Math.min(subtotal, paidAmount);
-
-        if (customer.isWalking && !hasNamedWalkIn && effectivePaid < subtotal) {
-          return {
-            ok: false,
-            error:
-              'Anonymous Walking Customer bills require full Cash or Bank payment. Enter buyer name for end-of-day pending payment.',
-          };
-        }
-
-        const invoiceId = nextSequentialId(
-          state.invoices.map((inv) => inv.id),
-          'INV',
-          1044
-        );
-        const cleanWalkIn = customer.isWalking && walkInName?.trim() ? walkInName.trim() : undefined;
-        const resolvedCustomerName = cleanWalkIn ?? customer.name;
-        const newInvoice: Invoice = {
-          id: invoiceId,
-          date,
-          dueDate:
-            paymentMethod === 'Credit' ? (dueDate || date) : undefined,
-          customerId: customer.id,
-          customerName: resolvedCustomerName,
-          walkInName: cleanWalkIn,
-          comment: comment?.trim() || undefined,
-          isWalking: customer.isWalking,
-          paymentMethod,
-          paidAmount: effectivePaid,
-          subtotal,
-          totalProfit,
-          deviceName: state.deviceName,
-          lines: builtLines,
-        };
-
-        const newLedgerEntries: LedgerEntry[] = [
-          {
-            id: makeUniqueId('lg-b'),
+          const prefix = state.shopSettings.invoicePrefix || 'INV';
+          const existingDraft = draftId
+            ? state.invoices.find((i) => i.id === draftId && i.status === 'draft')
+            : undefined;
+          const invoiceId = existingDraft
+            ? existingDraft.id
+            : nextSequentialId(
+                state.invoices.map((inv) => inv.id),
+                prefix,
+                1045
+              );
+          const cleanWalkIn = customer.isWalking && walkInName?.trim() ? walkInName.trim() : undefined;
+          const resolvedCustomerName = cleanWalkIn ?? customer.name;
+          const newInvoice: Invoice = {
+            id: invoiceId,
             date,
-            partyId: customer.id,
-            partyName: resolvedCustomerName,
-            partyType: customer.isWalking ? 'Walking' : 'Customer',
-            entryType: 'Bill',
-            method:
-              customer.isWalking && paymentMethod !== 'Credit'
-                ? paymentMethod === 'Bank'
-                  ? 'Bank'
-                  : 'Cash'
-                : 'Ledger',
-            debit: subtotal,
-            credit: 0,
-            note: `${invoiceId} · ${builtLines.map((l) => `${l.brand} (${l.godam})`).join(', ')}`,
-          },
-        ];
-
-        if (effectivePaid > 0) {
-          newLedgerEntries.push({
-            id: makeUniqueId('lg-p'),
-            date,
-            partyId: customer.id,
-            partyName: customer.name,
-            partyType: customer.isWalking ? 'Walking' : 'Customer',
-            entryType: 'Payment',
-            method: paymentMethod === 'Bank' ? 'Bank' : 'Cash',
-            debit: 0,
-            credit: effectivePaid,
-            note: `${invoiceId} · Immediate receipt`,
-          });
-        }
-
-        set({
-          products: state.products.map((p) => ({
-            ...p,
-            stockByGodam: workingStock.get(p.id) ?? p.stockByGodam,
-          })),
-          invoices: [newInvoice, ...state.invoices],
-          ledgerEntries: [...newLedgerEntries, ...state.ledgerEntries],
-          ownerAlerts: [
-            createAlertEntry({
-              deviceName: state.deviceName,
-              actorRole: state.operatorRole,
-              title: `${invoiceId} billed`,
-              detail: `${customer.name} · Rs ${subtotal.toLocaleString()} (${paymentMethod})${
-                newInvoice.dueDate ? ` · Due ${newInvoice.dueDate}` : ''
-              }`,
-              refId: invoiceId,
-            }),
-            ...state.ownerAlerts,
-          ].slice(0, 60),
-        });
-
-        void enqueueSyncMutation(
-          'INVOICE',
-          `${invoiceId} · ${resolvedCustomerName} · Rs ${subtotal.toLocaleString()}`,
-          {
-            customerId,
+            dueDate: isCredit ? dueDate || date : undefined,
+            customerId: customer.id,
+            customerName: resolvedCustomerName,
             walkInName: cleanWalkIn,
-            comment: newInvoice.comment,
-            paymentMethod,
-            paidAmount: effectivePaid,
-            date,
-            dueDate: newInvoice.dueDate,
-            lines: builtLines.map((l) => ({
+            comment: comment?.trim() || undefined,
+            isWalking: customer.isWalking,
+            status,
+            paymentMethod: baseMethod,
+            bankAccountId: resolvedBankId,
+            paidAmount: status === 'posted' ? effectivePaid : effectivePaid,
+            subtotal,
+            totalProfit,
+            version: (existingDraft?.version ?? 0) + 1,
+            deviceName: state.deviceName,
+            lines: builtLines,
+          };
+
+          const remainingInvoices = state.invoices.filter((i) => i.id !== invoiceId);
+          if (status === 'draft') {
+            set({
+              invoices: [newInvoice, ...remainingInvoices],
+              auditLogs: appendAudit(
+                existingDraft ? 'edit' : 'create',
+                'invoice',
+                invoiceId,
+                `Saved draft ${invoiceId} for ${resolvedCustomerName} (${formatPkr(subtotal)})`
+              ),
+            });
+            return {
+              ok: true,
+              message: `Saved draft ${invoiceId} (${formatPkr(subtotal)}). Post when ready.`,
+              invoice: newInvoice,
+            };
+          }
+
+          const newLedgerEntries: LedgerEntry[] = [
+            {
+              id: nextSequentialId(
+                state.ledgerEntries.map((l) => l.id),
+                'LGB',
+                0,
+                4
+              ),
+              date,
+              partyId: customer.id,
+              partyName: resolvedCustomerName,
+              partyType: customer.isWalking ? 'Walking' : 'Customer',
+              entryType: 'Bill',
+              method: customer.isWalking && !isCredit ? (baseMethod === 'Bank' ? 'Bank' : 'Cash') : 'Ledger',
+              bankAccountId: customer.isWalking && baseMethod === 'Bank' ? resolvedBankId : undefined,
+              debit: subtotal,
+              credit: 0,
+              note: `${invoiceId} · ${builtLines.map((l) => `${l.brand} (${l.godam})`).join(', ')}`,
+            },
+          ];
+
+          if (effectivePaid > 0) {
+            newLedgerEntries.push({
+              id: nextSequentialId(
+                state.ledgerEntries.map((l) => l.id),
+                'PAY',
+                0,
+                4
+              ),
+              date,
+              partyId: customer.id,
+              partyName: resolvedCustomerName,
+              partyType: customer.isWalking ? 'Walking' : 'Customer',
+              entryType: 'Payment',
+              method: baseMethod === 'Bank' ? 'Bank' : 'Cash',
+              bankAccountId: baseMethod === 'Bank' ? resolvedBankId : undefined,
+              debit: 0,
+              credit: effectivePaid,
+              note: `${invoiceId} · Immediate receipt`,
+            });
+          }
+
+          set({
+            products: state.products.map((p) => ({
+              ...p,
+              stockByGodam: workingStock.get(p.id) ?? p.stockByGodam,
+            })),
+            invoices: [newInvoice, ...remainingInvoices],
+            ledgerEntries: [...newLedgerEntries, ...state.ledgerEntries],
+            auditLogs: appendAudit(
+              'post',
+              'invoice',
+              invoiceId,
+              `Posted ${invoiceId} for ${resolvedCustomerName} (${formatPkr(subtotal)} · ${paymentMethod})`
+            ),
+            ownerAlerts: [
+              createAlertEntry({
+                deviceName: state.deviceName,
+                actorRole: state.operatorRole,
+                title: `${invoiceId} posted`,
+                detail: `${resolvedCustomerName} · ${formatPkr(subtotal)} (${paymentMethod})`,
+                refId: invoiceId,
+              }),
+              ...state.ownerAlerts,
+            ].slice(0, 60),
+          });
+
+          void enqueueSyncMutation(
+            'INVOICE',
+            `${invoiceId} · ${resolvedCustomerName} · ${formatPkr(subtotal)}`,
+            {
+              customerId,
+              walkInName: cleanWalkIn,
+              comment: newInvoice.comment,
+              status: 'posted',
+              paymentMethod,
+              bankAccountId: resolvedBankId,
+              paidAmount: effectivePaid,
+              date,
+              dueDate: newInvoice.dueDate,
+              lines: builtLines.map((l) => ({
+                productId: l.productId,
+                godam: l.godam,
+                unitMode: l.unitMode,
+                qty: l.qty,
+                weightKg: l.weightKg,
+                sellRate: l.sellRate,
+              })),
+            }
+          ).then((count) => set({ pendingSyncCount: count }));
+
+          const updatedState = get();
+          void recordRollingSnapshot({
+            reason: `Invoice ${invoiceId}`,
+            invoiceCount: updatedState.invoices.length,
+            ledgerCount: updatedState.ledgerEntries.length,
+            productCount: updatedState.products.length,
+            totalValuation: getStockValuation(
+              updatedState.products,
+              updatedState.warehouses.map((w) => w.id)
+            ).totalAmount,
+            latestInvoice: newInvoice,
+          }).then((snap) => set({ lastBackupAt: snap.createdAt }));
+
+          return {
+            ok: true,
+            message: `Posted ${invoiceId} for ${resolvedCustomerName} (${formatPkr(subtotal)})`,
+            invoice: newInvoice,
+          };
+        },
+
+        postDraftInvoice: (invoiceId) => {
+          const s = get();
+          const draft = s.invoices.find((i) => i.id === invoiceId);
+          if (!draft) return { ok: false, error: 'Draft bill not found.' };
+          if (draft.status !== 'draft') return { ok: false, error: 'Only drafts can be posted.' };
+          return get().createInvoice({
+            draftId: draft.id,
+            customerId: draft.customerId,
+            walkInName: draft.walkInName,
+            comment: draft.comment,
+            status: 'posted',
+            paymentMethod: draft.paymentMethod,
+            bankAccountId: draft.bankAccountId,
+            paidAmount: draft.paidAmount,
+            date: draft.date,
+            dueDate: draft.dueDate,
+            lines: draft.lines.map((l) => ({
               productId: l.productId,
               godam: l.godam,
               unitMode: l.unitMode,
@@ -1541,675 +1926,996 @@ export const useErpStore = create<ErpState>()(
               weightKg: l.weightKg,
               sellRate: l.sellRate,
             })),
+          });
+        },
+
+        voidInvoice: (invoiceId, reason) => {
+          const cleanReason = reason.trim();
+          if (cleanReason.length < 3) {
+            return { ok: false, error: 'Enter a clear reason before voiding this bill.' };
           }
-        ).then((count) => set({ pendingSyncCount: count }));
+          const s = get();
+          const inv = s.invoices.find((i) => i.id === invoiceId);
+          if (!inv) return { ok: false, error: 'Bill not found.' };
+          if (inv.status === 'void') return { ok: false, error: 'Bill is already voided.' };
 
-        const updatedState = get();
-        void recordRollingSnapshot({
-          reason: `Invoice ${invoiceId}`,
-          invoiceCount: updatedState.invoices.length,
-          ledgerCount: updatedState.ledgerEntries.length,
-          productCount: updatedState.products.length,
-          totalValuation: getStockValuation(
-            updatedState.products,
-            updatedState.warehouses.map((w) => w.id)
-          ).totalAmount,
-          latestInvoice: newInvoice,
-        }).then((snap) => set({ lastBackupAt: snap.createdAt }));
+          if (inv.status === 'draft') {
+            set({
+              invoices: s.invoices.map((i) =>
+                i.id === invoiceId
+                  ? {
+                      ...i,
+                      status: 'void',
+                      voidReason: cleanReason,
+                      voidedAt: new Date().toISOString(),
+                      voidedBy: s.operatorName || ROLE_LABELS[s.operatorRole],
+                    }
+                  : i
+              ),
+              auditLogs: appendAudit('void', 'invoice', invoiceId, `Discarded draft ${invoiceId}: ${cleanReason}`),
+            });
+            return { ok: true, message: `Draft ${invoiceId} voided.` };
+          }
 
-        return {
-          ok: true,
-          message: `Created ${invoiceId} for ${customer.name} (Rs ${subtotal.toLocaleString()} · Profit Rs ${totalProfit.toLocaleString()})`,
-          invoice: newInvoice,
-        };
-      },
+          // Restore stock for every line on the posted bill
+          const restoredStock = new Map<string, Record<GodamId, number>>();
+          for (const p of s.products) restoredStock.set(p.id, { ...p.stockByGodam });
+          for (const l of inv.lines) {
+            const cur = restoredStock.get(l.productId);
+            if (cur) cur[l.godam] = (cur[l.godam] || 0) + l.qty;
+          }
 
-      recordPayment: (raw) => {
-        const parsed = PaymentEntrySchema.safeParse(raw);
-        if (!parsed.success) {
-          return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid payment' };
-        }
-        const { customerId, invoiceId, amount, method, entryType, date, note } = parsed.data;
-        const customer = get().customers.find((c) => c.id === customerId);
-        if (!customer) return { ok: false, error: 'Customer not found' };
+          // Exact double-entry reversal:
+          // 1) Credit entry reverses original Bill debit (wipes receivable/sale)
+          // 2) Debit entry on matching Cash/Bank reverses any Cash/Bank payment collected (refunds drawer/bank)
+          const invEntries = s.ledgerEntries.filter(
+            (e) =>
+              e.partyId === inv.customerId &&
+              e.note.includes(inv.id) &&
+              (e.entryType === 'Bill' || e.entryType === 'Payment')
+          );
+          const totalCollectedFromEntries = invEntries
+            .filter((e) => e.entryType === 'Payment')
+            .reduce((sum, e) => sum + e.credit, 0);
+          const collectedToReverse = Math.max(inv.paidAmount, totalCollectedFromEntries);
 
-        const entry: LedgerEntry = {
-          id: makeUniqueId('lg-pay'),
-          date,
-          partyId: customer.id,
-          partyName: customer.name,
-          partyType: customer.isWalking ? 'Walking' : 'Customer',
-          entryType,
-          method,
-          debit: 0,
-          credit: amount,
-          note: note || `${entryType} via ${method}`,
-        };
+          const today = getKarachiTodayIso();
+          const revEntries: LedgerEntry[] = [];
+          const existingIds = s.ledgerEntries.map((e) => e.id);
 
-        set((s) => ({
-          invoices: invoiceId
-            ? s.invoices.map((inv) =>
-                inv.id === invoiceId
-                  ? { ...inv, paidAmount: Math.min(inv.subtotal, inv.paidAmount + amount) }
-                  : inv
-              )
-            : s.invoices,
-          ledgerEntries: [entry, ...s.ledgerEntries],
-          ownerAlerts: [
-            createAlertEntry({
-              deviceName: s.deviceName,
-              actorRole: s.operatorRole,
-              title: `${entryType} recorded · ${customer.name}`,
-              detail: `Rs ${amount.toLocaleString()} via ${method}`,
-              refId: invoiceId || entry.id,
-            }),
-            ...s.ownerAlerts,
-          ].slice(0, 60),
-        }));
-        void enqueueSyncMutation(
-          'PAYMENT',
-          `${customer.name} ${entryType} Rs ${amount.toLocaleString()}`,
-          { customerId, ...(invoiceId ? { invoiceId } : {}), amount, method, entryType, date, note }
-        ).then((count) => set({ pendingSyncCount: count }));
+          revEntries.push({
+            id: nextSequentialId(existingIds, 'REV', 0, 4),
+            date: today,
+            partyId: inv.customerId,
+            partyName: inv.customerName,
+            partyType: inv.isWalking ? 'Walking' : 'Customer',
+            entryType: 'Reversal',
+            method: 'Ledger',
+            debit: 0,
+            credit: inv.subtotal,
+            note: `Void ${inv.id} bill reversal · ${cleanReason}`,
+          });
 
-        return {
-          ok: true,
-          message: `Recorded ${entryType} of Rs ${amount.toLocaleString()} from ${customer.name}`,
-        };
-      },
+          const paymentRows = invEntries.filter((e) => e.entryType === 'Payment');
+          if (paymentRows.length > 0) {
+            let offset = 1;
+            for (const pay of paymentRows) {
+              revEntries.push({
+                id: nextSequentialId([...existingIds, ...revEntries.map((r) => r.id)], 'REV', 0, 4),
+                date: today,
+                partyId: inv.customerId,
+                partyName: inv.customerName,
+                partyType: inv.isWalking ? 'Walking' : 'Customer',
+                entryType: 'Reversal',
+                method: pay.method === 'Bank' ? 'Bank' : 'Cash',
+                bankAccountId: pay.bankAccountId,
+                debit: pay.credit,
+                credit: 0,
+                note: `Void ${inv.id} payment reversal (${pay.id.toUpperCase()}) · ${cleanReason}`,
+              });
+              offset += 1;
+            }
+            void offset;
+          } else if (collectedToReverse > 0) {
+            revEntries.push({
+              id: nextSequentialId([...existingIds, ...revEntries.map((r) => r.id)], 'REV', 0, 4),
+              date: today,
+              partyId: inv.customerId,
+              partyName: inv.customerName,
+              partyType: inv.isWalking ? 'Walking' : 'Customer',
+              entryType: 'Reversal',
+              method: inv.paymentMethod === 'Bank' ? 'Bank' : 'Cash',
+              bankAccountId: inv.bankAccountId,
+              debit: collectedToReverse,
+              credit: 0,
+              note: `Void ${inv.id} payment reversal · ${cleanReason}`,
+            });
+          }
 
-      recordLedgerAdjustment: (raw) => {
-        const parsed = LedgerAdjustmentSchema.safeParse(raw);
-        if (!parsed.success) {
-          return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid ledger adjustment' };
-        }
-        const { customerId, entryType, amount, method, date, note } = parsed.data;
-        const customer = get().customers.find((c) => c.id === customerId);
-        if (!customer) return { ok: false, error: 'Customer not found' };
+          set({
+            products: s.products.map((p) => ({
+              ...p,
+              stockByGodam: restoredStock.get(p.id) ?? p.stockByGodam,
+            })),
+            invoices: s.invoices.map((i) =>
+              i.id === invoiceId
+                ? {
+                    ...i,
+                    status: 'void',
+                    voidReason: cleanReason,
+                    voidedAt: new Date().toISOString(),
+                    voidedBy: s.operatorName || ROLE_LABELS[s.operatorRole],
+                  }
+                : i
+            ),
+            ledgerEntries: [...revEntries, ...s.ledgerEntries],
+            auditLogs: appendAudit(
+              'void',
+              'invoice',
+              invoiceId,
+              `Voided ${invoiceId}: restored stock & reversed ${formatPkr(inv.subtotal)} (${cleanReason})`
+            ),
+          });
 
-        const entry: LedgerEntry = {
-          id: makeUniqueId(entryType === 'Loan' ? 'lg-loan' : 'lg-rev'),
-          date,
-          partyId: customer.id,
-          partyName: customer.name,
-          partyType: customer.isWalking ? 'Walking' : 'Customer',
-          entryType,
-          method,
-          debit: amount,
-          credit: 0,
-          note: note || `${entryType} via ${method}`,
-        };
+          void enqueueSyncMutation('VOID_INVOICE', `Void ${invoiceId}`, {
+            invoiceId,
+            reason: cleanReason,
+          }).then((count) => set({ pendingSyncCount: count }));
 
-        set((s) => ({
-          ledgerEntries: [entry, ...s.ledgerEntries],
-          ownerAlerts: [
-            createAlertEntry({
-              deviceName: s.deviceName,
-              actorRole: s.operatorRole,
-              severity: 'warning',
-              title: `${entryType} · ${customer.name}`,
-              detail: `Rs ${amount.toLocaleString()} paid out via ${method} (added to khata)`,
-              refId: entry.id,
-            }),
-            ...s.ownerAlerts,
-          ].slice(0, 60),
-        }));
-        void enqueueSyncMutation(
-          'LEDGER_ADJUSTMENT',
-          `${customer.name} ${entryType} Rs ${amount.toLocaleString()}`,
-          { customerId, entryType, amount, method, date, note }
-        ).then((count) => set({ pendingSyncCount: count }));
+          return {
+            ok: true,
+            message: `${invoiceId} voided — stock restored & khata/cash reversed.`,
+          };
+        },
 
-        return {
-          ok: true,
-          message: `Recorded ${entryType} of Rs ${amount.toLocaleString()} (${method}) for ${customer.name}`,
-        };
-      },
+        recordPayment: (raw) => {
+          const parsed = PaymentEntrySchema.safeParse(raw);
+          if (!parsed.success) {
+            return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid payment' };
+          }
+          const { customerId, invoiceId, amount, method, bankAccountId, entryType, date, note } =
+            parsed.data;
+          const s = get();
+          const customer = s.customers.find((c) => c.id === customerId);
+          if (!customer) return { ok: false, error: 'Customer not found' };
 
-      addSupplier: (raw) => {
-        const parsed = CreateSupplierSchema.safeParse(raw);
-        if (!parsed.success) {
-          return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid supplier details' };
-        }
-        const d = parsed.data;
-        const existing = get().suppliers;
-        if (existing.some((s) => s.vendorName.toLowerCase() === d.vendorName.toLowerCase())) {
-          return { ok: false, error: `Supplier "${d.vendorName}" already exists` };
-        }
-        const sup: SupplierPayable = {
-          id: makeUniqueId('sup'),
-          vendorName: d.vendorName,
-          city: d.city || 'Karachi',
-          phone: d.phone || undefined,
-          totalBilled: d.openingPayable,
-          totalPaid: 0,
-          note: d.note || '',
-        };
-        const openingEntry: LedgerEntry | null =
-          d.openingPayable > 0
-            ? {
-                id: makeUniqueId('lg-sup-op'),
-                date: getKarachiTodayIso(),
-                partyId: sup.id,
-                partyName: sup.vendorName,
-                partyType: 'Supplier',
-                entryType: 'Opening',
-                method: 'Ledger',
-                debit: 0,
-                credit: d.openingPayable,
-                note: d.note || 'Opening supplier payable balance',
-              }
-            : null;
-        set((s) => ({
-          suppliers: [sup, ...s.suppliers],
-          ledgerEntries: openingEntry ? [openingEntry, ...s.ledgerEntries] : s.ledgerEntries,
-        }));
-        void enqueueSyncMutation('ADD_SUPPLIER', `Add supplier ${sup.vendorName}`, {
-          id: sup.id,
-          vendorName: sup.vendorName,
-          city: sup.city,
-          phone: sup.phone,
-          openingPayable: d.openingPayable,
-          note: sup.note,
-        }).then((count) => set({ pendingSyncCount: count }));
-        return { ok: true, message: `Added supplier "${sup.vendorName}"`, supplier: sup };
-      },
+          // P0 BUG #2 FIX: Strict overpayment cap against invoice due / customer balance
+          if (invoiceId) {
+            const targetInv = s.invoices.find((i) => i.id === invoiceId);
+            if (!targetInv || targetInv.status === 'void' || targetInv.status === 'draft') {
+              return { ok: false, error: 'Select a valid posted bill to settle.' };
+            }
+            const remaining = Math.max(0, targetInv.subtotal - targetInv.paidAmount);
+            if (remaining <= 0) {
+              return { ok: false, error: `${invoiceId} is already paid in full (Balance Due: Rs 0).` };
+            }
+            if (amount > remaining) {
+              return {
+                ok: false,
+                error: `Overpayment blocked: ${formatPkr(amount)} exceeds remaining due ${formatPkr(remaining)} on ${invoiceId}.`,
+              };
+            }
+          } else if (entryType === 'Payment') {
+            const bal = computeCustomerBalance(customer, s.ledgerEntries);
+            if (bal.netReceivable <= 0) {
+              return {
+                ok: false,
+                error: `${customer.name} has Rs 0 due. Choose "Advance" to record extra credit.`,
+              };
+            }
+            if (amount > bal.netReceivable) {
+              return {
+                ok: false,
+                error: `Overpayment blocked: ${formatPkr(amount)} exceeds balance due ${formatPkr(bal.netReceivable)}.`,
+              };
+            }
+          }
 
-      recordSupplierPayment: (raw) => {
-        const parsed = SupplierPaymentSchema.safeParse(raw);
-        if (!parsed.success) {
-          return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid supplier payment' };
-        }
-        const { supplierId, amount, method, date, note } = parsed.data;
-        const supplier = get().suppliers.find((sup) => sup.id === supplierId);
-        if (!supplier) return { ok: false, error: 'Supplier not found' };
+          const baseMethod = normalizeBaseMethod(method);
+          const resolvedBankId =
+            baseMethod === 'Bank'
+              ? bankAccountId || s.bankAccounts.find((b) => b.isActive)?.id
+              : undefined;
+          const payId = nextSequentialId(
+            s.ledgerEntries.map((l) => l.id),
+            'PAY',
+            0,
+            4
+          );
+          const entry: LedgerEntry = {
+            id: payId,
+            date,
+            partyId: customer.id,
+            partyName: customer.name,
+            partyType: customer.isWalking ? 'Walking' : 'Customer',
+            entryType,
+            method: baseMethod,
+            bankAccountId: resolvedBankId,
+            debit: 0,
+            credit: Math.round(amount),
+            note: note?.trim()
+              ? invoiceId && !note.includes(invoiceId)
+                ? `${invoiceId} · ${note.trim()}`
+                : note.trim()
+              : invoiceId
+                ? `${invoiceId} · Settlement via ${method}`
+                : `${entryType} via ${method}`,
+          };
+          set({
+            invoices: invoiceId
+              ? s.invoices.map((inv) =>
+                  inv.id === invoiceId
+                    ? { ...inv, paidAmount: Math.min(inv.subtotal, inv.paidAmount + Math.round(amount)) }
+                    : inv
+                )
+              : s.invoices,
+            ledgerEntries: [entry, ...s.ledgerEntries],
+            auditLogs: appendAudit(
+              'payment',
+              'payment',
+              payId,
+              `${entryType} ${formatPkr(amount)} from ${customer.name} (${method})`
+            ),
+          });
+          void enqueueSyncMutation(
+            'PAYMENT',
+            `${customer.name} ${entryType} ${formatPkr(amount)}`,
+            {
+              customerId,
+              ...(invoiceId ? { invoiceId } : {}),
+              amount: Math.round(amount),
+              method: baseMethod,
+              bankAccountId: resolvedBankId,
+              entryType,
+              date,
+              note: entry.note,
+            }
+          ).then((count) => set({ pendingSyncCount: count }));
+          return {
+            ok: true,
+            message: `Recorded ${payId}: ${formatPkr(amount)} from ${customer.name}.`,
+          };
+        },
 
-        // Double-entry: paying a supplier reduces Accounts Payable (debit) and reduces Cash/Bank (handled in ledger summary)
-        const entry: LedgerEntry = {
-          id: makeUniqueId('lg-sup'),
-          date,
-          partyId: supplier.id,
-          partyName: supplier.vendorName,
-          partyType: 'Supplier',
-          entryType: 'Payable',
-          method,
-          debit: amount,
-          credit: 0,
-          note: note || `Vendor settlement via ${method}`,
-        };
+        recordLedgerAdjustment: (raw) => {
+          const parsed = LedgerAdjustmentSchema.safeParse(raw);
+          if (!parsed.success) {
+            return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid adjustment' };
+          }
+          const { customerId, entryType, amount, method, bankAccountId, date, note } = parsed.data;
+          const s = get();
+          const customer = s.customers.find((c) => c.id === customerId);
+          if (!customer) return { ok: false, error: 'Customer not found' };
+          const baseMethod = normalizeBaseMethod(method);
+          const resolvedBankId =
+            baseMethod === 'Bank'
+              ? bankAccountId || s.bankAccounts.find((b) => b.isActive)?.id
+              : undefined;
+          const adjId = nextSequentialId(
+            s.ledgerEntries.map((l) => l.id),
+            entryType === 'Loan' ? 'LON' : 'REV',
+            0,
+            4
+          );
+          const entry: LedgerEntry = {
+            id: adjId,
+            date,
+            partyId: customer.id,
+            partyName: customer.name,
+            partyType: customer.isWalking ? 'Walking' : 'Customer',
+            entryType,
+            method: baseMethod,
+            bankAccountId: resolvedBankId,
+            debit: Math.round(amount),
+            credit: 0,
+            note: note || `${entryType} via ${method}`,
+          };
+          set({
+            ledgerEntries: [entry, ...s.ledgerEntries],
+            auditLogs: appendAudit(
+              'create',
+              'payment',
+              adjId,
+              `${entryType} ${formatPkr(amount)} (${method}) · ${customer.name}`
+            ),
+          });
+          void enqueueSyncMutation(
+            'LEDGER_ADJUSTMENT',
+            `${customer.name} ${entryType} ${formatPkr(amount)}`,
+            { customerId, entryType, amount: Math.round(amount), method: baseMethod, bankAccountId: resolvedBankId, date, note }
+          ).then((count) => set({ pendingSyncCount: count }));
+          return {
+            ok: true,
+            message: `Recorded ${adjId}: ${entryType} ${formatPkr(amount)} (${method}).`,
+          };
+        },
 
-        set((s) => ({
-          suppliers: s.suppliers.map((sup) =>
-            sup.id === supplierId ? { ...sup, totalPaid: sup.totalPaid + amount } : sup
-          ),
-          ledgerEntries: [entry, ...s.ledgerEntries],
-          ownerAlerts: [
-            createAlertEntry({
-              deviceName: s.deviceName,
-              actorRole: s.operatorRole,
-              title: `Supplier paid · ${supplier.vendorName}`,
-              detail: `Rs ${amount.toLocaleString()} via ${method}`,
-              refId: entry.id,
-            }),
-            ...s.ownerAlerts,
-          ].slice(0, 60),
-        }));
-        void enqueueSyncMutation(
-          'SUPPLIER_PAYMENT',
-          `Supplier paid · ${supplier.vendorName} Rs ${amount.toLocaleString()}`,
-          parsed.data
-        ).then((count) => set({ pendingSyncCount: count }));
-        return {
-          ok: true,
-          message: `Paid Rs ${amount.toLocaleString()} to ${supplier.vendorName} (${method})`,
-        };
-      },
+        addSupplier: (raw) => {
+          const parsed = CreateSupplierSchema.safeParse(raw);
+          if (!parsed.success) {
+            return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid supplier' };
+          }
+          const d = parsed.data;
+          const s = get();
+          if (
+            s.suppliers.some(
+              (sup) => !sup.deletedAt && sup.vendorName.toLowerCase() === d.vendorName.toLowerCase()
+            )
+          ) {
+            return { ok: false, error: `Supplier "${d.vendorName}" already exists` };
+          }
+          const sup: SupplierPayable = {
+            id: makeUniqueId('sup'),
+            vendorName: d.vendorName,
+            city: d.city || 'Karachi',
+            phone: d.phone || undefined,
+            totalBilled: Math.round(d.openingPayable),
+            totalPaid: 0,
+            note: d.note || '',
+          };
+          const openingEntry: LedgerEntry | null =
+            d.openingPayable > 0
+              ? {
+                  id: nextSequentialId(
+                    s.ledgerEntries.map((l) => l.id),
+                    'OPN',
+                    0,
+                    4
+                  ),
+                  date: getKarachiTodayIso(),
+                  partyId: sup.id,
+                  partyName: sup.vendorName,
+                  partyType: 'Supplier',
+                  entryType: 'Opening',
+                  method: 'Ledger',
+                  debit: 0,
+                  credit: Math.round(d.openingPayable),
+                  note: d.note || 'Opening supplier payable balance',
+                }
+              : null;
+          set({
+            suppliers: [sup, ...s.suppliers],
+            ledgerEntries: openingEntry ? [openingEntry, ...s.ledgerEntries] : s.ledgerEntries,
+            auditLogs: appendAudit(
+              'create',
+              'supplier',
+              sup.id,
+              `Added supplier ${sup.vendorName}`
+            ),
+          });
+          void enqueueSyncMutation('ADD_SUPPLIER', `Add supplier ${sup.vendorName}`, {
+            id: sup.id,
+            vendorName: sup.vendorName,
+            city: sup.city,
+            phone: sup.phone,
+            openingPayable: Math.round(d.openingPayable),
+            note: sup.note,
+          }).then((count) => set({ pendingSyncCount: count }));
+          return { ok: true, message: `Added supplier "${sup.vendorName}"`, supplier: sup };
+        },
 
-      recordExpense: (raw) => {
-        const parsed = ExpenseEntrySchema.safeParse(raw);
-        if (!parsed.success) {
-          return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid expense' };
-        }
-        const exp: ExpenseRecord = {
-          id: makeUniqueId('ex'),
-          ...parsed.data,
-        };
-        set((s) => ({
-          expenses: [exp, ...s.expenses],
-          ownerAlerts: [
-            createAlertEntry({
-              deviceName: s.deviceName,
-              actorRole: s.operatorRole,
-              title: `Expense logged · ${exp.title}`,
-              detail: `Rs ${exp.amount.toLocaleString()} (${exp.category})`,
-              refId: exp.id,
-            }),
-            ...s.ownerAlerts,
-          ].slice(0, 60),
-        }));
-        void enqueueSyncMutation('EXPENSE', `${exp.title} · Rs ${exp.amount.toLocaleString()}`, {
-          title: exp.title,
-          category: exp.category,
-          amount: exp.amount,
-          method: exp.method,
-          date: exp.date,
-        }).then((count) => set({ pendingSyncCount: count }));
+        updateSupplier: (raw) => {
+          const parsed = UpdateSupplierSchema.safeParse(raw);
+          if (!parsed.success) {
+            return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid supplier' };
+          }
+          const d = parsed.data;
+          const target = get().suppliers.find((sup) => sup.id === d.id && !sup.deletedAt);
+          if (!target) return { ok: false, error: 'Supplier not found' };
+          set((s) => ({
+            suppliers: s.suppliers.map((sup) =>
+              sup.id === d.id
+                ? {
+                    ...sup,
+                    vendorName: d.vendorName,
+                    city: d.city || 'Karachi',
+                    phone: d.phone || undefined,
+                    note: d.note || '',
+                  }
+                : sup
+            ),
+            auditLogs: appendAudit('edit', 'supplier', d.id, `Updated supplier ${d.vendorName}`),
+          }));
+          void enqueueSyncMutation('UPDATE_SUPPLIER', `Update supplier ${d.vendorName}`, d).then(
+            (count) => set({ pendingSyncCount: count })
+          );
+          return { ok: true, message: `Updated "${d.vendorName}".` };
+        },
 
-        return {
-          ok: true,
-          message: `Logged expense "${exp.title}" (Rs ${exp.amount.toLocaleString()})`,
-        };
-      },
+        deleteSupplier: (id) => {
+          const s = get();
+          const target = s.suppliers.find((sup) => sup.id === id && !sup.deletedAt);
+          if (!target) return { ok: false, error: 'Supplier not found' };
+          const bal = computeSupplierBalance(target, s.ledgerEntries);
+          if (bal.netPayable > 0 && s.operatorRole !== 'admin') {
+            return {
+              ok: false,
+              error: `Cannot delete ${target.vendorName} while balance payable is ${formatPkr(bal.netPayable)}.`,
+            };
+          }
+          set({
+            suppliers: s.suppliers.map((sup) =>
+              sup.id === id ? { ...sup, deletedAt: new Date().toISOString() } : sup
+            ),
+            auditLogs: appendAudit(
+              'delete',
+              'supplier',
+              id,
+              `Archived supplier ${target.vendorName}`
+            ),
+          });
+          void enqueueSyncMutation('DELETE_SUPPLIER', `Delete supplier ${target.vendorName}`, {
+            id,
+          }).then((count) => set({ pendingSyncCount: count }));
+          return { ok: true, message: `Removed "${target.vendorName}".` };
+        },
 
-      recordShiftClosing: (raw) => {
-        const parsed = ShiftClosingSchema.safeParse(raw);
-        if (!parsed.success) {
-          return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid shift close entry' };
-        }
-        const s = get();
-        const drawer = computeCashDrawerSummary(
-          s.openingCash,
-          s.openingBank,
-          s.ledgerEntries,
-          s.expenses
-        );
-        const variance = parsed.data.countedCash - drawer.cashInDrawer;
-        const closing: ShiftClosing = {
-          id: nextSequentialId(
+        recordSupplierPayment: (raw) => {
+          const parsed = SupplierPaymentSchema.safeParse(raw);
+          if (!parsed.success) {
+            return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid payment' };
+          }
+          const { supplierId, amount, method, bankAccountId, date, note } = parsed.data;
+          const s = get();
+          const supplier = s.suppliers.find((sup) => sup.id === supplierId && !sup.deletedAt);
+          if (!supplier) return { ok: false, error: 'Supplier not found' };
+
+          const bal = computeSupplierBalance(supplier, s.ledgerEntries);
+          if (bal.netPayable <= 0) {
+            return { ok: false, error: `${supplier.vendorName} has Rs 0 payable.` };
+          }
+          if (amount > bal.netPayable) {
+            return {
+              ok: false,
+              error: `Overpayment blocked: ${formatPkr(amount)} exceeds payable ${formatPkr(bal.netPayable)}.`,
+            };
+          }
+
+          const baseMethod = normalizeBaseMethod(method);
+          const resolvedBankId =
+            baseMethod === 'Bank'
+              ? bankAccountId || s.bankAccounts.find((b) => b.isActive)?.id
+              : undefined;
+          const payId = nextSequentialId(
+            s.ledgerEntries.map((l) => l.id),
+            'SPY',
+            0,
+            4
+          );
+          const entry: LedgerEntry = {
+            id: payId,
+            date,
+            partyId: supplier.id,
+            partyName: supplier.vendorName,
+            partyType: 'Supplier',
+            entryType: 'Payable',
+            method: baseMethod,
+            bankAccountId: resolvedBankId,
+            debit: Math.round(amount),
+            credit: 0,
+            note: note || `Vendor payment via ${method}`,
+          };
+          set({
+            suppliers: s.suppliers.map((sup) =>
+              sup.id === supplierId ? { ...sup, totalPaid: sup.totalPaid + Math.round(amount) } : sup
+            ),
+            ledgerEntries: [entry, ...s.ledgerEntries],
+            auditLogs: appendAudit(
+              'payment',
+              'supplier',
+              payId,
+              `Paid ${formatPkr(amount)} to ${supplier.vendorName} (${method})`
+            ),
+          });
+          void enqueueSyncMutation(
+            'SUPPLIER_PAYMENT',
+            `Paid ${supplier.vendorName} ${formatPkr(amount)}`,
+            { supplierId, amount: Math.round(amount), method: baseMethod, bankAccountId: resolvedBankId, date, note: entry.note }
+          ).then((count) => set({ pendingSyncCount: count }));
+          return {
+            ok: true,
+            message: `Paid ${formatPkr(amount)} to ${supplier.vendorName} (${method}).`,
+          };
+        },
+
+        recordExpense: (raw) => {
+          const parsed = ExpenseEntrySchema.safeParse(raw);
+          if (!parsed.success) {
+            return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid expense' };
+          }
+          const d = parsed.data;
+          const s = get();
+          const cash = isCashMethod(d.method);
+          const resolvedBankId = !cash
+            ? d.bankAccountId || undefined
+            : undefined;
+          if (!cash && !resolvedBankId) {
+            return {
+              ok: false,
+              error: 'Select a specific bank or wallet account for non-cash expenses.',
+            };
+          }
+          const expId = nextSequentialId(
+            s.expenses.map((e) => e.id),
+            'EXP',
+            0,
+            4
+          );
+          const exp: ExpenseRecord = {
+            id: expId,
+            date: d.date,
+            title: d.title,
+            category: d.category,
+            amount: Math.round(d.amount),
+            method: cash ? 'Cash' : 'Bank',
+            paymentLabel: resolvePaymentLabel(d.method),
+            bankAccountId: resolvedBankId,
+            status: 'posted',
+          };
+          set({
+            expenses: [exp, ...s.expenses],
+            auditLogs: appendAudit(
+              'create',
+              'expense',
+              expId,
+              `Logged expense ${expId}: ${exp.title} (${formatPkr(exp.amount)} · ${exp.paymentLabel})`
+            ),
+          });
+          void enqueueSyncMutation('EXPENSE', `${expId} · ${exp.title}`, {
+            id: expId,
+            title: exp.title,
+            category: exp.category,
+            amount: exp.amount,
+            method: exp.method,
+            paymentLabel: exp.paymentLabel,
+            bankAccountId: exp.bankAccountId,
+            date: exp.date,
+          }).then((count) => set({ pendingSyncCount: count }));
+          return {
+            ok: true,
+            message: `Logged ${expId}: ${exp.title} (${formatPkr(exp.amount)})`,
+          };
+        },
+
+        voidExpense: (expenseId, reason) => {
+          const cleanReason = reason.trim();
+          if (cleanReason.length < 3) {
+            return { ok: false, error: 'Enter a reason before voiding this expense.' };
+          }
+          const s = get();
+          const target = s.expenses.find((e) => e.id === expenseId);
+          if (!target) return { ok: false, error: 'Expense not found.' };
+          if (target.status === 'void') return { ok: false, error: 'Already voided.' };
+          set({
+            expenses: s.expenses.map((e) =>
+              e.id === expenseId
+                ? {
+                    ...e,
+                    status: 'void',
+                    voidReason: cleanReason,
+                    voidedAt: new Date().toISOString(),
+                    voidedBy: s.operatorName || ROLE_LABELS[s.operatorRole],
+                  }
+                : e
+            ),
+            auditLogs: appendAudit(
+              'void',
+              'expense',
+              expenseId,
+              `Voided expense ${expenseId} (${formatPkr(target.amount)}): ${cleanReason}`
+            ),
+          });
+          void enqueueSyncMutation('VOID_EXPENSE', `Void ${expenseId}`, {
+            expenseId,
+            reason: cleanReason,
+          }).then((count) => set({ pendingSyncCount: count }));
+          return { ok: true, message: `${expenseId} voided and balance restored.` };
+        },
+
+        recordShiftClosing: (raw) => {
+          const parsed = ShiftClosingSchema.safeParse(raw);
+          if (!parsed.success) {
+            return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid shift close' };
+          }
+          const s = get();
+          const drawer = computeCashDrawerSummary(
+            s.openingCash,
+            s.openingBank,
+            s.ledgerEntries,
+            s.expenses
+          );
+          const variance = Math.round(parsed.data.countedCash) - drawer.cashInDrawer;
+          const shiftId = nextSequentialId(
             s.shifts.map((sh) => sh.id),
             'SHF',
-            900
-          ),
-          date: parsed.data.date,
-          operatorName: parsed.data.operatorName,
-          expectedCash: drawer.cashInDrawer,
-          countedCash: parsed.data.countedCash,
-          variance,
-          bankTotal: drawer.bankBalance,
-          note: parsed.data.note || (variance === 0 ? 'Balanced drawer close' : 'Drawer variance logged'),
-        };
-        set({
-          shifts: [closing, ...s.shifts],
-          ownerAlerts: [
-            createAlertEntry({
-              deviceName: s.deviceName,
-              actorRole: s.operatorRole,
-              title: `${closing.id} closed by ${closing.operatorName}`,
-              detail: `Counted Rs ${closing.countedCash.toLocaleString()} · Variance Rs ${variance.toLocaleString()}`,
-              refId: closing.id,
-            }),
-            ...s.ownerAlerts,
-          ].slice(0, 60),
-        });
-        void enqueueSyncMutation(
-          'SHIFT_CLOSE',
-          `${closing.id} · ${closing.operatorName} · Counted Rs ${closing.countedCash.toLocaleString()}`,
-          {
-            id: closing.id,
-            date: closing.date,
-            operatorName: closing.operatorName,
-            expectedCash: closing.expectedCash,
-            countedCash: closing.countedCash,
-            variance: closing.variance,
-            bankTotal: closing.bankTotal,
-            note: closing.note,
+            901
+          );
+          const closing: ShiftClosing = {
+            id: shiftId,
+            date: parsed.data.date,
+            operatorName: parsed.data.operatorName,
+            expectedCash: drawer.cashInDrawer,
+            countedCash: Math.round(parsed.data.countedCash),
+            variance,
+            bankTotal: drawer.bankBalance,
+            note:
+              parsed.data.note ||
+              (variance === 0 ? 'Balanced drawer close' : 'Drawer variance recorded'),
+          };
+          set({
+            shifts: [closing, ...s.shifts],
+            auditLogs: appendAudit(
+              'create',
+              'payment',
+              shiftId,
+              `Shift closed by ${closing.operatorName}: counted ${formatPkr(closing.countedCash)} (variance ${formatPkr(variance)})`
+            ),
+          });
+          void enqueueSyncMutation('SHIFT_CLOSE', `${shiftId} · ${closing.operatorName}`, {
+            ...closing,
+          }).then((count) => set({ pendingSyncCount: count }));
+          return {
+            ok: true,
+            message: `Closed ${shiftId} (Variance: ${formatPkr(variance)})`,
+          };
+        },
+
+        updateOpeningBalances: (raw) => {
+          if (get().operatorRole !== 'admin') return { ok: false, error: ADMIN_ONLY_ERR };
+          const parsed = OpeningBalanceSchema.safeParse(raw);
+          if (!parsed.success) {
+            return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid balances' };
           }
-        ).then((count) => set({ pendingSyncCount: count }));
-        return {
-          ok: true,
-          message: `Shift ${closing.id} closed (Variance: Rs ${variance.toLocaleString()})`,
-        };
-      },
+          set({
+            openingCash: Math.round(parsed.data.openingCash),
+            openingBank: Math.round(parsed.data.openingBank),
+            openingPayable: Math.round(parsed.data.openingPayable),
+            startDate: parsed.data.startDate,
+            auditLogs: appendAudit(
+              'settings',
+              'settings',
+              'opening',
+              `Updated opening balances: Cash ${formatPkr(parsed.data.openingCash)} · Bank ${formatPkr(parsed.data.openingBank)}`
+            ),
+          });
+          void enqueueSyncMutation('OPENING_BALANCES', 'Opening balances updated', parsed.data).then(
+            (count) => set({ pendingSyncCount: count })
+          );
+          return { ok: true, message: 'Opening balances updated.' };
+        },
 
-      updateOpeningBalances: (raw) => {
-        if (!canEditRecords(get().operatorRole)) {
-          return { ok: false, error: ADMIN1_EDIT_ONLY_ERR };
-        }
-        const parsed = OpeningBalanceSchema.safeParse(raw);
-        if (!parsed.success) {
-          return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid opening balances' };
-        }
-        set((s) => ({
-          ...parsed.data,
-          ownerAlerts: [
-            createAlertEntry({
-              deviceName: s.deviceName,
-              actorRole: s.operatorRole,
-              title: `Opening balances updated`,
-              detail: `Cash Rs ${parsed.data.openingCash.toLocaleString()} · Bank Rs ${parsed.data.openingBank.toLocaleString()}`,
-            }),
-            ...s.ownerAlerts,
-          ].slice(0, 60),
-        }));
-        void enqueueSyncMutation(
-          'OPENING_BALANCES',
-          `Opening balances updated`,
-          parsed.data
-        ).then((count) => set({ pendingSyncCount: count }));
-        return { ok: true, message: 'Opening Cash, Bank & Payable balances updated.' };
-      },
+        setOpeningStockForSku: (raw) => {
+          if (get().operatorRole !== 'admin') return { ok: false, error: ADMIN_ONLY_ERR };
+          const parsed = OpeningStockUpdateSchema.safeParse(raw);
+          if (!parsed.success) {
+            return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid opening stock' };
+          }
+          const { productId, godam, qty, avgCost } = parsed.data;
+          const target = get().products.find((p) => p.id === productId);
+          if (!target) return { ok: false, error: 'SKU not found' };
+          const cInt = Math.round(avgCost);
+          set((s) => ({
+            products: s.products.map((p) =>
+              p.id === productId
+                ? {
+                    ...p,
+                    avgCost: cInt,
+                    stockByGodam: { ...p.stockByGodam, [godam]: qty },
+                  }
+                : p
+            ),
+            auditLogs: appendAudit(
+              'edit',
+              'product',
+              target.sku,
+              `Set opening stock ${target.sku} (${godam}): ${qty} pcs @ ${formatPkr(cInt)}`
+            ),
+          }));
+          void enqueueSyncMutation('OPENING_STOCK', `Opening stock ${target.sku}`, parsed.data).then(
+            (count) => set({ pendingSyncCount: count })
+          );
+          return { ok: true, message: `Updated opening stock for ${target.sku}.` };
+        },
 
-      setOpeningStockForSku: (raw) => {
-        if (!canEditRecords(get().operatorRole)) {
-          return { ok: false, error: ADMIN1_EDIT_ONLY_ERR };
-        }
-        const parsed = OpeningStockUpdateSchema.safeParse(raw);
-        if (!parsed.success) {
-          return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid opening stock entry' };
-        }
-        const { productId, godam, qty, avgCost } = parsed.data;
-        const target = get().products.find((p) => p.id === productId);
-        if (!target) return { ok: false, error: 'SKU not found' };
+        addCustomer: (name, city, openingReceivable, phone) => {
+          const cleanName = name.trim();
+          const cleanCity = city.trim() || 'Karachi';
+          if (cleanName.length < 2) {
+            return { ok: false, error: 'Customer name must be at least 2 characters.' };
+          }
+          const safeOpening = Math.max(0, Math.round(Number.isFinite(openingReceivable) ? openingReceivable : 0));
+          const newCust: Customer = {
+            id: makeUniqueId('c'),
+            name: cleanName,
+            city: cleanCity,
+            phone: phone?.trim() || undefined,
+            isWalking: false,
+            openingReceivable: safeOpening,
+          };
+          set((s) => ({
+            customers: [...s.customers, newCust],
+            auditLogs: appendAudit(
+              'create',
+              'customer',
+              newCust.id,
+              `Registered customer ${cleanName} (${cleanCity})`
+            ),
+          }));
+          void enqueueSyncMutation('ADD_CUSTOMER', `Add customer ${cleanName}`, {
+            id: newCust.id,
+            name: cleanName,
+            city: cleanCity,
+            phone: newCust.phone,
+            openingReceivable: safeOpening,
+          }).then((count) => set({ pendingSyncCount: count }));
+          return { ok: true, message: `Registered ${cleanName}`, customer: newCust };
+        },
 
-        set((s) => ({
-          products: s.products.map((p) =>
-            p.id === productId
-              ? {
-                  ...p,
-                  avgCost,
-                  stockByGodam: {
-                    ...p.stockByGodam,
-                    [godam]: qty,
-                  },
-                }
-              : p
-          ),
-          ownerAlerts: [
-            createAlertEntry({
-              deviceName: s.deviceName,
-              actorRole: s.operatorRole,
-              title: `Opening stock set (${godam})`,
-              detail: `${target.brand} ${target.name}: ${qty} pcs @ Rs ${avgCost.toLocaleString()}`,
-              refId: target.id,
-            }),
-            ...s.ownerAlerts,
-          ].slice(0, 60),
-        }));
-        void enqueueSyncMutation(
-          'OPENING_STOCK',
-          `Opening stock ${target.sku} (${godam}): ${qty} pcs`,
-          parsed.data
-        ).then((count) => set({ pendingSyncCount: count }));
-        return {
-          ok: true,
-          message: `Set opening stock for ${target.brand} ${target.name} (${godam}): ${qty} pcs @ Rs ${avgCost.toLocaleString()}`,
-        };
-      },
+        createApprovalRequest: (raw) => {
+          const parsed = CreateApprovalSchema.safeParse(raw);
+          if (!parsed.success) {
+            return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid request' };
+          }
+          const d = parsed.data;
+          const prefixMap: Record<ApprovalItem['type'], string> = {
+            'Price Change': 'PRC',
+            Discount: 'DSC',
+            Expense: 'EXP',
+            'Write-off': 'WRF',
+            Transfer: 'TRF',
+          };
+          const refCode = nextSequentialId(
+            get().approvals.map((a) => a.refCode),
+            prefixMap[d.type],
+            210
+          );
+          const item: ApprovalItem = {
+            id: makeUniqueId('apr'),
+            refCode,
+            type: d.type,
+            title: d.title,
+            numericAmount: Math.round(d.numericAmount),
+            amountLabel: d.amountLabel,
+            targetPartyOrGodam: d.targetPartyOrGodam,
+            reason: d.reason,
+            requestedBy: d.requestedBy,
+            requesterRole: d.requesterRole,
+            requestedAtLabel: 'Just now',
+            createdDate: getKarachiTodayIso(),
+            status: 'pending',
+            productId: d.productId,
+            godam: d.godam,
+            toGodam: d.toGodam,
+            qty: d.qty,
+            previousCost: d.previousCost,
+            previousSellPrice: d.previousSellPrice,
+            requestedCost: d.requestedCost,
+            requestedSellPrice: d.requestedSellPrice,
+            expenseCategory: d.expenseCategory,
+          };
+          set((s) => ({
+            approvals: [item, ...s.approvals],
+            auditLogs: appendAudit('create', 'approval', refCode, `Queued ${refCode}: ${d.title}`),
+          }));
+          void enqueueSyncMutation('CREATE_APPROVAL', `${refCode} · ${item.title}`, {
+            ...parsed.data,
+            id: item.id,
+          }).then((count) => set({ pendingSyncCount: count }));
+          return { ok: true, message: `Submitted ${refCode} for Owner approval.` };
+        },
 
-      addCustomer: (name, city, openingReceivable, phone) => {
-        const cleanName = name.trim();
-        const cleanCity = city.trim() || 'Local';
-        if (cleanName.length < 2) {
-          return { ok: false, error: 'Customer name must be at least 2 characters.' };
-        }
-        const safeOpening = Math.max(0, Number.isFinite(openingReceivable) ? openingReceivable : 0);
-        const newCust: Customer = {
-          id: makeUniqueId('c'),
-          name: cleanName,
-          city: cleanCity,
-          phone: phone?.trim() || undefined,
-          isWalking: false,
-          openingReceivable: safeOpening,
-        };
-        set((s) => ({ customers: [...s.customers, newCust] }));
-        void enqueueSyncMutation('ADD_CUSTOMER', `Add customer ${cleanName}`, {
-          id: newCust.id,
-          name: cleanName,
-          city: cleanCity,
-          phone: phone?.trim() || undefined,
-          openingReceivable: safeOpening,
-        }).then((count) => set({ pendingSyncCount: count }));
-        return { ok: true, message: `Added ledger customer ${cleanName}`, customer: newCust };
-      },
+        decideApproval: (id, decision) => {
+          const s = get();
+          if (!canApproveDevices(s.operatorRole)) return { ok: false, error: ADMIN_ONLY_ERR };
+          const item = s.approvals.find((a) => a.id === id);
+          if (!item) return { ok: false, error: 'Approval item not found' };
+          if (item.status !== 'pending') {
+            return { ok: false, error: `${item.refCode} was already ${item.status}` };
+          }
+          const today = getKarachiTodayIso();
+          let nextProducts = s.products;
+          let nextExpenses = s.expenses;
+          let nextLedger = s.ledgerEntries;
+          if (decision === 'approved') {
+            const applied = applyApprovalMutation(s, item, today);
+            if (!applied.ok) return applied;
+            nextProducts = applied.products;
+            nextExpenses = applied.expenses;
+            nextLedger = applied.ledgerEntries;
+          }
+          set({
+            products: nextProducts,
+            expenses: nextExpenses,
+            ledgerEntries: nextLedger,
+            approvals: s.approvals.map((a) =>
+              a.id === id ? { ...a, status: decision, decidedAt: today } : a
+            ),
+            auditLogs: appendAudit(
+              decision === 'approved' ? 'approve' : 'reject',
+              'approval',
+              item.refCode,
+              `${decision === 'approved' ? 'Approved' : 'Rejected'} ${item.refCode}: ${item.title}`
+            ),
+          });
+          void enqueueSyncMutation(
+            'APPROVAL_DECIDE',
+            `${decision} ${item.refCode}`,
+            { id, decision }
+          ).then((count) => set({ pendingSyncCount: count }));
+          return {
+            ok: true,
+            message: `${decision === 'approved' ? 'Approved' : 'Rejected'} ${item.refCode}.`,
+          };
+        },
 
-      createApprovalRequest: (raw) => {
-        const parsed = CreateApprovalSchema.safeParse(raw);
-        if (!parsed.success) {
-          return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid approval request' };
-        }
-        const d = parsed.data;
-        const prefixMap: Record<ApprovalItem['type'], string> = {
-          'Price Change': 'PRC',
-          Discount: 'DSC',
-          Expense: 'EXP',
-          'Write-off': 'WRF',
-          Transfer: 'TRF',
-        };
-        const count = get().approvals.length + 1;
-        const item: ApprovalItem = {
-          id: makeUniqueId('apr'),
-          refCode: `${prefixMap[d.type]}-${210 + count}`,
-          type: d.type,
-          title: d.title,
-          numericAmount: d.numericAmount,
-          amountLabel: d.amountLabel,
-          targetPartyOrGodam: d.targetPartyOrGodam,
-          reason: d.reason,
-          requestedBy: d.requestedBy,
-          requesterRole: d.requesterRole,
-          requestedAtLabel: 'Just now',
-          createdDate: getKarachiTodayIso(),
-          status: 'pending',
-          productId: d.productId,
-          godam: d.godam,
-          toGodam: d.toGodam,
-          qty: d.qty,
-          previousCost: d.previousCost,
-          previousSellPrice: d.previousSellPrice,
-          requestedCost: d.requestedCost,
-          requestedSellPrice: d.requestedSellPrice,
-          expenseCategory: d.expenseCategory,
-        };
-        set((s) => ({ approvals: [item, ...s.approvals] }));
-        void enqueueSyncMutation('CREATE_APPROVAL', `${item.refCode} · ${item.title}`, {
-          ...parsed.data,
-          id: item.id,
-        }).then((count) => set({ pendingSyncCount: count }));
-        return { ok: true, message: `Queued ${item.refCode} for Admin sign-off` };
-      },
+        undoApprovalDecision: (id) => {
+          const s = get();
+          if (!canApproveDevices(s.operatorRole)) return { ok: false, error: ADMIN_ONLY_ERR };
+          const item = s.approvals.find((a) => a.id === id);
+          if (!item || item.status === 'pending') {
+            return { ok: false, error: 'Nothing to undo for this item' };
+          }
+          const reverted = revertApprovalMutation(s, item);
+          set({
+            products: reverted.products,
+            expenses: reverted.expenses,
+            ledgerEntries: reverted.ledgerEntries,
+            approvals: s.approvals.map((a) =>
+              a.id === id ? { ...a, status: 'pending', decidedAt: undefined } : a
+            ),
+            auditLogs: appendAudit('edit', 'approval', item.refCode, `Reopened ${item.refCode}`),
+          });
+          return { ok: true, message: `Restored ${item.refCode} to pending queue.` };
+        },
 
-      decideApproval: (id, decision) => {
-        const s = get();
-        if (!canApproveDevices(s.operatorRole)) {
-          return { ok: false, error: ADMIN1_EDIT_ONLY_ERR };
-        }
-        const item = s.approvals.find((a) => a.id === id);
-        if (!item) return { ok: false, error: 'Approval item not found' };
-        if (item.status !== 'pending') {
-          return { ok: false, error: `${item.refCode} has already been ${item.status}` };
-        }
+        restoreFromBackup: (payload) => {
+          if (get().operatorRole !== 'admin') return { ok: false, error: ADMIN_ONLY_ERR };
+          set((s) => ({
+            warehouses:
+              payload.warehouses && payload.warehouses.length > 0 ? payload.warehouses : s.warehouses,
+            brands:
+              payload.brands && payload.brands.length > 0
+                ? payload.brands
+                : [...new Set(payload.products.map((p) => p.brand))].sort(),
+            products: payload.products,
+            customers: payload.customers,
+            suppliers: payload.suppliers.length > 0 ? payload.suppliers : s.suppliers,
+            receivingBatches:
+              payload.receivingBatches && payload.receivingBatches.length > 0
+                ? payload.receivingBatches
+                : s.receivingBatches,
+            invoices: payload.invoices,
+            ledgerEntries: payload.ledgerEntries,
+            expenses: payload.expenses,
+            shifts: payload.shifts,
+            openingCash: payload.openingCash ?? s.openingCash,
+            openingBank: payload.openingBank ?? s.openingBank,
+            openingPayable: payload.openingPayable ?? s.openingPayable,
+            startDate: payload.startDate ?? s.startDate,
+            auditLogs: appendAudit(
+              'settings',
+              'settings',
+              'backup',
+              `Restored backup (${payload.invoices.length} bills, ${payload.products.length} SKUs)`
+            ),
+          }));
+          return {
+            ok: true,
+            message: `Restored ${payload.invoices.length} bills and ${payload.products.length} SKUs.`,
+          };
+        },
 
-        const today = getKarachiTodayIso();
-        let nextProducts = s.products;
-        let nextExpenses = s.expenses;
-        let nextLedger = s.ledgerEntries;
-
-        if (decision === 'approved') {
-          const applied = applyApprovalMutation(s, item, today);
-          if (!applied.ok) return applied;
-          nextProducts = applied.products;
-          nextExpenses = applied.expenses;
-          nextLedger = applied.ledgerEntries;
-        }
-
-        set({
-          products: nextProducts,
-          expenses: nextExpenses,
-          ledgerEntries: nextLedger,
-          approvals: s.approvals.map((a) =>
-            a.id === id ? { ...a, status: decision, decidedAt: today } : a
-          ),
-        });
-
-        const nextState = get();
-        void recordRollingSnapshot({
-          reason: `${decision.toUpperCase()} ${item.refCode}`,
-          invoiceCount: nextState.invoices.length,
-          ledgerCount: nextState.ledgerEntries.length,
-          productCount: nextState.products.length,
-          totalValuation: getStockValuation(
-            nextState.products,
-            nextState.warehouses.map((w) => w.id)
-          ).totalAmount,
-        }).then((snap) => set({ lastBackupAt: snap.createdAt }));
-
-        void enqueueSyncMutation(
-          'APPROVAL_DECIDE',
-          `${decision === 'approved' ? 'Approved' : 'Rejected'} ${item.refCode}`,
-          { id, decision }
-        ).then((count) => set({ pendingSyncCount: count }));
-
-        return {
-          ok: true,
-          message:
-            decision === 'approved'
-              ? `Approved ${item.type.toLowerCase()} ${item.refCode} · ${item.amountLabel}`
-              : `Rejected ${item.type.toLowerCase()} ${item.refCode} · ${item.title}`,
-        };
-      },
-
-      undoApprovalDecision: (id) => {
-        const s = get();
-        if (!canApproveDevices(s.operatorRole)) {
-          return { ok: false, error: ADMIN1_EDIT_ONLY_ERR };
-        }
-        const item = s.approvals.find((a) => a.id === id);
-        if (!item || item.status === 'pending') {
-          return { ok: false, error: 'Nothing to undo for this request' };
-        }
-
-        const reverted = revertApprovalMutation(s, item);
-        set({
-          products: reverted.products,
-          expenses: reverted.expenses,
-          ledgerEntries: reverted.ledgerEntries,
-          approvals: s.approvals.map((a) =>
-            a.id === id ? { ...a, status: 'pending', decidedAt: undefined } : a
-          ),
-        });
-
-        return { ok: true, message: `Restored ${item.refCode} back to pending queue` };
-      },
-
-      restoreFromBackup: (payload) => {
-        if (!canEditRecords(get().operatorRole)) {
-          return { ok: false, error: ADMIN1_EDIT_ONLY_ERR };
-        }
-        set((s) => ({
-          warehouses:
-            payload.warehouses && payload.warehouses.length > 0 ? payload.warehouses : s.warehouses,
-          brands:
-            payload.brands && payload.brands.length > 0
-              ? payload.brands
-              : [...new Set(payload.products.map((p) => p.brand))].sort(),
-          products: payload.products,
-          customers: payload.customers,
-          suppliers: payload.suppliers.length > 0 ? payload.suppliers : s.suppliers,
-          receivingBatches:
-            payload.receivingBatches && payload.receivingBatches.length > 0
-              ? payload.receivingBatches
+        hydrateFromCloud: (snapshot) => {
+          if (get().pendingSyncCount > 0) return;
+          set((s) => ({
+            warehouses:
+              snapshot.warehouses && snapshot.warehouses.length > 0
+                ? snapshot.warehouses
+                : s.warehouses,
+            brands:
+              snapshot.brands && snapshot.brands.length > 0
+                ? snapshot.brands
+                : snapshot.products && snapshot.products.length > 0
+                  ? [...new Set(snapshot.products.map((p) => p.brand))].sort()
+                  : s.brands,
+            brandConfigs:
+              snapshot.brandConfigs && Object.keys(snapshot.brandConfigs).length > 0
+                ? snapshot.brandConfigs
+                : s.brandConfigs,
+            registeredDevices: Array.isArray(snapshot.registeredDevices)
+              ? snapshot.registeredDevices
+              : s.registeredDevices,
+            profileVisibility: snapshot.profileVisibility ?? s.profileVisibility,
+            products:
+              snapshot.products && snapshot.products.length > 0 ? snapshot.products : s.products,
+            customers: Array.isArray(snapshot.customers) ? snapshot.customers : s.customers,
+            suppliers: Array.isArray(snapshot.suppliers) ? snapshot.suppliers : s.suppliers,
+            receivingBatches: Array.isArray(snapshot.receivingBatches)
+              ? snapshot.receivingBatches
               : s.receivingBatches,
-          invoices: payload.invoices,
-          ledgerEntries: payload.ledgerEntries,
-          expenses: payload.expenses,
-          shifts: payload.shifts,
-          openingCash: payload.openingCash ?? s.openingCash,
-          openingBank: payload.openingBank ?? s.openingBank,
-          openingPayable: payload.openingPayable ?? s.openingPayable,
-          startDate: payload.startDate ?? s.startDate,
-        }));
-        return {
-          ok: true,
-          message: `Restored ${payload.invoices.length} invoices and ${payload.products.length} SKUs from backup`,
-        };
-      },
+            stockTransfers: Array.isArray(snapshot.stockTransfers)
+              ? snapshot.stockTransfers
+              : s.stockTransfers,
+            bankAccounts:
+              Array.isArray(snapshot.bankAccounts) && snapshot.bankAccounts.length > 0
+                ? snapshot.bankAccounts
+                : s.bankAccounts,
+            shopSettings: snapshot.shopSettings ?? s.shopSettings,
+            auditLogs: Array.isArray(snapshot.auditLogs) ? snapshot.auditLogs : s.auditLogs,
+            invoices: Array.isArray(snapshot.invoices) ? snapshot.invoices : s.invoices,
+            ledgerEntries: Array.isArray(snapshot.ledgerEntries)
+              ? snapshot.ledgerEntries
+              : s.ledgerEntries,
+            expenses: Array.isArray(snapshot.expenses) ? snapshot.expenses : s.expenses,
+            shifts: Array.isArray(snapshot.shifts) ? snapshot.shifts : s.shifts,
+            approvals: Array.isArray(snapshot.approvals) ? snapshot.approvals : s.approvals,
+            ownerAlerts: Array.isArray(snapshot.ownerAlerts) ? snapshot.ownerAlerts : s.ownerAlerts,
+            openingCash: snapshot.openingCash ?? s.openingCash,
+            openingBank: snapshot.openingBank ?? s.openingBank,
+            openingPayable: snapshot.openingPayable ?? s.openingPayable,
+            startDate: snapshot.startDate ?? s.startDate,
+          }));
+        },
 
-      hydrateFromCloud: (snapshot) => {
-        if (get().pendingSyncCount > 0) return;
-        set((s) => ({
-          warehouses:
-            snapshot.warehouses && snapshot.warehouses.length > 0
-              ? snapshot.warehouses
-              : s.warehouses,
-          brands:
-            snapshot.brands && snapshot.brands.length > 0
-              ? snapshot.brands
-              : snapshot.products && snapshot.products.length > 0
-                ? [...new Set(snapshot.products.map((p) => p.brand))].sort()
-                : s.brands,
-          brandConfigs:
-            snapshot.brandConfigs && Object.keys(snapshot.brandConfigs).length > 0
-              ? snapshot.brandConfigs
-              : s.brandConfigs,
-          registeredDevices: Array.isArray(snapshot.registeredDevices)
-            ? snapshot.registeredDevices
-            : s.registeredDevices,
-          profileVisibility: snapshot.profileVisibility ?? s.profileVisibility,
-          products: snapshot.products && snapshot.products.length > 0 ? snapshot.products : s.products,
-          customers: Array.isArray(snapshot.customers) ? snapshot.customers : s.customers,
-          suppliers: Array.isArray(snapshot.suppliers) ? snapshot.suppliers : s.suppliers,
-          receivingBatches: Array.isArray(snapshot.receivingBatches)
-            ? snapshot.receivingBatches
-            : s.receivingBatches,
-          invoices: Array.isArray(snapshot.invoices) ? snapshot.invoices : s.invoices,
-          ledgerEntries: Array.isArray(snapshot.ledgerEntries)
-            ? snapshot.ledgerEntries
-            : s.ledgerEntries,
-          expenses: Array.isArray(snapshot.expenses) ? snapshot.expenses : s.expenses,
-          shifts: Array.isArray(snapshot.shifts) ? snapshot.shifts : s.shifts,
-          approvals: Array.isArray(snapshot.approvals) ? snapshot.approvals : s.approvals,
-          ownerAlerts: Array.isArray(snapshot.ownerAlerts) ? snapshot.ownerAlerts : s.ownerAlerts,
-          openingCash: snapshot.openingCash ?? s.openingCash,
-          openingBank: snapshot.openingBank ?? s.openingBank,
-          openingPayable: snapshot.openingPayable ?? s.openingPayable,
-          startDate: snapshot.startDate ?? s.startDate,
-        }));
-      },
-
-      resetDemoData: () => {
-        if (!canEditRecords(get().operatorRole)) return;
-        set({
-          warehouses: INITIAL_WAREHOUSES,
-          brands: INITIAL_BRANDS,
-          brandConfigs: INITIAL_BRAND_CONFIGS,
-          products: INITIAL_PRODUCTS,
-          customers: INITIAL_CUSTOMERS,
-          suppliers: INITIAL_SUPPLIERS,
-          receivingBatches: INITIAL_RECEIVING_BATCHES,
-          shifts: INITIAL_SHIFTS,
-          invoices: INITIAL_INVOICES,
-          ledgerEntries: INITIAL_LEDGER_ENTRIES,
-          expenses: INITIAL_EXPENSES,
-          approvals: INITIAL_APPROVALS,
-          registeredDevices: INITIAL_DEVICES,
-          profileVisibility: DEFAULT_PROFILE_VISIBILITY,
-          openingCash: 185000,
-          openingBank: 420000,
-          openingPayable: 115000,
-          startDate: '2026-11-01',
-          ownerAlerts: [],
-        });
-      },
-    }),
+        resetDemoData: () => {
+          if (get().operatorRole !== 'admin') return;
+          set({
+            warehouses: INITIAL_WAREHOUSES,
+            brands: INITIAL_BRANDS,
+            brandConfigs: INITIAL_BRAND_CONFIGS,
+            products: INITIAL_PRODUCTS,
+            customers: INITIAL_CUSTOMERS,
+            suppliers: INITIAL_SUPPLIERS,
+            receivingBatches: INITIAL_RECEIVING_BATCHES,
+            stockTransfers: INITIAL_STOCK_TRANSFERS,
+            bankAccounts: INITIAL_BANK_ACCOUNTS,
+            shopSettings: INITIAL_SHOP_SETTINGS,
+            auditLogs: INITIAL_AUDIT_LOGS,
+            shifts: INITIAL_SHIFTS,
+            invoices: INITIAL_INVOICES,
+            ledgerEntries: INITIAL_LEDGER_ENTRIES,
+            expenses: INITIAL_EXPENSES,
+            approvals: INITIAL_APPROVALS,
+            registeredDevices: INITIAL_DEVICES,
+            profileVisibility: DEFAULT_PROFILE_VISIBILITY,
+            openingCash: 185000,
+            openingBank: 420000,
+            openingPayable: 115000,
+            startDate: '2026-11-01',
+            ownerAlerts: [],
+          });
+        },
+      };
+    },
     {
       name: ERP_VAULT_STORAGE_KEY,
-      version: 6,
+      version: 7,
       migrate: (persisted) => {
         const state = persisted as Record<string, unknown> | null;
         if (!state || typeof state !== 'object') return persisted;
+        const normalizedRole = normalizeOperatorRole(state.operatorRole);
         return {
           ...state,
-          operatorRole: normalizeOperatorRole(state.operatorRole),
-          approvals: [],
+          operatorRole: normalizedRole,
+          operatorName: (state.operatorName as string) || ROLE_LABELS[normalizedRole],
+          counterPrivacyHidden:
+            typeof state.counterPrivacyHidden === 'boolean' ? state.counterPrivacyHidden : true,
+          bankAccounts:
+            Array.isArray(state.bankAccounts) && state.bankAccounts.length > 0
+              ? state.bankAccounts
+              : INITIAL_BANK_ACCOUNTS,
+          shopSettings: state.shopSettings ?? INITIAL_SHOP_SETTINGS,
+          stockTransfers: Array.isArray(state.stockTransfers) ? state.stockTransfers : [],
+          auditLogs: Array.isArray(state.auditLogs) ? state.auditLogs : INITIAL_AUDIT_LOGS,
           brandConfigs: state.brandConfigs ?? INITIAL_BRAND_CONFIGS,
           registeredDevices: state.registeredDevices ?? INITIAL_DEVICES,
           profileVisibility: state.profileVisibility ?? DEFAULT_PROFILE_VISIBILITY,
-          localProfilePassHashes: state.localProfilePassHashes ?? {
-            admin_1: '',
-            admin_2: '',
+          localProfilePassHashes: {
+            admin: '',
             accountant: '',
+            counter: '',
           },
-          authenticatedLocally: state.authenticatedLocally ?? false,
+          authenticatedLocally: Boolean(state.authenticatedLocally),
         };
       },
       storage: createJSONStorage(() => zustandIdbStorage),

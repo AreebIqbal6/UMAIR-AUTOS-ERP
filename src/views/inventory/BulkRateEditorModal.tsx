@@ -132,7 +132,7 @@ export const BulkRateEditorModal: React.FC<BulkRateEditorModalProps> = ({
             </h2>
             <p className="text-[11.5px] text-[var(--text-muted)] m-0">
               {!canEdit
-                ? 'Only ADMIN 1 (Main) can edit bulk rates.'
+                ? 'Only Owner / Admin can edit bulk rates.'
                 : 'Filter by brand and Tab through rows to update placeholder rates quickly.'}
             </p>
           </div>
@@ -206,7 +206,7 @@ export const BulkRateEditorModal: React.FC<BulkRateEditorModalProps> = ({
 
         {!canEdit && (
           <div className="px-3 py-2 rounded-xl bg-[var(--accent-amber)]/10 border border-[var(--accent-amber)]/30 text-[11.5px] text-[var(--text-primary)]">
-            Only ADMIN 1 (Main) can save bulk rate changes.
+            Only Owner / Admin can save bulk rate changes.
           </div>
         )}
 
@@ -282,7 +282,7 @@ export const BulkRateEditorModal: React.FC<BulkRateEditorModalProps> = ({
               <Check size={13} weight="bold" />
               <span>
                 {!canEdit
-                  ? 'ADMIN 1 Required'
+                  ? 'Owner Required'
                   : `Save ${dirtyUpdates.length} Rate(s)`}
               </span>
             </button>

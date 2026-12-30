@@ -1,112 +1,147 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
-import { Eye, EyeSlash } from '@phosphor-icons/react';
+import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Toaster, toast } from 'sonner';
 import { useErpStore } from './store/useErpStore';
-import { getTotalStock } from './engine/inventory';
-import { computeCustomerBalance } from './engine/ledger';
-import { fetchApiHealth, fetchAuthSession, fetchCloudBootstrap } from './lib/apiClient';
+import { fetchApiHealth, fetchAuthSession, fetchCloudBootstrap, resolveApiUrl } from './lib/apiClient';
 import { sweepUnbackedInvoices, type FullErpBackupPayload } from './utils/autoBackup';
 import { subscribeCrossTabSecurity } from './utils/authSecurity';
 import {
-  canSeeModule,
+  defaultHomeForRole,
+  isRouteAllowedForRole,
   normalizeOperatorRole,
-  OPERATOR_ROLES,
-  OperatorRole,
-  PROFILE_CLOUD_EMAILS,
-  ROLE_LABELS,
 } from './schemas/erpSchemas';
 import { registerSyncFlushListener } from './utils/safeSync';
-import { MainNavId, TopNav } from './components/TopNav';
-import { FloatingDock } from './components/FloatingDock';
-import { MobileBottomNav } from './components/MobileBottomNav';
+import { AppSidebar } from './components/AppSidebar';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { VersionGate } from './components/VersionGate';
-import { PageHeader } from './components/PageHeader';
-import { AppModals, ModalType } from './components/AppModals';
-import { QuickCreateModals, QuickCreateType } from './components/QuickCreateModals';
-import { AuthModal } from './components/AuthModal';
-import { isEditableTarget } from './utils/keyboard';
+import { LoginView } from './views/LoginView';
 
-const DashboardView = lazy(() =>
-  import('./views/DashboardView').then((m) => ({ default: m.DashboardView }))
+const NewBillView = lazy(() =>
+  import('./views/counter/NewBillView').then((m) => ({ default: m.NewBillView }))
 );
-const ApprovalsView = lazy(() =>
-  import('./views/ApprovalsView').then((m) => ({ default: m.ApprovalsView }))
+const RecentBillsView = lazy(() =>
+  import('./views/counter/RecentBillsView').then((m) => ({ default: m.RecentBillsView }))
 );
-const InventoryView = lazy(() =>
-  import('./views/InventoryView').then((m) => ({ default: m.InventoryView }))
+const StockLookupView = lazy(() =>
+  import('./views/counter/StockLookupView').then((m) => ({ default: m.StockLookupView }))
 );
-const InvoiceView = lazy(() =>
-  import('./views/InvoiceView').then((m) => ({ default: m.InvoiceView }))
+const CashDrawerView = lazy(() =>
+  import('./views/counter/CashDrawerView').then((m) => ({ default: m.CashDrawerView }))
 );
-const LedgerView = lazy(() =>
-  import('./views/LedgerView').then((m) => ({ default: m.LedgerView }))
+const CustomerKhataView = lazy(() =>
+  import('./views/accountant/CustomerKhataView').then((m) => ({ default: m.CustomerKhataView }))
 );
-const CashExpenseView = lazy(() =>
-  import('./views/CashExpenseView').then((m) => ({ default: m.CashExpenseView }))
+const SupplierKhataView = lazy(() =>
+  import('./views/accountant/SupplierKhataView').then((m) => ({ default: m.SupplierKhataView }))
 );
-const ReportingView = lazy(() =>
-  import('./views/ReportingView').then((m) => ({ default: m.ReportingView }))
+const ExpensesCashBankView = lazy(() =>
+  import('./views/accountant/ExpensesCashBankView').then((m) => ({
+    default: m.ExpensesCashBankView,
+  }))
 );
-const SetupOpeningView = lazy(() =>
-  import('./views/SetupOpeningView').then((m) => ({ default: m.SetupOpeningView }))
+const ReportsExportsView = lazy(() =>
+  import('./views/accountant/ReportsExportsView').then((m) => ({ default: m.ReportsExportsView }))
+);
+const AdminOverviewView = lazy(() =>
+  import('./views/admin/AdminOverviewView').then((m) => ({ default: m.AdminOverviewView }))
+);
+const AdminInventoryView = lazy(() =>
+  import('./views/admin/AdminInventoryView').then((m) => ({ default: m.AdminInventoryView }))
+);
+const AdminAuditView = lazy(() =>
+  import('./views/admin/AdminAuditView').then((m) => ({ default: m.AdminAuditView }))
+);
+const AdminSettingsView = lazy(() =>
+  import('./views/admin/AdminSettingsView').then((m) => ({ default: m.AdminSettingsView }))
 );
 const NotFoundView = lazy(() =>
   import('./views/NotFoundView').then((m) => ({ default: m.NotFoundView }))
 );
 
-const NAV_PATHS: Record<MainNavId, string> = {
-  dashboard: '/',
-  approvals: '/approvals',
-  invoices: '/invoices',
-  stock: '/stock',
-  ledgers: '/ledgers',
-  cash: '/cash',
-  reporting: '/reporting',
-  setup: '/setup',
+const ROUTE_TITLES: Record<string, string> = {
+  '/login': 'Sign In',
+  '/': 'New Bill',
+  '/bills': 'Recent Bills',
+  '/stock': 'Stock & Rates',
+  '/cash': 'Daily Cash Drawer',
+  '/accountant': 'Customer Khata',
+  '/accountant/customers': 'Customer Khata & Aging',
+  '/accountant/suppliers': 'Supplier Khata',
+  '/accountant/expenses': 'Expenses & Cash/Bank',
+  '/accountant/reports': 'Reports & Exports',
+  '/admin': 'Executive Overview',
+  '/admin/inventory': 'Inventory & Batches',
+  '/admin/audit': 'Approvals & Audit Log',
+  '/admin/settings': 'Shop Settings',
 };
 
-function resolveNavFromPath(pathname: string): MainNavId | '404' {
-  const clean = pathname.replace(/\/+$/, '') || '/';
-  const entry = (Object.entries(NAV_PATHS) as [MainNavId, string][]).find(([, p]) => p === clean);
-  return entry ? entry[0] : '404';
-}
+const KNOWN_ROUTES = new Set(Object.keys(ROUTE_TITLES));
+
+const ModuleSkeleton = () => (
+  <div className="space-y-4 animate-pulse" aria-busy="true" aria-label="Loading screen">
+    <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      {[0, 1, 2, 3].map((i) => (
+        <div key={i} className="h-24 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)]" />
+      ))}
+    </div>
+    <div className="h-72 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)]" />
+  </div>
+);
 
 export function App() {
   const {
-    warehouses,
-    products,
-    customers,
-    ledgerEntries,
-    registeredDevices,
-    currentDeviceId,
     operatorRole,
-    profileVisibility,
+    operatorName,
+    shopSettings,
+    approvals,
     authenticatedLocally,
-    authenticateLocalProfile,
+    counterPrivacyHidden,
+    setCounterPrivacyHidden,
+    signOutLocalProfile,
     ensureCurrentDeviceRegistered,
-    requestNewDeviceAccess,
-    decideDeviceAccess,
-    deleteDevice,
     hydrateFromCloud,
     refreshSyncCount,
     runSyncFlush,
   } = useErpStore();
+
   const queryClient = useQueryClient();
-  const [authModalOpen, setAuthModalOpen] = useState(false);
-  const [gateRole, setGateRole] = useState<OperatorRole>('admin_1');
-  const [gatePassword, setGatePassword] = useState('');
-  const [showGatePassword, setShowGatePassword] = useState(false);
-  const [gateBusy, setGateBusy] = useState(false);
-  const [reqDevName, setReqDevName] = useState(() => useErpStore.getState().deviceName);
-  const [reqOpName, setReqOpName] = useState('');
-  const [reqDevRole, setReqDevRole] = useState<OperatorRole>('admin_2');
-  const [dismissedPendingIds, setDismissedPendingIds] = useState<string[]>([]);
+  const [pathname, setPathname] = useState<string>(
+    () => window.location.pathname.replace(/\/+$/, '') || '/'
+  );
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
+    try {
+      return localStorage.getItem('cadra_radiator_theme') === 'dark' ? 'dark' : 'light';
+    } catch {
+      return 'light';
+    }
+  });
 
   useEffect(() => {
     ensureCurrentDeviceRegistered();
   }, [ensureCurrentDeviceRegistered]);
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    try {
+      localStorage.setItem('cadra_radiator_theme', theme);
+    } catch {
+      // ignore
+    }
+  }, [theme]);
+
+  const navigate = useCallback((nextPath: string, replace = false) => {
+    const clean = nextPath.replace(/\/+$/, '') || '/';
+    if (replace) window.history.replaceState({}, '', clean);
+    else if (window.location.pathname !== clean) window.history.pushState({}, '', clean);
+    setPathname(clean);
+  }, []);
+
+  useEffect(() => {
+    const onPop = () => setPathname(window.location.pathname.replace(/\/+$/, '') || '/');
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
 
   const { data: apiHealth, isLoading: healthLoading } = useQuery({
     queryKey: ['api-health'],
@@ -127,6 +162,8 @@ export function App() {
     staleTime: 30_000,
   });
 
+  const isSignedIn = isCloudMode ? Boolean(authSession?.email) : authenticatedLocally;
+
   const { data: cloudSnapshot } = useQuery({
     queryKey: ['cloud-bootstrap'],
     queryFn: fetchCloudBootstrap,
@@ -142,42 +179,16 @@ export function App() {
     }
   }, [cloudSnapshot, hydrateFromCloud]);
 
-  // Live 12s poll for device registration/approvals across terminals
-  const { data: liveDevices } = useQuery({
-    queryKey: ['live-devices'],
-    queryFn: async () => {
-      const res = await fetch('/api/erp/devices', { cache: 'no-store', credentials: 'include' });
-      if (!res.ok) return null;
-      const json = (await res.json()) as {
-        ok?: boolean;
-        devices?: import('./schemas/erpSchemas').RegisteredDevice[];
-      };
-      return json.ok && Array.isArray(json.devices) ? json.devices : null;
-    },
-    enabled: isCloudMode && Boolean(authSession?.email),
-    refetchInterval: 12_000,
-    refetchIntervalInBackground: false,
-  });
-
   useEffect(() => {
-    if (liveDevices && useErpStore.getState().pendingSyncCount === 0) {
-      useErpStore.setState({ registeredDevices: liveDevices });
-    }
-  }, [liveDevices]);
-
-  // Enforce server-authenticated role when signed into Neon Auth so UI cannot self-escalate
-  useEffect(() => {
-    const r = authSession?.role;
-    if (r) {
-      useErpStore.setState({ operatorRole: normalizeOperatorRole(r) });
+    if (authSession?.role) {
+      useErpStore.setState({ operatorRole: normalizeOperatorRole(authSession.role) });
     }
   }, [authSession?.role]);
 
   useEffect(() => {
     return subscribeCrossTabSecurity({
-      onRoleChanged: (role, fromDevice) => {
+      onRoleChanged: (role) => {
         useErpStore.setState({ operatorRole: role });
-        toast(`Role synced to ${role.replace('_', ' ')} (${fromDevice})`);
       },
       onSessionRevoked: (reason) => {
         void refetchAuthSession();
@@ -186,751 +197,168 @@ export function App() {
       },
     });
   }, [queryClient, refetchAuthSession]);
-  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
-    try {
-      const saved = localStorage.getItem('cadra_radiator_theme');
-      return saved === 'dark' ? 'dark' : 'light';
-    } catch {
-      return 'light';
-    }
-  });
-
-  const [routeState, setRouteState] = useState<MainNavId | '404'>(() =>
-    resolveNavFromPath(window.location.pathname)
-  );
-  const [stockInitialTab, setStockInitialTab] = useState<'stock' | 'godams' | 'intake' | 'new-sku'>(
-    'stock'
-  );
-  const [modal, setModal] = useState<ModalType>(null);
-  const [quickCreateModal, setQuickCreateModal] = useState<QuickCreateType>(null);
-  const [invoiceInitialTab, setInvoiceInitialTab] = useState<'desk' | 'builder' | 'aging'>('desk');
-  const [selectedInvoiceDeepLink, setSelectedInvoiceDeepLink] = useState<string | undefined>(undefined);
-  const [invoiceKeyCounter, setInvoiceKeyCounter] = useState(0);
-  const [selectedLedgerPartyId, setSelectedLedgerPartyId] = useState<string>('ALL');
-  const [ledgerKeyCounter, setLedgerKeyCounter] = useState(0);
-  const [transferProductId, setTransferProductId] = useState<string | undefined>(undefined);
-
-  useEffect(() => {
-    document.documentElement.setAttribute('data-theme', theme);
-    try {
-      localStorage.setItem('cadra_radiator_theme', theme);
-    } catch {
-      // ignore storage failure
-    }
-  }, [theme]);
-
-  useEffect(() => {
-    const onPop = () => setRouteState(resolveNavFromPath(window.location.pathname));
-    window.addEventListener('popstate', onPop);
-    return () => window.removeEventListener('popstate', onPop);
-  }, []);
 
   useEffect(() => {
     registerSyncFlushListener((res) => {
       useErpStore.setState({ pendingSyncCount: res.remaining });
-      if (res.flushed > 0) {
-        void queryClient.invalidateQueries({ queryKey: ['cloud-bootstrap'] });
-      }
+      if (res.flushed > 0) void queryClient.invalidateQueries({ queryKey: ['cloud-bootstrap'] });
     });
     return () => registerSyncFlushListener(null);
   }, [queryClient]);
 
   useEffect(() => {
     void refreshSyncCount();
-    const handleAutoSync = () => {
+    const sync = () => {
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
-      const latestInvoices = useErpStore.getState().invoices;
-      void sweepUnbackedInvoices(latestInvoices);
+      void sweepUnbackedInvoices(useErpStore.getState().invoices);
       if (typeof navigator === 'undefined' || navigator.onLine) {
         void runSyncFlush().then((res) => {
-          if (res.flushed > 0) {
-            void queryClient.invalidateQueries({ queryKey: ['cloud-bootstrap'] });
-          }
+          if (res.flushed > 0) void queryClient.invalidateQueries({ queryKey: ['cloud-bootstrap'] });
         });
       }
     };
-    handleAutoSync();
-    const handleVisibility = () => {
-      if (document.visibilityState === 'visible') handleAutoSync();
-    };
-    window.addEventListener('online', handleAutoSync);
-    document.addEventListener('visibilitychange', handleVisibility);
-    const interval = window.setInterval(handleAutoSync, 60_000);
+    sync();
+    window.addEventListener('online', sync);
+    const interval = window.setInterval(sync, 60_000);
     return () => {
-      window.removeEventListener('online', handleAutoSync);
-      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('online', sync);
       window.clearInterval(interval);
     };
   }, [queryClient, refreshSyncCount, runSyncFlush]);
 
+  const effectivePath = (() => {
+    if (healthLoading || (isCloudMode && sessionLoading)) return pathname;
+    if (!isSignedIn) return '/login';
+    if (pathname === '/login') return defaultHomeForRole(operatorRole);
+    if (pathname === '/accountant') return '/accountant/customers';
+    if (KNOWN_ROUTES.has(pathname) && !isRouteAllowedForRole(operatorRole, pathname)) {
+      return defaultHomeForRole(operatorRole);
+    }
+    return pathname;
+  })();
+
+  // Unique <title> per route
   useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        setModal((m) => (m === 'search' ? null : 'search'));
-        return;
-      }
+    const label = !isSignedIn ? 'Sign In' : (ROUTE_TITLES[effectivePath] ?? 'Page Not Found');
+    document.title = `${label} — ${shopSettings.shopName}`;
+  }, [isSignedIn, effectivePath, shopSettings.shopName]);
 
-      if (e.altKey && !e.ctrlKey && !e.metaKey) {
-        const navByDigit: Record<string, MainNavId> = {
-          '1': 'dashboard',
-          '2': 'approvals',
-          '3': 'invoices',
-          '4': 'stock',
-          '5': 'ledgers',
-          '6': 'cash',
-          '7': 'reporting',
-          '8': 'setup',
-        };
-        if (navByDigit[e.key]) {
-          e.preventDefault();
-          const target = navByDigit[e.key];
-          if (target === 'invoices') {
-            setInvoiceInitialTab('desk');
-            setSelectedInvoiceDeepLink(undefined);
-            setInvoiceKeyCounter((c) => c + 1);
-          }
-          setRouteState(target);
-          const p = NAV_PATHS[target];
-          if (window.location.pathname !== p) window.history.pushState({}, '', p);
-          return;
-        }
-        const altKey = e.key.toLowerCase();
-        if (altKey === 'n') {
-          e.preventDefault();
-          setInvoiceInitialTab('builder');
-          setSelectedInvoiceDeepLink(undefined);
-          setInvoiceKeyCounter((c) => c + 1);
-          setRouteState('invoices');
-          if (window.location.pathname !== '/invoices') window.history.pushState({}, '', '/invoices');
-          return;
-        }
-        if (altKey === 't') {
-          e.preventDefault();
-          setTransferProductId(undefined);
-          setModal('transfer');
-          return;
-        }
-      }
-
-      if (isEditableTarget(e.target) || modal) return;
-
-      if (e.key.toLowerCase() === 'b' && !e.altKey && !e.ctrlKey && !e.metaKey) {
-        e.preventDefault();
-        setModal('brand-codes');
-      } else if (e.key === '/' && routeState !== 'stock' && routeState !== 'invoices') {
-        e.preventDefault();
-        e.stopPropagation();
-        window.setTimeout(() => setModal('search'), 0);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [modal, routeState]);
-
-  const navigate = useCallback(
-    (nav: MainNavId, stockTab: 'stock' | 'godams' | 'intake' | 'new-sku' = 'stock') => {
-      if (nav === 'stock') setStockInitialTab(stockTab);
-      setRouteState(nav);
-      const targetPath = NAV_PATHS[nav];
-      if (window.location.pathname !== targetPath) {
-        window.history.pushState({}, '', targetPath);
-      }
-    },
-    []
-  );
+  // Keep browser address bar synced with derived route guard (no synchronous setState)
+  useEffect(() => {
+    if (healthLoading || (isCloudMode && sessionLoading)) return;
+    if (window.location.pathname !== effectivePath) {
+      window.history.replaceState({}, '', effectivePath);
+    }
+  }, [healthLoading, isCloudMode, sessionLoading, effectivePath]);
 
   const showToast = useCallback((msg: string) => {
     toast(msg);
   }, []);
 
-  const lowStockCount = useMemo(
-    () => products.filter((p) => getTotalStock(p) <= p.reorderPoint).length,
-    [products]
-  );
-
-  const totalUnits = useMemo(
-    () => products.reduce((s, p) => s + getTotalStock(p), 0),
-    [products]
-  );
-
-  const openReceivablesCount = useMemo(
-    () =>
-      customers.filter((c) => computeCustomerBalance(c, ledgerEntries).netReceivable > 0).length,
-    [customers, ledgerEntries]
-  );
-
-  const pendingApprovalsCount = useMemo(
-    () => registeredDevices.filter((d) => d.status === 'pending').length,
-    [registeredDevices]
-  );
-
-  const currentDevice = useMemo(
-    () => registeredDevices.find((d) => d.id === currentDeviceId),
-    [registeredDevices, currentDeviceId]
-  );
-
-  const openInvoiceBuilder = useCallback(() => {
-    setInvoiceInitialTab('builder');
-    setSelectedInvoiceDeepLink(undefined);
-    setInvoiceKeyCounter((c) => c + 1);
-    navigate('invoices');
-  }, [navigate]);
-
-  const openInvoiceAging = useCallback(() => {
-    setInvoiceInitialTab('aging');
-    setSelectedInvoiceDeepLink(undefined);
-    setInvoiceKeyCounter((c) => c + 1);
-    navigate('invoices');
-  }, [navigate]);
-
-  const openReceiveBatch = useCallback(() => {
-    navigate('stock', 'intake');
-  }, [navigate]);
-
-  const openInvoiceById = useCallback(
-    (id: string) => {
-      setInvoiceInitialTab('desk');
-      setSelectedInvoiceDeepLink(id);
-      setInvoiceKeyCounter((c) => c + 1);
-      navigate('invoices');
-    },
-    [navigate]
-  );
-
-  const openPartyLedger = useCallback(
-    (partyId: string) => {
-      setSelectedLedgerPartyId(partyId);
-      setLedgerKeyCounter((c) => c + 1);
-      navigate('ledgers');
-    },
-    [navigate]
-  );
-
-  const openTransferModal = useCallback((productId?: string) => {
-    setTransferProductId(productId);
-    setModal('transfer');
-  }, []);
-
-  const activeNav: MainNavId = routeState === '404' ? 'dashboard' : routeState;
-
-  const headerMap: Record<MainNavId, { breadcrumbs: string[]; title: string }> = {
-    dashboard: { breadcrumbs: ['Umair Autos', 'Home'], title: 'Shop Overview' },
-    approvals: { breadcrumbs: ['Umair Autos', 'ADMIN 1 Security', 'Devices'], title: 'Device Approvals & Access' },
-    invoices: { breadcrumbs: ['Umair Autos', 'Counter Billing', 'Bills'], title: 'Bills & Invoices' },
-    stock: { breadcrumbs: ['Umair Autos', 'Karachi Inventory', 'All Godowns'], title: 'Stock & Godowns' },
-    ledgers: { breadcrumbs: ['Umair Autos', 'Cash Flow & Accounts', 'Ledger'], title: 'Ledger, Cash Flow & Bank' },
-    cash: { breadcrumbs: ['Umair Autos', 'Physical Drawer', 'Cash'], title: 'Cash Drawer & Expenses' },
-    reporting: { breadcrumbs: ['Umair Autos', 'Profit & Loss', 'Reports'], title: 'Profit & Sales Reports' },
-    setup: { breadcrumbs: ['Umair Autos', 'Shop Settings', 'Opening Setup'], title: 'Shop Setup & Backups' },
-  };
-
-  useEffect(() => {
-    window.scrollTo({ top: 0, behavior: 'instant' });
-  }, [routeState]);
-
-  useEffect(() => {
-    const pageTitle =
-      routeState === '404'
-        ? 'Page Not Found — Umair Autos ERP (Karachi)'
-        : `${headerMap[routeState].title} — Umair Autos ERP (Karachi)`;
-    document.title = pageTitle;
-    const descEl = document.querySelector('meta[name="description"]');
-    if (descEl) {
-      descEl.setAttribute(
-        'content',
-        routeState === '404'
-          ? 'Requested module not found in Umair Autos Wholesale Radiator Dealer ERP (Karachi).'
-          : `${headerMap[routeState].title} for Umair Autos — Madina Plaza, M.A. Jinnah Road, Karachi (A Maxim Thermal Enterprise).`
-      );
+  const handleSignOut = async () => {
+    if (isCloudMode) {
+      try {
+        await fetch(resolveApiUrl('/api/auth/sign-out'), { method: 'POST', credentials: 'include' });
+      } catch {
+        // continue local clear
+      }
+      await refetchAuthSession();
     }
-  });
-
-  const showLegacyPageHeader = !['dashboard', 'approvals', 'invoices'].includes(activeNav);
-
-  const mobileSecondaryItems: { id: MainNavId; label: string; badge?: number }[] = (
-    [
-      { id: 'dashboard' as const, label: 'Home' },
-      { id: 'invoices' as const, label: 'Bills' },
-      { id: 'stock' as const, label: 'Stock', badge: lowStockCount },
-      { id: 'ledgers' as const, label: 'Ledger', badge: openReceivablesCount },
-      { id: 'cash' as const, label: 'Cash' },
-      { id: 'approvals' as const, label: 'Approvals', badge: pendingApprovalsCount },
-      { id: 'reporting' as const, label: 'Reports' },
-      { id: 'setup' as const, label: 'Setup' },
-    ] satisfies { id: MainNavId; label: string; badge?: number }[]
-  ).filter((m) => canSeeModule(operatorRole, m.id, profileVisibility));
+    signOutLocalProfile();
+    navigate('/login', true);
+  };
 
   if (healthLoading || (isCloudMode && sessionLoading)) {
     return (
-      <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] flex items-center justify-center p-4">
-        <div className="cadra-card p-6 text-center space-y-2 max-w-sm w-full">
-          <img
-            src="/brand/umair-autos-logo.png"
-            alt="Umair Autos"
-            width={200}
-            height={32}
-            className="h-8 w-auto mx-auto object-contain"
-          />
-          <p className="text-[12.5px] text-[var(--text-muted)] m-0 pt-2">
-            Connecting to Umair Autos Cloud Counter...
-          </p>
-        </div>
+      <div className="min-h-screen flex items-center justify-center bg-[var(--bg-canvas)] text-[var(--text-muted)] text-[13px]">
+        Loading {shopSettings.shopName}...
       </div>
     );
   }
 
-  const isSignedIn = isCloudMode ? Boolean(authSession?.email) : authenticatedLocally;
-  if (!isSignedIn) {
+  if (!isSignedIn || effectivePath === '/login') {
     return (
-      <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] flex items-center justify-center p-4">
-        <form
-          onSubmit={async (e) => {
-            e.preventDefault();
-            setGateBusy(true);
-            try {
-              if (isCloudMode) {
-                const res = await fetch('/api/auth/sign-in/email', {
-                  method: 'POST',
-                  headers: {
-                    'Content-Type': 'application/json',
-                    'X-Device-Name': useErpStore.getState().deviceName,
-                  },
-                  credentials: 'include',
-                  body: JSON.stringify({
-                    email: PROFILE_CLOUD_EMAILS[gateRole],
-                    password: gatePassword,
-                  }),
-                });
-                const json = (await res.json().catch(() => ({}))) as {
-                  message?: string;
-                  error?: string;
-                };
-                if (!res.ok) {
-                  toast(json.message || json.error || 'Incorrect password for selected profile.');
-                  return;
-                }
-                useErpStore.setState({ operatorRole: gateRole, authenticatedLocally: true });
-                setGatePassword('');
-                await refetchAuthSession();
-                await queryClient.invalidateQueries({ queryKey: ['cloud-bootstrap'] });
-                void runSyncFlush();
-                toast(`Signed in to Neon Cloud as ${ROLE_LABELS[gateRole]}`);
-                return;
-              }
-              const res = await authenticateLocalProfile(gateRole, gatePassword);
-              if (res.ok) {
-                setGatePassword('');
-                toast(res.message);
-              } else {
-                toast(res.error);
-              }
-            } catch {
-              toast('Network error contacting authentication service');
-            } finally {
-              setGateBusy(false);
-            }
+      <ErrorBoundary>
+        <VersionGate />
+        <Toaster position="bottom-right" richColors />
+        <LoginView
+          isCloudMode={isCloudMode}
+          onSuccess={(role) => {
+            void refetchAuthSession();
+            void queryClient.invalidateQueries({ queryKey: ['cloud-bootstrap'] });
+            navigate(defaultHomeForRole(role), true);
           }}
-          className="w-full max-w-md cadra-card p-6 space-y-4"
-        >
-          <div className="text-center space-y-1">
-            <img
-              src="/brand/umair-autos-logo.png"
-              alt="Umair Autos"
-              width={200}
-              height={32}
-              className="h-8 w-auto mx-auto object-contain"
-            />
-            <h1 className="text-[18px] font-bold pt-2">Umair Autos ERP Login</h1>
-            <p className="text-[12px] text-[var(--text-muted)] m-0">
-              {isCloudMode
-                ? 'Sign in with your profile to sync live with Neon Postgres'
-                : 'Select your profile and enter password to open counter session'}
-            </p>
-          </div>
-          <div className="grid grid-cols-3 gap-1.5">
-            {OPERATOR_ROLES.map((r) => (
-              <button
-                key={r}
-                type="button"
-                onClick={() => setGateRole(r)}
-                className={`py-2 px-2 rounded-xl text-[11px] font-semibold cursor-pointer border ${
-                  gateRole === r
-                    ? 'bg-[var(--brand-navy)] text-white border-[var(--brand-navy)]'
-                    : 'bg-[var(--bg-surface-subtle)] text-[var(--text-secondary)] border-[var(--border-subtle)]'
-                }`}
-              >
-                {ROLE_LABELS[r]}
-              </button>
-            ))}
-          </div>
-          <div className="relative">
-            <input
-              type={showGatePassword ? 'text' : 'password'}
-              required
-              autoFocus
-              value={gatePassword}
-              onChange={(e) => setGatePassword(e.target.value)}
-              placeholder="Enter Profile Password"
-              className="w-full px-3.5 py-2.5 pr-10 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[13px]"
-            />
-            <button
-              type="button"
-              onClick={() => setShowGatePassword((v) => !v)}
-              aria-label={showGatePassword ? 'Hide password' : 'Show password'}
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-            >
-              {showGatePassword ? <EyeSlash size={16} /> : <Eye size={16} />}
-            </button>
-          </div>
-          <button
-            type="submit"
-            disabled={gateBusy}
-            className="w-full py-2.5 rounded-full bg-[var(--brand-crimson)] hover:bg-[var(--brand-crimson-hover)] disabled:opacity-50 text-white text-[13px] font-semibold cursor-pointer btn-press"
-          >
-            {gateBusy ? 'Signing In...' : `Sign In as ${ROLE_LABELS[gateRole]}`}
-          </button>
-          <Toaster position="bottom-right" theme={theme} richColors closeButton />
-        </form>
-      </div>
+        />
+      </ErrorBoundary>
     );
   }
 
-  if (currentDevice && currentDevice.status !== 'active') {
-    return (
-      <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] flex items-center justify-center p-4">
-        <div className="w-full max-w-md cadra-card p-6 space-y-4">
-          <h1 className="text-[18px] font-bold text-[var(--brand-crimson)]">
-            {currentDevice.status === 'revoked'
-              ? 'Device Access Revoked'
-              : 'Waiting for ADMIN 1 Approval'}
-          </h1>
-          <p className="text-[12.5px] text-[var(--text-secondary)] m-0">
-            Terminal <strong>{currentDevice.deviceName}</strong> ({currentDevice.browserInfo}) is
-            currently <strong>{currentDevice.status.toUpperCase()}</strong>. Only{' '}
-            <strong>ADMIN 1 (Main)</strong> can approve this terminal from their own device.
-          </p>
-          {currentDevice.status === 'pending' && (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                const res = requestNewDeviceAccess({
-                  deviceName: reqDevName,
-                  requestedBy: reqOpName || 'Counter Operator',
-                  requestedRole: reqDevRole,
-                });
-                toast(res.ok ? res.message : res.error);
-              }}
-              className="space-y-2.5 text-[12px]"
-            >
-              <input
-                type="text"
-                required
-                value={reqDevName}
-                onChange={(e) => setReqDevName(e.target.value)}
-                placeholder="Device / Counter Name (e.g. Korangi Counter 2)"
-                className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
-              />
-              <div className="grid grid-cols-2 gap-2">
-                <input
-                  type="text"
-                  required
-                  value={reqOpName}
-                  onChange={(e) => setReqOpName(e.target.value)}
-                  placeholder="Your Name"
-                  className="px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
-                />
-                <select
-                  value={reqDevRole}
-                  onChange={(e) => setReqDevRole(e.target.value as OperatorRole)}
-                  className="px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
-                >
-                  {OPERATOR_ROLES.filter((r) => r !== 'admin_1').map((r) => (
-                    <option key={r} value={r}>
-                      {ROLE_LABELS[r]}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <button
-                type="submit"
-                className="w-full py-2.5 rounded-full bg-[var(--brand-navy)] text-white text-[12.5px] font-semibold cursor-pointer btn-press"
-              >
-                Send Access Request to ADMIN 1
-              </button>
-            </form>
-          )}
-          <button
-            type="button"
-            onClick={() => void queryClient.invalidateQueries({ queryKey: ['live-devices'] })}
-            className="w-full py-2 rounded-full border border-[var(--border-subtle)] text-[12px] font-semibold text-[var(--text-secondary)] cursor-pointer"
-          >
-            Check Approval Status
-          </button>
-          <Toaster position="bottom-right" theme={theme} richColors closeButton />
-        </div>
-      </div>
-    );
-  }
+  const resolvedTitle = ROUTE_TITLES[effectivePath] ?? 'Page Not Found';
+  const pendingApprovals = approvals.filter((a) => a.status === 'pending').length;
+
+  const renderScreen = () => {
+    if (!KNOWN_ROUTES.has(effectivePath)) {
+      return <NotFoundView onGoHome={() => navigate(defaultHomeForRole(operatorRole), true)} />;
+    }
+    switch (effectivePath) {
+      case '/':
+        return <NewBillView onShowToast={showToast} />;
+      case '/bills':
+        return <RecentBillsView onShowToast={showToast} />;
+      case '/stock':
+        return <StockLookupView onShowToast={showToast} />;
+      case '/cash':
+        return <CashDrawerView onShowToast={showToast} />;
+      case '/accountant':
+      case '/accountant/customers':
+        return <CustomerKhataView onShowToast={showToast} />;
+      case '/accountant/suppliers':
+        return <SupplierKhataView onShowToast={showToast} />;
+      case '/accountant/expenses':
+        return <ExpensesCashBankView onShowToast={showToast} />;
+      case '/accountant/reports':
+        return <ReportsExportsView onShowToast={showToast} />;
+      case '/admin':
+        return <AdminOverviewView onNavigate={(p) => navigate(p)} onShowToast={showToast} />;
+      case '/admin/inventory':
+        return <AdminInventoryView onShowToast={showToast} />;
+      case '/admin/audit':
+        return <AdminAuditView onShowToast={showToast} />;
+      case '/admin/settings':
+        return <AdminSettingsView onShowToast={showToast} />;
+      default:
+        return <NotFoundView onGoHome={() => navigate(defaultHomeForRole(operatorRole), true)} />;
+    }
+  };
 
   return (
-    <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] pb-24 lg:pb-14">
-      <OfflineIndicator />
-
-      <TopNav
-        activeNav={activeNav}
-        onSelectNav={(id) => {
-          if (id === 'invoices') {
-            setInvoiceInitialTab('desk');
-          }
-          navigate(id);
-        }}
-        onQuickInvoice={openInvoiceBuilder}
-        lowStockCount={lowStockCount}
-        openReceivablesCount={openReceivablesCount}
-        pendingApprovalsCount={pendingApprovalsCount}
-        theme={theme}
-        onToggleTheme={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
-        onOpenSearch={() => setModal('search')}
-        onOpenAuth={() => setAuthModalOpen(true)}
-        cloudSessionEmail={authSession?.email ?? null}
-        cloudRoleLocked={Boolean(authSession?.email)}
-      />
-
-      {/* Mobile & Tablet Horizontal Capsule Strip covering all 9 routes */}
-      <div className="lg:hidden px-4 py-1.5 overflow-x-auto no-scrollbar flex items-center gap-1.5 no-print">
-        {mobileSecondaryItems.map((m) => (
-          <button
-            key={m.id}
-            type="button"
-            onClick={() => navigate(m.id)}
-            className={`shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11.5px] font-semibold cursor-pointer transition-colors ${
-              routeState === m.id
-                ? 'bg-[var(--brand-crimson)] text-white'
-                : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border border-[var(--border-subtle)]'
-            }`}
-          >
-            <span>{m.label}</span>
-            {m.badge !== undefined && m.badge > 0 && (
-              <span className="px-1.5 py-0.2 rounded-full bg-white/20 text-[10px] tabular-nums">
-                {m.badge}
-              </span>
-            )}
-          </button>
-        ))}
-      </div>
-
-      <FloatingDock
-        theme={theme}
-        onToggleTheme={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
-        onOpenSearch={() => setModal('search')}
-        onQuickInvoice={openInvoiceBuilder}
-        onOpenTransfer={() => openTransferModal()}
-        onOpenGodams={() => navigate('stock', 'godams')}
-        onOpenBrandCodes={() => setModal('brand-codes')}
-      />
-
-      <main id="main-content" className="w-full max-w-[1380px] mx-auto px-4 sm:px-6 lg:px-10 xl:pl-16 pt-2">
-        <Suspense
-          fallback={
-            <div className="cadra-card p-6 text-[13px] text-[var(--text-muted)]">
-              Loading module...
-            </div>
-          }
-        >
-          {routeState === '404' ? (
-            <NotFoundView
-              onGoHome={() => navigate('dashboard')}
-              onNavigate={(nav) => navigate(nav)}
-            />
-          ) : (
-            <>
-              {showLegacyPageHeader && (
-                <PageHeader
-                  breadcrumbs={headerMap[activeNav].breadcrumbs}
-                  title={headerMap[activeNav].title}
-                  lowStockCount={lowStockCount}
-                  totalUnits={totalUnits}
-                  totalSkus={products.length}
-                  warehouseCount={warehouses.length}
-                />
-              )}
-
-              {!canSeeModule(operatorRole, activeNav, profileVisibility) ? (
-                <div className="cadra-card p-8 text-center space-y-2">
-                  <h2 className="text-[16px] font-bold text-[var(--text-primary)]">
-                    Section Hidden by ADMIN 1 (Main)
-                  </h2>
-                  <p className="text-[12.5px] text-[var(--text-muted)] m-0">
-                    Ask ADMIN 1 to enable this module in Approvals → Profile Permissions if needed.
-                  </p>
-                </div>
-              ) : (
-                <>
-              {routeState === 'dashboard' && (
-                <DashboardView
-                  onNavigate={(nav) => navigate(nav, nav === 'stock' ? 'godams' : 'stock')}
-                  onOpenAging={openInvoiceAging}
-                  onOpenInvoice={openInvoiceById}
-                  onOpenPartyLedger={openPartyLedger}
-                  onQuickInvoice={openInvoiceBuilder}
-                  onOpenReceiveBatch={openReceiveBatch}
-                  onOpenQuickModal={setQuickCreateModal}
-                  onOpenTransfer={() => openTransferModal()}
-                />
-              )}
-              {routeState === 'approvals' && <ApprovalsView onShowToast={showToast} />}
-              {routeState === 'invoices' && (
-                <InvoiceView
-                  key={invoiceKeyCounter}
-                  initialTab={invoiceInitialTab}
-                  initialInvoiceId={selectedInvoiceDeepLink}
-                  onShowToast={showToast}
-                />
-              )}
-              {routeState === 'stock' && (
-                <InventoryView
-                  key={stockInitialTab}
-                  initialSubTab={stockInitialTab}
-                  onOpenTransfer={(pid) => openTransferModal(pid)}
-                  onOpenQuickModal={setQuickCreateModal}
-                  onShowToast={showToast}
-                />
-              )}
-              {routeState === 'ledgers' && (
-                <LedgerView
-                  key={ledgerKeyCounter}
-                  initialPartyId={selectedLedgerPartyId}
-                  onOpenInvoice={openInvoiceById}
-                  onOpenQuickModal={setQuickCreateModal}
-                  onShowToast={showToast}
-                />
-              )}
-              {routeState === 'cash' && <CashExpenseView onShowToast={showToast} />}
-              {routeState === 'reporting' && <ReportingView onShowToast={showToast} />}
-              {routeState === 'setup' && (
-                <SetupOpeningView
-                  onShowToast={showToast}
-                  cloudRoleLocked={Boolean(authSession?.email)}
-                />
-              )}
-                </>
-              )}
-            </>
-          )}
-        </Suspense>
-      </main>
-
-      <MobileBottomNav
-        activeNav={activeNav}
-        pendingApprovalsCount={pendingApprovalsCount}
-        onSelectNav={(nav) => navigate(nav)}
-      />
+    <ErrorBoundary>
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[100] focus:px-4 focus:py-2 focus:rounded-lg focus:bg-[var(--brand-navy)] focus:text-white"
+      >
+        Skip to main content
+      </a>
       <VersionGate />
-
-      {modal && (
-        <AppModals
-          key={modal}
-          modal={modal}
-          transferProductId={transferProductId}
-          onClose={() => {
-            setTransferProductId(undefined);
-            setModal(null);
-          }}
-          onNavigate={(nav) => navigate(nav)}
-          onQuickInvoice={openInvoiceBuilder}
-          onOpenInvoice={openInvoiceById}
-          onOpenPartyLedger={openPartyLedger}
-          onShowToast={showToast}
-        />
-      )}
-
-      <QuickCreateModals
-        type={quickCreateModal}
-        onClose={() => setQuickCreateModal(null)}
-        onShowToast={showToast}
-      />
-
-      <AuthModal
-        open={authModalOpen}
-        onClose={() => setAuthModalOpen(false)}
-        cloudConnected={apiHealth?.mode === 'neon-postgres'}
-        sessionEmail={authSession?.email ?? null}
-        onAuthUpdated={() => {
-          void refetchAuthSession();
-          void queryClient.invalidateQueries({ queryKey: ['cloud-bootstrap'] });
-        }}
-        onShowToast={showToast}
-      />
-
-      {operatorRole === 'admin_1' &&
-        (() => {
-          const pendingPopup = registeredDevices.find(
-            (d) => d.status === 'pending' && !dismissedPendingIds.includes(d.id)
-          );
-          if (!pendingPopup) return null;
-          return (
-            <div className="fixed bottom-5 right-5 z-50 w-full max-w-sm cadra-card p-4 border-2 border-[var(--brand-crimson)] shadow-[var(--shadow-dock)] space-y-2.5 animate-[modalIn_180ms_ease-out] no-print">
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--brand-crimson)]">
-                    New Device Access Request
-                  </div>
-                  <div className="text-[14px] font-bold text-[var(--text-primary)]">
-                    {pendingPopup.deviceName}
-                  </div>
-                  <div className="text-[11.5px] text-[var(--text-secondary)]">
-                    User: <strong>{pendingPopup.requestedBy}</strong> ·{' '}
-                    {ROLE_LABELS[pendingPopup.requestedRole]}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setDismissedPendingIds((prev) => [...prev, pendingPopup.id])}
-                  className="text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-                >
-                  Later
-                </button>
-              </div>
-              <div className="flex items-center gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={async () => {
-                    const res = await decideDeviceAccess(pendingPopup.id, 'active');
-                    toast(res.ok ? res.message : res.error);
-                  }}
-                  className="flex-1 py-1.5 rounded-full bg-[var(--accent-emerald)] text-white text-[11.5px] font-semibold cursor-pointer"
-                >
-                  Approve
-                </button>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    const res = await decideDeviceAccess(pendingPopup.id, 'revoked');
-                    toast(res.ok ? res.message : res.error);
-                  }}
-                  className="px-3 py-1.5 rounded-full border border-[var(--brand-crimson)]/40 text-[var(--brand-crimson)] text-[11.5px] font-semibold cursor-pointer"
-                >
-                  Reject
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const res = deleteDevice(pendingPopup.id);
-                    toast(res.ok ? res.message : res.error);
-                  }}
-                  className="px-3 py-1.5 rounded-full border border-[var(--border-subtle)] text-[var(--text-secondary)] text-[11.5px] font-semibold cursor-pointer"
-                >
-                  Delete
-                </button>
-              </div>
-            </div>
-          );
-        })()}
-
-      <Toaster position="bottom-right" theme={theme} richColors closeButton />
-    </div>
+      <OfflineIndicator />
+      <Toaster position="bottom-right" richColors />
+      <AppSidebar
+        role={operatorRole}
+        operatorName={operatorName}
+        shopName={shopSettings.shopName}
+        currentPath={effectivePath}
+        pageTitle={resolvedTitle}
+        theme={theme}
+        counterPrivacyHidden={counterPrivacyHidden}
+        pendingCount={pendingApprovals}
+        onNavigate={(p) => navigate(p)}
+        onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+        onTogglePrivacy={() => setCounterPrivacyHidden(!counterPrivacyHidden)}
+        onSignOut={() => void handleSignOut()}
+      >
+        <Suspense fallback={<ModuleSkeleton />}>{renderScreen()}</Suspense>
+      </AppSidebar>
+    </ErrorBoundary>
   );
 }
-
 export default App;

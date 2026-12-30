@@ -3,6 +3,8 @@ import { desc, eq, sql } from 'drizzle-orm';
 import type { ErpDatabase } from '../../db/index.js';
 import {
   approvals,
+  auditLogs,
+  bankAccounts,
   brands,
   customers,
   deviceTerminals,
@@ -18,7 +20,9 @@ import {
   receivingBatchLines,
   receivingBatches,
   shifts,
+  shopSettings,
   stockBatches,
+  stockTransfers,
   suppliers,
   warehouses,
 } from '../../db/schema.js';
@@ -30,8 +34,10 @@ import {
   BrandMeta,
   canSeeProfit,
   DEFAULT_PROFILE_VISIBILITY,
+  DocumentStatus,
   GodamId,
   InvoiceLine,
+  LedgerEntry,
   normalizeOperatorRole,
   OperatorRole,
   ProfileModuleKey,
@@ -58,9 +64,10 @@ export type ServerActionError = {
 
 export async function fetchBootstrapSnapshot(
   db: ErpDatabase,
-  actorRoleRaw: OperatorRole | string = 'admin_1'
+  actorRoleRaw: OperatorRole | string = 'counter'
 ) {
   const actorRole = normalizeOperatorRole(actorRoleRaw);
+  const isCounter = actorRole === 'counter';
   const [
     warehouseRows,
     brandRows,
@@ -77,6 +84,10 @@ export async function fetchBootstrapSnapshot(
     approvalRows,
     receivingBatchRows,
     receivingLineRows,
+    transferRows,
+    bankAccountRows,
+    settingsRows,
+    auditRows,
     openingRows,
     alertRows,
     deviceRows,
@@ -86,41 +97,45 @@ export async function fetchBootstrapSnapshot(
     db.select().from(brands),
     db.select().from(products),
     db.select().from(godamStock),
-    db.select().from(stockBatches).orderBy(desc(stockBatches.createdAt)),
+    isCounter ? Promise.resolve([]) : db.select().from(stockBatches).orderBy(desc(stockBatches.createdAt)),
     db.select().from(customers),
-    db.select().from(suppliers),
+    isCounter ? Promise.resolve([]) : db.select().from(suppliers),
     db.select().from(invoices).orderBy(desc(invoices.createdAt)),
     db.select().from(invoiceLines),
     db.select().from(ledgerEntries).orderBy(desc(ledgerEntries.createdAt)),
     db.select().from(expenses).orderBy(desc(expenses.createdAt)),
     db.select().from(shifts),
-    db.select().from(approvals),
-    db.select().from(receivingBatches).orderBy(desc(receivingBatches.createdAt)),
-    db.select().from(receivingBatchLines),
+    isCounter ? Promise.resolve([]) : db.select().from(approvals),
+    isCounter ? Promise.resolve([]) : db.select().from(receivingBatches).orderBy(desc(receivingBatches.createdAt)),
+    isCounter ? Promise.resolve([]) : db.select().from(receivingBatchLines),
+    db.select().from(stockTransfers).orderBy(desc(stockTransfers.createdAt)),
+    db.select().from(bankAccounts),
+    db.select().from(shopSettings).where(eq(shopSettings.id, 'default')),
+    isCounter ? Promise.resolve([]) : db.select().from(auditLogs).orderBy(desc(auditLogs.createdAt)).limit(200),
     db.select().from(openingSettings).where(eq(openingSettings.id, 'default')),
-    db.select().from(ownerAlerts).orderBy(desc(ownerAlerts.createdAt)).limit(60),
-    db.select().from(deviceTerminals),
+    isCounter ? Promise.resolve([]) : db.select().from(ownerAlerts).orderBy(desc(ownerAlerts.createdAt)).limit(60),
+    isCounter ? Promise.resolve([]) : db.select().from(deviceTerminals),
     db.select().from(profilePermissions),
   ]);
 
-  const profileVisibility: Record<'admin_2' | 'accountant', ProfileVisibilityConfig> = {
-    admin_2: {
-      modules: { ...DEFAULT_PROFILE_VISIBILITY.admin_2.modules },
-      viewProfitAndCost: DEFAULT_PROFILE_VISIBILITY.admin_2.viewProfitAndCost,
-    },
+  const profileVisibility: Record<'accountant' | 'counter', ProfileVisibilityConfig> = {
     accountant: {
       modules: { ...DEFAULT_PROFILE_VISIBILITY.accountant.modules },
       viewProfitAndCost: DEFAULT_PROFILE_VISIBILITY.accountant.viewProfitAndCost,
     },
+    counter: {
+      modules: { ...DEFAULT_PROFILE_VISIBILITY.counter.modules },
+      viewProfitAndCost: false,
+    },
   };
   for (const row of permissionRows) {
-    if (row.role === 'admin_2' || row.role === 'accountant') {
+    if (row.role === 'accountant' || row.role === 'counter') {
       try {
         const parsed = JSON.parse(row.modulesJson) as Record<ProfileModuleKey, boolean>;
         if (parsed && typeof parsed === 'object') {
           profileVisibility[row.role] = {
             modules: { ...DEFAULT_PROFILE_VISIBILITY[row.role].modules, ...parsed },
-            viewProfitAndCost: row.canViewProfit,
+            viewProfitAndCost: row.role === 'counter' ? false : row.canViewProfit,
           };
         }
       } catch {
@@ -152,6 +167,25 @@ export async function fetchBootstrapSnapshot(
         stockMap[st.godamId] = st.qty;
       }
     }
+    const base = {
+      id: p.id,
+      sku: p.sku,
+      brand: p.brand,
+      name: p.name,
+      category: p.category,
+      size: p.size,
+      rows: p.rows ?? undefined,
+      finType: (p.finType as 'ZigZag' | 'Flat Fin' | null) ?? undefined,
+      unitMode: p.unitMode,
+      sellPrice: p.sellPrice,
+      kgPerPc: Number(p.kgPerPc),
+      reorderPoint: p.reorderPoint,
+      archivedAt: p.archivedAt?.toISOString() ?? undefined,
+      stockByGodam: stockMap,
+    };
+    if (!canViewCostAndOwnerData) {
+      return { ...base, batches: [] };
+    }
     const batches = batchRows
       .filter((b) => b.productId === p.id)
       .map((b) => ({
@@ -161,40 +195,59 @@ export async function fetchBootstrapSnapshot(
         qty: b.qty,
         unitCost: b.unitCost,
       }));
-    return {
-      ...p,
-      avgCost: canViewCostAndOwnerData ? p.avgCost : 0,
-      rows: p.rows ?? undefined,
-      finType: (p.finType as 'ZigZag' | 'Flat Fin' | null) ?? undefined,
-      kgPerPc: Number(p.kgPerPc),
-      stockByGodam: stockMap,
-      batches: canViewCostAndOwnerData ? batches : [],
-    };
+    return { ...base, avgCost: p.avgCost, batches };
   });
 
-  const hydratedInvoices = invRows.map((inv) => ({
-    ...inv,
-    walkInName: inv.walkInName ?? undefined,
-    comment: inv.comment ?? undefined,
-    totalProfit: canViewCostAndOwnerData ? inv.totalProfit : 0,
-    dueDate: inv.dueDate ?? undefined,
-    lines: invLineRows
+  const hydratedInvoices = invRows.map((inv) => {
+    const lines = invLineRows
       .filter((l) => l.invoiceId === inv.id)
-      .map((l) => ({
-        productId: l.productId,
-        productName: l.productName,
-        brand: l.brand,
-        size: l.size,
-        godam: l.godamId as GodamId,
-        unitMode: l.unitMode as 'pc' | 'kg',
-        qty: l.qty,
-        weightKg: Number(l.weightKg),
-        sellRate: l.sellRate,
-        avgCostSnapshot: canViewCostAndOwnerData ? l.avgCostSnapshot : 0,
-        lineTotal: l.lineTotal,
-        lineProfit: canViewCostAndOwnerData ? l.lineProfit : 0,
-      })),
-  }));
+      .map((l) => {
+        const baseLine = {
+          productId: l.productId,
+          productName: l.productName,
+          brand: l.brand,
+          size: l.size,
+          godam: l.godamId as GodamId,
+          unitMode: l.unitMode as 'pc' | 'kg',
+          qty: l.qty,
+          weightKg: Number(l.weightKg),
+          sellRate: l.sellRate,
+          lineTotal: l.lineTotal,
+        };
+        if (!canViewCostAndOwnerData) return baseLine;
+        return {
+          ...baseLine,
+          avgCostSnapshot: l.avgCostSnapshot,
+          lineProfit: l.lineProfit,
+        };
+      });
+    const baseInv = {
+      id: inv.id,
+      date: inv.date,
+      dueDate: inv.dueDate ?? undefined,
+      customerId: inv.customerId,
+      customerName: inv.customerName,
+      walkInName: inv.walkInName ?? undefined,
+      comment: inv.comment ?? undefined,
+      isWalking: inv.isWalking,
+      status: (inv.status === 'draft' || inv.status === 'void' ? inv.status : 'posted') as
+        | 'draft'
+        | 'posted'
+        | 'void',
+      voidedAt: inv.voidedAt?.toISOString() ?? undefined,
+      voidReason: inv.voidReason ?? undefined,
+      voidedBy: inv.voidedBy ?? undefined,
+      paymentMethod: inv.paymentMethod,
+      bankAccountId: inv.bankAccountId ?? undefined,
+      paidAmount: inv.paidAmount,
+      subtotal: inv.subtotal,
+      version: inv.version,
+      deviceName: inv.deviceName,
+      lines,
+    };
+    if (!canViewCostAndOwnerData) return baseInv;
+    return { ...baseInv, totalProfit: inv.totalProfit };
+  });
 
   const opening = openingRows[0] ?? {
     openingCash: 185000,
@@ -203,29 +256,31 @@ export async function fetchBootstrapSnapshot(
     startDate: '2026-11-01',
   };
 
-  const hydratedReceivingBatches = receivingBatchRows.map((rb) => ({
-    id: rb.id,
-    date: rb.date,
-    supplierId: rb.supplierId ?? undefined,
-    supplierName: rb.supplierName,
-    godam: rb.godamId as GodamId,
-    referenceNo: rb.referenceNo ?? undefined,
-    note: rb.note ?? undefined,
-    totalQty: rb.totalQty,
-    totalCost: canViewCostAndOwnerData ? rb.totalCost : 0,
-    lines: receivingLineRows
-      .filter((rl) => rl.batchId === rb.id)
-      .map((rl) => ({
-        productId: rl.productId,
-        sku: rl.sku,
-        brand: rl.brand,
-        productName: rl.productName,
-        size: rl.size,
-        qty: rl.qty,
-        unitCost: canViewCostAndOwnerData ? rl.unitCost : 0,
-        lineTotal: canViewCostAndOwnerData ? rl.lineTotal : 0,
-      })),
-  }));
+  const hydratedReceivingBatches = isCounter
+    ? []
+    : receivingBatchRows.map((rb) => ({
+        id: rb.id,
+        date: rb.date,
+        supplierId: rb.supplierId ?? undefined,
+        supplierName: rb.supplierName,
+        godam: rb.godamId as GodamId,
+        referenceNo: rb.referenceNo ?? undefined,
+        note: rb.note ?? undefined,
+        totalQty: rb.totalQty,
+        totalCost: rb.totalCost,
+        lines: receivingLineRows
+          .filter((rl) => rl.batchId === rb.id)
+          .map((rl) => ({
+            productId: rl.productId,
+            sku: rl.sku,
+            brand: rl.brand,
+            productName: rl.productName,
+            size: rl.size,
+            qty: rl.qty,
+            unitCost: rl.unitCost,
+            lineTotal: rl.lineTotal,
+          })),
+      }));
 
   const brandConfigs: Record<string, BrandMeta> = {};
   for (const b of brandRows) {
@@ -252,56 +307,119 @@ export async function fetchBootstrapSnapshot(
     }
   }
 
+  const filteredLedger = isCounter
+    ? ledgerRows.filter((l) => l.partyType !== 'Supplier' && l.method !== 'Bank')
+    : ledgerRows;
+  const filteredExpenses = isCounter
+    ? expenseRows.filter((e) => e.method === 'Cash')
+    : expenseRows;
+
   return {
     warehouses: resolvedWarehouses,
-    brands: brandRows.length > 0 ? brandRows.map((b) => b.name) : [...new Set(prodRows.map((p) => p.brand))].sort(),
+    brands:
+      brandRows.length > 0
+        ? brandRows.map((b) => b.name)
+        : [...new Set(prodRows.map((p) => p.brand))].sort(),
     brandConfigs,
     profileVisibility,
     products: hydratedProducts,
     customers: custRows,
-    suppliers: supRows,
+    suppliers: isCounter ? [] : supRows.filter((s) => !s.deletedAt),
     invoices: hydratedInvoices,
-    ledgerEntries: ledgerRows,
-    expenses: expenseRows,
-    shifts: shiftRows,
-    receivingBatches: hydratedReceivingBatches,
-    approvals: approvalRows.map((a) => ({
-      ...a,
-      previousCost: canViewCostAndOwnerData ? (a.previousCost ?? undefined) : undefined,
-      requestedCost: canViewCostAndOwnerData ? (a.requestedCost ?? undefined) : undefined,
+    ledgerEntries: filteredLedger,
+    expenses: filteredExpenses.map((e) => ({
+      id: e.id,
+      date: e.date,
+      title: e.title,
+      category: e.category,
+      amount: e.amount,
+      method: e.method,
+      paymentLabel: e.paymentLabel,
+      bankAccountId: e.bankAccountId ?? undefined,
+      status: e.status === 'void' ? 'void' : 'posted',
+      voidReason: e.voidReason ?? undefined,
+      voidedAt: e.voidedAt?.toISOString() ?? undefined,
+      voidedBy: e.voidedBy ?? undefined,
     })),
-    openingCash: canViewCostAndOwnerData ? opening.openingCash : 0,
-    openingBank: canViewCostAndOwnerData ? opening.openingBank : 0,
-    openingPayable: canViewCostAndOwnerData ? opening.openingPayable : 0,
-    startDate: opening.startDate,
-    ownerAlerts: canViewCostAndOwnerData
-      ? alertRows.map((a) => ({
+    shifts: shiftRows,
+    stockTransfers: transferRows.map((t) => ({
+      ...t,
+      createdAt: t.createdAt.toISOString(),
+      voidedAt: t.voidedAt?.toISOString() ?? undefined,
+      voidReason: t.voidReason ?? undefined,
+    })),
+    bankAccounts: isCounter
+      ? bankAccountRows.map((b) => ({
+          id: b.id,
+          name: b.name,
+          bankName: b.bankName,
+          accountNo: b.accountNo,
+          type: b.type,
+          openingBalance: 0,
+          isActive: b.isActive,
+        }))
+      : bankAccountRows,
+    shopSettings: settingsRows[0]
+      ? {
+          shopName: settingsRows[0].shopName,
+          tagline: settingsRows[0].tagline,
+          address: settingsRows[0].address,
+          phone: settingsRows[0].phone,
+          secondaryPhone: settingsRows[0].secondaryPhone,
+          ntn: settingsRows[0].ntn,
+          strn: settingsRows[0].strn,
+          email: settingsRows[0].email,
+          logoUrl: settingsRows[0].logoUrl,
+          receiptFormat: settingsRows[0].receiptFormat,
+          invoicePrefix: settingsRows[0].invoicePrefix,
+        }
+      : undefined,
+    auditLogs: isCounter
+      ? []
+      : auditRows.map((a) => ({
           ...a,
+          actorRole: normalizeOperatorRole(a.actorRole),
+          createdAt: a.createdAt.toISOString(),
+        })),
+    receivingBatches: hydratedReceivingBatches,
+    approvals: isCounter ? [] : approvalRows,
+    openingCash: opening.openingCash,
+    openingBank: isCounter ? 0 : opening.openingBank,
+    openingPayable: isCounter ? 0 : opening.openingPayable,
+    startDate: opening.startDate,
+    ownerAlerts: isCounter
+      ? []
+      : alertRows.map((a) => ({
+          ...a,
+          actorRole: normalizeOperatorRole(a.actorRole),
           createdAt: a.createdAt.toISOString(),
           refId: a.refId ?? undefined,
-        }))
-      : [],
-    deviceTerminals: deviceRows.map((d) => ({
-      ...d,
-      assignedRole: normalizeOperatorRole(d.assignedRole),
-      lastSeenAt: d.lastSeenAt.toISOString(),
-    })),
-    registeredDevices: deviceRows.map((d) => ({
-      id: d.id,
-      deviceName: d.deviceName,
-      fingerprint: d.fingerprint ?? d.id,
-      browserInfo: d.browserInfo ?? 'Counter Browser',
-      assignedRole: normalizeOperatorRole(d.assignedRole),
-      status: (d.status === 'pending' || d.status === 'revoked' ? d.status : 'active') as
-        | 'active'
-        | 'pending'
-        | 'revoked',
-      requestedBy: d.requestedBy ?? d.lastActorName,
-      requestedAt: d.lastSeenAt.toISOString(),
-      approvedBy: d.approvedBy ?? undefined,
-      approvedAt: d.approvedAt?.toISOString(),
-      lastSeenAt: d.lastSeenAt.toISOString(),
-    })),
+        })),
+    deviceTerminals: isCounter
+      ? []
+      : deviceRows.map((d) => ({
+          ...d,
+          assignedRole: normalizeOperatorRole(d.assignedRole),
+          lastSeenAt: d.lastSeenAt.toISOString(),
+        })),
+    registeredDevices: isCounter
+      ? []
+      : deviceRows.map((d) => ({
+          id: d.id,
+          deviceName: d.deviceName,
+          fingerprint: d.fingerprint ?? d.id,
+          browserInfo: d.browserInfo ?? 'Counter Browser',
+          requestedRole: normalizeOperatorRole(d.assignedRole),
+          status: (d.status === 'pending' || d.status === 'revoked' ? d.status : 'active') as
+            | 'active'
+            | 'pending'
+            | 'revoked',
+          requestedBy: d.requestedBy ?? d.lastActorName,
+          requestedAt: d.lastSeenAt.toISOString(),
+          approvedBy: d.approvedBy ?? undefined,
+          approvedAt: d.approvedAt?.toISOString(),
+          lastSeenAt: d.lastSeenAt.toISOString(),
+        })),
   };
 }
 
@@ -316,7 +434,9 @@ export async function txCreateInvoice(
     customerId: string;
     walkInName?: string;
     comment?: string;
-    paymentMethod: 'Cash' | 'Bank' | 'Credit';
+    paymentMethod: 'Cash' | 'Bank' | 'Bank Transfer' | 'JazzCash' | 'Easypaisa' | 'Credit';
+    bankAccountId?: string;
+    status?: 'draft' | 'posted';
     paidAmount: number;
     date: string;
     dueDate?: string;
@@ -335,11 +455,17 @@ export async function txCreateInvoice(
   }
 ) {
   return db.transaction(async (tx) => {
-    if (input.actorRole !== 'admin_1' && input.date !== getKarachiTodayIso()) {
+    const normalizedMethod: 'Cash' | 'Bank' | 'Credit' =
+      input.paymentMethod === 'Credit'
+        ? 'Credit'
+        : input.paymentMethod === 'Cash'
+          ? 'Cash'
+          : 'Bank';
+    if (input.actorRole !== 'admin' && input.date !== getKarachiTodayIso()) {
       return {
         ok: false as const,
         status: 400 as const,
-        error: 'Invoice date is locked to today. Only ADMIN 1 can change invoice date.',
+        error: 'Invoice date is locked to today. Only Owner / Admin can change invoice date.',
       };
     }
     if (input.idempotencyKey) {
@@ -361,6 +487,7 @@ export async function txCreateInvoice(
     }
 
     const builtLines: InvoiceLine[] = [];
+    const isDraft = input.status === 'draft';
     // Lock each distinct productId in deterministic sorted order to prevent concurrent deadlock,
     // and track running qty inside lockedStockByProduct so same-SKU multi-line bills never oversell.
     const uniqueProductIds = [...new Set(input.lines.map((l) => l.productId))].sort();
@@ -377,42 +504,46 @@ export async function txCreateInvoice(
       }
       productById.set(pid, prod);
 
-      const stockResult = await tx.execute(
-        sql`SELECT id, godam_id, qty FROM godam_stock WHERE product_id = ${pid} FOR UPDATE`
-      );
-      const rows = stockResult.rows as { id: string; godam_id: string; qty: number }[];
-      const bayMap = new Map<GodamId, { stockRowId: string; qty: number }>();
-      for (const r of rows) {
-        bayMap.set(r.godam_id, { stockRowId: r.id, qty: Number(r.qty) });
+      if (!isDraft) {
+        const stockResult = await tx.execute(
+          sql`SELECT id, godam_id, qty FROM godam_stock WHERE product_id = ${pid} FOR UPDATE`
+        );
+        const rows = stockResult.rows as { id: string; godam_id: string; qty: number }[];
+        const bayMap = new Map<GodamId, { stockRowId: string; qty: number }>();
+        for (const r of rows) {
+          bayMap.set(r.godam_id, { stockRowId: r.id, qty: Number(r.qty) });
+        }
+        lockedStockByProduct.set(pid, bayMap);
       }
-      lockedStockByProduct.set(pid, bayMap);
     }
 
     const updatedStockRows = new Map<string, number>();
 
     for (const line of input.lines) {
       const prod = productById.get(line.productId)!;
-      const bayMap = lockedStockByProduct.get(line.productId)!;
-      const targetRow = bayMap.get(line.godam);
-      const avail = targetRow?.qty ?? 0;
+      if (!isDraft) {
+        const bayMap = lockedStockByProduct.get(line.productId)!;
+        const targetRow = bayMap.get(line.godam);
+        const avail = targetRow?.qty ?? 0;
 
-      if (avail < line.qty || !targetRow) {
-        const alternateGodams: AlternateGodamAvailability[] = [];
-        for (const [gId, info] of bayMap.entries()) {
-          if (gId !== line.godam && info.qty > 0) {
-            alternateGodams.push({ godam: gId, qty: info.qty });
+        if (avail < line.qty || !targetRow) {
+          const alternateGodams: AlternateGodamAvailability[] = [];
+          for (const [gId, info] of bayMap.entries()) {
+            if (gId !== line.godam && info.qty > 0) {
+              alternateGodams.push({ godam: gId, qty: info.qty });
+            }
           }
+          return {
+            ok: false as const,
+            status: 409 as const,
+            error: `Insufficient stock in ${line.godam} for ${prod.brand} ${prod.name}: requested ${line.qty}, available ${avail}.`,
+            alternateGodams,
+          };
         }
-        return {
-          ok: false as const,
-          status: 409 as const,
-          error: `Insufficient stock in ${line.godam} for ${prod.brand} ${prod.name}: requested ${line.qty}, available ${avail}.`,
-          alternateGodams,
-        };
-      }
 
-      targetRow.qty = avail - line.qty;
-      updatedStockRows.set(targetRow.stockRowId, targetRow.qty);
+        targetRow.qty = avail - line.qty;
+        updatedStockRows.set(targetRow.stockRowId, targetRow.qty);
+      }
 
       const amounts = computeLineAmounts({
         unitMode: line.unitMode,
@@ -442,47 +573,50 @@ export async function txCreateInvoice(
     const totalProfit = builtLines.reduce((s, l) => s + l.lineProfit, 0);
     const hasNamedWalkIn = customer.isWalking && Boolean(input.walkInName?.trim());
     const effectivePaid =
-      (customer.isWalking && !hasNamedWalkIn) || input.paymentMethod !== 'Credit'
-        ? input.paymentMethod === 'Credit'
+      (customer.isWalking && !hasNamedWalkIn) || normalizedMethod !== 'Credit'
+        ? normalizedMethod === 'Credit'
           ? 0
-          : Math.min(subtotal, input.paidAmount > 0 ? input.paidAmount : subtotal)
-        : Math.min(subtotal, input.paidAmount);
+          : Math.min(subtotal, input.paidAmount > 0 ? Math.round(input.paidAmount) : subtotal)
+        : Math.min(subtotal, Math.round(input.paidAmount));
 
-    if (customer.isWalking && !hasNamedWalkIn && effectivePaid < subtotal) {
+    if (!isDraft && customer.isWalking && !hasNamedWalkIn && effectivePaid < subtotal) {
       return {
         ok: false as const,
         status: 400 as const,
-        error:
-          'Anonymous Walking Customer bills require full Cash or Bank payment. Enter buyer name for end-of-day pending payment.',
+        error: 'Walking Customer (Cash) bills require full payment. Select a party for credit billing.',
       };
     }
 
-    for (const [stockRowId, newQty] of updatedStockRows.entries()) {
-      await tx
-        .update(godamStock)
-        .set({ qty: newQty, updatedAt: new Date() })
-        .where(eq(godamStock.id, stockRowId));
+    if (!isDraft) {
+      for (const [stockRowId, newQty] of updatedStockRows.entries()) {
+        await tx
+          .update(godamStock)
+          .set({ qty: newQty, updatedAt: new Date() })
+          .where(eq(godamStock.id, stockRowId));
+      }
     }
 
     // Advisory lock guarantees sequential gap-free invoice IDs under concurrency
     await tx.execute(sql`SELECT pg_advisory_xact_lock(7042101)`);
     const maxRows = await tx.execute(
-      sql`SELECT COALESCE(MAX(NULLIF(regexp_replace(id, '[^0-9]', '', 'g'), '')::int), 1044) AS max_num FROM invoices`
+      sql`SELECT COALESCE(MAX(NULLIF(regexp_replace(id, '[^0-9]', '', 'g'), '')::int), 1045) AS max_num FROM invoices`
     );
-    const nextNum = Number((maxRows.rows[0] as { max_num?: number })?.max_num ?? 1044) + 1;
+    const nextNum = Number((maxRows.rows[0] as { max_num?: number })?.max_num ?? 1045) + 1;
     const invoiceId = `INV-${nextNum}`;
 
     await tx.insert(invoices).values({
       id: invoiceId,
       date: input.date,
-      dueDate: input.paymentMethod === 'Credit' ? (input.dueDate ?? null) : null,
+      dueDate: normalizedMethod === 'Credit' ? (input.dueDate ?? null) : null,
       customerId: customer.id,
       customerName: customer.name,
       walkInName: input.walkInName?.trim() || null,
       comment: input.comment?.trim() || null,
       isWalking: customer.isWalking,
-      paymentMethod: input.paymentMethod,
-      paidAmount: effectivePaid,
+      status: isDraft ? 'draft' : 'posted',
+      paymentMethod: normalizedMethod,
+      bankAccountId: normalizedMethod === 'Bank' ? (input.bankAccountId ?? null) : null,
+      paidAmount: isDraft ? 0 : effectivePaid,
       subtotal,
       totalProfit,
       deviceName: input.deviceName,
@@ -509,34 +643,38 @@ export async function txCreateInvoice(
       });
     }
 
-    await tx.insert(ledgerEntries).values({
-      id: makeServerId('lg-b'),
-      date: input.date,
-      partyId: customer.id,
-      partyName: customer.name,
-      partyType: customer.isWalking ? 'Walking' : 'Customer',
-      entryType: 'Bill',
-      method: customer.isWalking ? (input.paymentMethod === 'Bank' ? 'Bank' : 'Cash') : 'Ledger',
-      debit: subtotal,
-      credit: 0,
-      note: `${invoiceId} · ${builtLines.map((l) => `${l.brand} (${l.godam})`).join(', ')}`,
-      deviceName: input.deviceName,
-    });
-
-    if (effectivePaid > 0) {
+    if (!isDraft) {
       await tx.insert(ledgerEntries).values({
-        id: makeServerId('lg-p'),
+        id: makeServerId('lg-b'),
         date: input.date,
         partyId: customer.id,
         partyName: customer.name,
         partyType: customer.isWalking ? 'Walking' : 'Customer',
-        entryType: 'Payment',
-        method: input.paymentMethod === 'Bank' ? 'Bank' : 'Cash',
-        debit: 0,
-        credit: effectivePaid,
-        note: `${invoiceId} · Immediate receipt`,
+        entryType: 'Bill',
+        method: customer.isWalking ? (normalizedMethod === 'Bank' ? 'Bank' : 'Cash') : 'Ledger',
+        bankAccountId: customer.isWalking && normalizedMethod === 'Bank' ? (input.bankAccountId ?? null) : null,
+        debit: subtotal,
+        credit: 0,
+        note: `${invoiceId} · ${builtLines.map((l) => `${l.brand} (${l.godam})`).join(', ')}`,
         deviceName: input.deviceName,
       });
+
+      if (effectivePaid > 0) {
+        await tx.insert(ledgerEntries).values({
+          id: makeServerId('lg-p'),
+          date: input.date,
+          partyId: customer.id,
+          partyName: customer.name,
+          partyType: customer.isWalking ? 'Walking' : 'Customer',
+          entryType: 'Payment',
+          method: normalizedMethod === 'Bank' ? 'Bank' : 'Cash',
+          bankAccountId: normalizedMethod === 'Bank' ? (input.bankAccountId ?? null) : null,
+          debit: 0,
+          credit: effectivePaid,
+          note: `${invoiceId} · Immediate receipt`,
+          deviceName: input.deviceName,
+        });
+      }
     }
 
     await emitOwnerAlert(tx, {
@@ -545,7 +683,7 @@ export async function txCreateInvoice(
       deviceName: input.deviceName,
       actorRole: input.actorRole,
       actorName: input.actorName,
-      title: `${invoiceId} billed from ${input.deviceName}`,
+      title: `${invoiceId} ${isDraft ? 'draft saved' : 'billed'} from ${input.deviceName}`,
       detail: `${customer.name} · Rs ${subtotal.toLocaleString()} (${input.paymentMethod})${
         input.dueDate ? ` · Due ${input.dueDate}` : ''
       }`,
@@ -681,6 +819,25 @@ export async function txTransferGodam(
       });
     }
 
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(7042105)`);
+    const maxTrRes = await tx.execute(
+      sql`SELECT COALESCE(MAX(NULLIF(regexp_replace(id, '[^0-9]', '', 'g'), '')::int), 0) AS max_num FROM stock_transfers WHERE id LIKE 'TRF-%'`
+    );
+    const transferId = `TRF-${String(Number((maxTrRes.rows[0] as { max_num?: number })?.max_num ?? 0) + 1).padStart(4, '0')}`;
+
+    await tx.insert(stockTransfers).values({
+      id: transferId,
+      date: getKarachiTodayIso(),
+      productId: prod.id,
+      sku: prod.sku,
+      productName: `${prod.brand} ${prod.name}`,
+      fromGodam: input.fromGodam,
+      toGodam: input.toGodam,
+      qty: input.qty,
+      status: 'posted',
+      actorName: input.actorName,
+    });
+
     await emitOwnerAlert(tx, {
       category: 'device_activity',
       severity: 'info',
@@ -689,10 +846,10 @@ export async function txTransferGodam(
       actorName: input.actorName,
       title: `Transfer ${input.qty} pcs (${input.fromGodam} -> ${input.toGodam})`,
       detail: `${prod.brand} ${prod.name}`,
-      refId: prod.id,
+      refId: transferId,
     });
 
-    return { ok: true as const };
+    return { ok: true as const, id: transferId };
   });
 }
 
@@ -705,22 +862,47 @@ export async function txScanOverdueInvoices(db: ErpDatabase, referenceDate: stri
 
   const aging = computeInvoiceAgingSummary({
     invoices: invRows.map((i) => ({
-      ...i,
-      paymentMethod: i.paymentMethod as 'Cash' | 'Bank' | 'Credit',
+      id: i.id,
+      date: i.date,
       dueDate: i.dueDate ?? undefined,
+      customerId: i.customerId,
+      customerName: i.customerName,
       walkInName: i.walkInName ?? undefined,
       comment: i.comment ?? undefined,
+      isWalking: i.isWalking,
+      status: (i.status === 'draft' || i.status === 'void' ? i.status : 'posted') as DocumentStatus,
+      voidedAt: i.voidedAt?.toISOString() ?? undefined,
+      voidReason: i.voidReason ?? undefined,
+      voidedBy: i.voidedBy ?? undefined,
+      paymentMethod: i.paymentMethod as 'Cash' | 'Bank' | 'Credit',
+      bankAccountId: i.bankAccountId ?? undefined,
+      paidAmount: i.paidAmount,
+      subtotal: i.subtotal,
+      totalProfit: i.totalProfit,
+      version: i.version,
+      deviceName: i.deviceName,
       lines: [],
     })),
     customers: custRows.map((c) => ({
-      ...c,
+      id: c.id,
+      name: c.name,
+      city: c.city,
       phone: c.phone ?? undefined,
+      isWalking: c.isWalking,
+      openingReceivable: c.openingReceivable,
     })),
     ledgerEntries: ledgerRows.map((l) => ({
-      ...l,
-      partyType: l.partyType as 'Customer' | 'Walking' | 'Supplier',
-      entryType: l.entryType as 'Opening' | 'Bill' | 'Payment' | 'Advance' | 'Payable',
-      method: l.method as 'Cash' | 'Bank' | 'Ledger',
+      id: l.id,
+      date: l.date,
+      partyId: l.partyId,
+      partyName: l.partyName,
+      partyType: l.partyType as LedgerEntry['partyType'],
+      entryType: l.entryType as LedgerEntry['entryType'],
+      method: l.method as LedgerEntry['method'],
+      bankAccountId: l.bankAccountId ?? undefined,
+      debit: l.debit,
+      credit: l.credit,
+      note: l.note,
     })),
     referenceDate,
   });
@@ -735,7 +917,7 @@ export async function txScanOverdueInvoices(db: ErpDatabase, referenceDate: stri
       category: 'overdue_payment',
       severity: 'critical',
       deviceName: 'Automated Due Monitor',
-      actorRole: 'admin_1',
+      actorRole: 'admin',
       actorName: 'Scheduler',
       title: `Overdue Payment · ${inv.customerName}`,
       detail: `${inv.id} due on ${inv.dueDate} · Balance Rs ${dueLeft.toLocaleString()}`,
@@ -1029,11 +1211,25 @@ export async function txProcessReturn(
     const allInv = await tx.select().from(invoices);
     const allLines = await tx.select().from(invoiceLines);
     const hydratedForMax = allInv.map((i) => ({
-      ...i,
+      id: i.id,
+      date: i.date,
       dueDate: i.dueDate ?? undefined,
+      customerId: i.customerId,
+      customerName: i.customerName,
       walkInName: i.walkInName ?? undefined,
       comment: i.comment ?? undefined,
+      isWalking: i.isWalking,
+      status: (i.status === 'draft' || i.status === 'void' ? i.status : 'posted') as DocumentStatus,
+      voidedAt: i.voidedAt?.toISOString() ?? undefined,
+      voidReason: i.voidReason ?? undefined,
+      voidedBy: i.voidedBy ?? undefined,
       paymentMethod: i.paymentMethod as 'Cash' | 'Bank' | 'Credit',
+      bankAccountId: i.bankAccountId ?? undefined,
+      paidAmount: i.paidAmount,
+      subtotal: i.subtotal,
+      totalProfit: i.totalProfit,
+      version: i.version,
+      deviceName: i.deviceName,
       lines: allLines
         .filter((l) => l.invoiceId === i.id)
         .map((l) => ({
@@ -1147,5 +1343,384 @@ export async function txProcessReturn(
     });
 
     return { ok: true as const, refundCredit, id: ledId };
+  });
+}
+
+export async function logServerAudit(
+  db: ErpDatabase,
+  input: {
+    actorName: string;
+    actorRole: OperatorRole;
+    deviceName: string;
+    action: string;
+    entityType: string;
+    entityId: string;
+    summary: string;
+  }
+): Promise<void> {
+  try {
+    await db.insert(auditLogs).values({
+      id: makeServerId('AUD'),
+      actorName: input.actorName,
+      actorRole: input.actorRole,
+      deviceName: input.deviceName,
+      action: input.action,
+      entityType: input.entityType,
+      entityId: input.entityId,
+      summary: input.summary,
+    });
+  } catch {
+    // non-fatal audit logging failure
+  }
+}
+
+export async function txVoidInvoice(
+  db: ErpDatabase,
+  input: {
+    invoiceId: string;
+    reason: string;
+    deviceName: string;
+    actorRole: OperatorRole;
+    actorName: string;
+  }
+) {
+  return db.transaction(async (tx) => {
+    const invRes = await tx.execute(
+      sql`SELECT id, customer_id, customer_name, is_walking, status, subtotal, paid_amount, payment_method, bank_account_id FROM invoices WHERE id = ${input.invoiceId} FOR UPDATE`
+    );
+    const inv = invRes.rows[0] as
+      | {
+          id: string;
+          customer_id: string;
+          customer_name: string;
+          is_walking: boolean;
+          status: string;
+          subtotal: number;
+          paid_amount: number;
+          payment_method: string;
+          bank_account_id: string | null;
+        }
+      | undefined;
+    if (!inv) return { ok: false as const, status: 404 as const, error: 'Invoice not found' };
+    if (inv.status === 'void') {
+      return { ok: false as const, status: 409 as const, error: 'Invoice is already voided' };
+    }
+
+    if (inv.status === 'posted') {
+      const lineRows = await tx
+        .select()
+        .from(invoiceLines)
+        .where(eq(invoiceLines.invoiceId, inv.id));
+
+      for (const l of lineRows) {
+        const stRes = await tx.execute(
+          sql`SELECT id, qty FROM godam_stock WHERE product_id = ${l.productId} AND godam_id = ${l.godamId} FOR UPDATE`
+        );
+        const row = stRes.rows[0] as { id: string; qty: number } | undefined;
+        if (row) {
+          await tx
+            .update(godamStock)
+            .set({ qty: Number(row.qty) + l.qty, updatedAt: new Date() })
+            .where(eq(godamStock.id, row.id));
+        } else {
+          await tx.insert(godamStock).values({
+            id: `${l.productId}-${l.godamId}`,
+            productId: l.productId,
+            godamId: l.godamId,
+            qty: l.qty,
+          });
+        }
+      }
+
+      const today = getKarachiTodayIso();
+      await tx.insert(ledgerEntries).values({
+        id: makeServerId('REV'),
+        date: today,
+        partyId: inv.customer_id,
+        partyName: inv.customer_name,
+        partyType: inv.is_walking ? 'Walking' : 'Customer',
+        entryType: 'Reversal',
+        method: 'Ledger',
+        debit: 0,
+        credit: Number(inv.subtotal),
+        note: `Void ${inv.id} bill reversal · ${input.reason}`,
+        deviceName: input.deviceName,
+      });
+
+      const paid = Number(inv.paid_amount);
+      if (paid > 0) {
+        await tx.insert(ledgerEntries).values({
+          id: makeServerId('REV'),
+          date: today,
+          partyId: inv.customer_id,
+          partyName: inv.customer_name,
+          partyType: inv.is_walking ? 'Walking' : 'Customer',
+          entryType: 'Reversal',
+          method: inv.payment_method === 'Bank' ? 'Bank' : 'Cash',
+          bankAccountId: inv.bank_account_id,
+          debit: paid,
+          credit: 0,
+          note: `Void ${inv.id} payment reversal · ${input.reason}`,
+          deviceName: input.deviceName,
+        });
+      }
+    }
+
+    await tx
+      .update(invoices)
+      .set({
+        status: 'void',
+        voidedAt: new Date(),
+        voidReason: input.reason,
+        voidedBy: input.actorName,
+      })
+      .where(eq(invoices.id, inv.id));
+
+    await tx.insert(auditLogs).values({
+      id: makeServerId('AUD'),
+      actorName: input.actorName,
+      actorRole: input.actorRole,
+      deviceName: input.deviceName,
+      action: 'void',
+      entityType: 'invoice',
+      entityId: inv.id,
+      summary: `Voided ${inv.id}: ${input.reason}`,
+    });
+
+    return { ok: true as const, invoiceId: inv.id };
+  });
+}
+
+export async function txVoidExpense(
+  db: ErpDatabase,
+  input: {
+    expenseId: string;
+    reason: string;
+    deviceName: string;
+    actorRole: OperatorRole;
+    actorName: string;
+  }
+) {
+  return db.transaction(async (tx) => {
+    const [existing] = await tx
+      .select()
+      .from(expenses)
+      .where(eq(expenses.id, input.expenseId));
+    if (!existing) return { ok: false as const, status: 404 as const, error: 'Expense not found' };
+    if (existing.status === 'void') {
+      return { ok: false as const, status: 409 as const, error: 'Expense already voided' };
+    }
+    await tx
+      .update(expenses)
+      .set({
+        status: 'void',
+        voidedAt: new Date(),
+        voidReason: input.reason,
+        voidedBy: input.actorName,
+      })
+      .where(eq(expenses.id, existing.id));
+    await tx.insert(auditLogs).values({
+      id: makeServerId('AUD'),
+      actorName: input.actorName,
+      actorRole: input.actorRole,
+      deviceName: input.deviceName,
+      action: 'void',
+      entityType: 'expense',
+      entityId: existing.id,
+      summary: `Voided expense ${existing.id}: ${input.reason}`,
+    });
+    return { ok: true as const, id: existing.id };
+  });
+}
+
+export async function txVoidTransfer(
+  db: ErpDatabase,
+  input: {
+    transferId: string;
+    reason: string;
+    deviceName: string;
+    actorRole: OperatorRole;
+    actorName: string;
+  }
+) {
+  return db.transaction(async (tx) => {
+    const [tr] = await tx
+      .select()
+      .from(stockTransfers)
+      .where(eq(stockTransfers.id, input.transferId));
+    if (!tr) return { ok: false as const, status: 404 as const, error: 'Transfer not found' };
+    if (tr.status === 'void') {
+      return { ok: false as const, status: 409 as const, error: 'Transfer already voided' };
+    }
+    const destRes = await tx.execute(
+      sql`SELECT id, qty FROM godam_stock WHERE product_id = ${tr.productId} AND godam_id = ${tr.toGodam} FOR UPDATE`
+    );
+    const dest = destRes.rows[0] as { id: string; qty: number } | undefined;
+    const avail = Number(dest?.qty ?? 0);
+    if (!dest || avail < tr.qty) {
+      return {
+        ok: false as const,
+        status: 409 as const,
+        error: `Cannot reverse ${tr.id}: only ${avail} pcs left in ${tr.toGodam}.`,
+      };
+    }
+    await tx
+      .update(godamStock)
+      .set({ qty: avail - tr.qty, updatedAt: new Date() })
+      .where(eq(godamStock.id, dest.id));
+
+    const srcRes = await tx.execute(
+      sql`SELECT id, qty FROM godam_stock WHERE product_id = ${tr.productId} AND godam_id = ${tr.fromGodam} FOR UPDATE`
+    );
+    const src = srcRes.rows[0] as { id: string; qty: number } | undefined;
+    if (src) {
+      await tx
+        .update(godamStock)
+        .set({ qty: Number(src.qty) + tr.qty, updatedAt: new Date() })
+        .where(eq(godamStock.id, src.id));
+    } else {
+      await tx.insert(godamStock).values({
+        id: `${tr.productId}-${tr.fromGodam}`,
+        productId: tr.productId,
+        godamId: tr.fromGodam,
+        qty: tr.qty,
+      });
+    }
+
+    await tx
+      .update(stockTransfers)
+      .set({ status: 'void', voidReason: input.reason, voidedAt: new Date() })
+      .where(eq(stockTransfers.id, tr.id));
+    await tx.insert(auditLogs).values({
+      id: makeServerId('AUD'),
+      actorName: input.actorName,
+      actorRole: input.actorRole,
+      deviceName: input.deviceName,
+      action: 'void',
+      entityType: 'transfer',
+      entityId: tr.id,
+      summary: `Voided transfer ${tr.id}: ${input.reason}`,
+    });
+    return { ok: true as const, id: tr.id };
+  });
+}
+
+export async function txPostDraftInvoice(
+  db: ErpDatabase,
+  input: {
+    invoiceId: string;
+    deviceName: string;
+    actorRole: OperatorRole;
+    actorName: string;
+  }
+) {
+  return db.transaction(async (tx) => {
+    const invRes = await tx.execute(
+      sql`SELECT id, date, customer_id, customer_name, is_walking, status, subtotal, paid_amount, payment_method, bank_account_id FROM invoices WHERE id = ${input.invoiceId} FOR UPDATE`
+    );
+    const inv = invRes.rows[0] as
+      | {
+          id: string;
+          date: string;
+          customer_id: string;
+          customer_name: string;
+          is_walking: boolean;
+          status: string;
+          subtotal: number;
+          paid_amount: number;
+          payment_method: string;
+          bank_account_id: string | null;
+        }
+      | undefined;
+    if (!inv) return { ok: false as const, status: 404 as const, error: 'Draft invoice not found' };
+    if (inv.status !== 'draft') {
+      return { ok: false as const, status: 409 as const, error: 'Only draft bills can be posted' };
+    }
+
+    const lineRows = await tx
+      .select()
+      .from(invoiceLines)
+      .where(eq(invoiceLines.invoiceId, inv.id));
+
+    for (const l of lineRows) {
+      const stRes = await tx.execute(
+        sql`SELECT id, qty FROM godam_stock WHERE product_id = ${l.productId} AND godam_id = ${l.godamId} FOR UPDATE`
+      );
+      const row = stRes.rows[0] as { id: string; qty: number } | undefined;
+      const avail = Number(row?.qty ?? 0);
+      if (!row || avail < l.qty) {
+        return {
+          ok: false as const,
+          status: 409 as const,
+          error: `Insufficient stock in ${l.godamId} for ${l.brand} ${l.productName}: available ${avail}, needed ${l.qty}.`,
+        };
+      }
+      await tx
+        .update(godamStock)
+        .set({ qty: avail - l.qty, updatedAt: new Date() })
+        .where(eq(godamStock.id, row.id));
+    }
+
+    const normMethod: 'Cash' | 'Bank' | 'Credit' =
+      inv.payment_method === 'Credit'
+        ? 'Credit'
+        : inv.payment_method === 'Cash'
+          ? 'Cash'
+          : 'Bank';
+    const subtotal = Number(inv.subtotal);
+    const effectivePaid =
+      normMethod === 'Credit'
+        ? Math.min(subtotal, Number(inv.paid_amount))
+        : subtotal;
+
+    await tx
+      .update(invoices)
+      .set({ status: 'posted', paidAmount: effectivePaid })
+      .where(eq(invoices.id, inv.id));
+
+    await tx.insert(ledgerEntries).values({
+      id: makeServerId('lg-b'),
+      date: inv.date,
+      partyId: inv.customer_id,
+      partyName: inv.customer_name,
+      partyType: inv.is_walking ? 'Walking' : 'Customer',
+      entryType: 'Bill',
+      method: inv.is_walking ? (normMethod === 'Bank' ? 'Bank' : 'Cash') : 'Ledger',
+      bankAccountId: inv.is_walking && normMethod === 'Bank' ? inv.bank_account_id : null,
+      debit: subtotal,
+      credit: 0,
+      note: `${inv.id} · ${lineRows.map((l) => `${l.brand} (${l.godamId})`).join(', ')}`,
+      deviceName: input.deviceName,
+    });
+
+    if (effectivePaid > 0) {
+      await tx.insert(ledgerEntries).values({
+        id: makeServerId('lg-p'),
+        date: inv.date,
+        partyId: inv.customer_id,
+        partyName: inv.customer_name,
+        partyType: inv.is_walking ? 'Walking' : 'Customer',
+        entryType: 'Payment',
+        method: normMethod === 'Bank' ? 'Bank' : 'Cash',
+        bankAccountId: normMethod === 'Bank' ? inv.bank_account_id : null,
+        debit: 0,
+        credit: effectivePaid,
+        note: `${inv.id} · Immediate receipt`,
+        deviceName: input.deviceName,
+      });
+    }
+
+    await tx.insert(auditLogs).values({
+      id: makeServerId('AUD'),
+      actorName: input.actorName,
+      actorRole: input.actorRole,
+      deviceName: input.deviceName,
+      action: 'post',
+      entityType: 'invoice',
+      entityId: inv.id,
+      summary: `Posted draft ${inv.id} (${subtotal.toLocaleString()})`,
+    });
+
+    return { ok: true as const, invoiceId: inv.id };
   });
 }

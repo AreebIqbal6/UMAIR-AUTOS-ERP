@@ -1,5 +1,6 @@
 import type {
   ApprovalItem,
+  AuditLogEntry,
   Customer,
   ExpenseRecord,
   LedgerEntry,
@@ -46,21 +47,51 @@ export function createAlertEntry(params: {
 }
 
 /**
- * Derives the next sequential human-readable code (e.g. INV-1046, SHF-902) above a floor.
+ * Derives the next sequential human-readable code (e.g. INV-1046, EXP-0005, SHF-902) above a floor.
  */
 export function nextSequentialId(
   existingIds: readonly string[],
   prefix: string,
-  floor: number
+  floor: number,
+  padDigits = 0
 ): string {
+  const escaped = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp(`^${escaped}-(\\d+)$`, 'i');
   const nums = existingIds
     .map((id) => {
-      const m = id.match(/\d+/);
-      return m ? Number(m[0]) : 0;
+      const m = id.match(re);
+      return m ? Number(m[1]) : 0;
     })
     .filter((n) => Number.isFinite(n));
   const nextNum = Math.max(floor, ...nums) + 1;
-  return `${prefix}-${nextNum}`;
+  const numStr = padDigits > 0 ? String(nextNum).padStart(padDigits, '0') : String(nextNum);
+  return `${prefix}-${numStr}`;
+}
+
+/**
+ * Builds an immutable chronological audit log entry.
+ */
+export function createAuditLogEntry(params: {
+  existingIds: readonly string[];
+  actorName: string;
+  actorRole: OperatorRole;
+  deviceName: string;
+  action: AuditLogEntry['action'];
+  entityType: AuditLogEntry['entityType'];
+  entityId: string;
+  summary: string;
+}): AuditLogEntry {
+  return {
+    id: nextSequentialId(params.existingIds, 'AUD', 0, 4),
+    createdAt: new Date().toISOString(),
+    actorName: params.actorName,
+    actorRole: params.actorRole,
+    deviceName: params.deviceName,
+    action: params.action,
+    entityType: params.entityType,
+    entityId: params.entityId,
+    summary: params.summary,
+  };
 }
 
 /**

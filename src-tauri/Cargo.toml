@@ -1,0 +1,28 @@
+[package]
+name = "umair-autos-erp"
+version = "2.0.0"
+description = "Umair Autos Wholesale Radiator Dealer ERP (Karachi)"
+authors = ["Umair Autos"]
+license = "UNLICENSED"
+repository = "https://github.com/AreebIqbal6/UMAIR-AUTOS-ERP"
+edition = "2021"
+rust-version = "1.77.2"
+
+[lib]
+name = "umair_autos_erp_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-fs = "2"
+tauri-plugin-os = "2"
+tauri-plugin-process = "2"
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri-plugin-updater = "2"

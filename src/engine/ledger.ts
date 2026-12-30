@@ -1,4 +1,10 @@
-import { Customer, ExpenseRecord, LedgerEntry, SupplierPayable } from '../schemas/erpSchemas.js';
+import {
+  BankAccount,
+  Customer,
+  ExpenseRecord,
+  LedgerEntry,
+  SupplierPayable,
+} from '../schemas/erpSchemas.js';
 
 export interface PartyBalance {
   partyId: string;
@@ -16,15 +22,15 @@ export function computeCustomerBalance(
   customer: Customer,
   entries: LedgerEntry[]
 ): PartyBalance {
-  let totalBilled = Math.max(0, customer.openingReceivable);
+  let totalBilled = Math.max(0, Math.round(customer.openingReceivable));
   let totalPaid = 0;
 
   for (const e of entries) {
     if (e.partyId !== customer.id) continue;
-    totalBilled += e.debit;
+    totalBilled += Math.round(e.debit);
     // Cash/Bank return refunds are paid back immediately, so net Khata due stays unchanged
     if (e.entryType === 'Return' && e.method !== 'Ledger') continue;
-    totalPaid += e.credit;
+    totalPaid += Math.round(e.credit);
   }
 
   const net = totalBilled - totalPaid;
@@ -77,6 +83,8 @@ export function computeDailyReceivables(
 }
 
 export interface CashDrawerSummary {
+  openingCash: number;
+  openingBank: number;
   cashInDrawer: number;
   bankBalance: number;
   totalLiquid: number;
@@ -88,6 +96,11 @@ export interface CashDrawerSummary {
   supplierBankOutflows: number;
   customerCashOutflows: number;
   customerBankOutflows: number;
+  cashReversals: number;
+  cashLoansOut: number;
+  cashReturnRefunds: number;
+  totalCashOutflows: number;
+  totalBankOutflows: number;
   totalExpenses: number;
 }
 
@@ -103,45 +116,59 @@ export function computeCashDrawerSummary(
   let supplierBankOutflows = 0;
   let customerCashOutflows = 0;
   let customerBankOutflows = 0;
+  let cashReversals = 0;
+  let cashLoansOut = 0;
+  let cashReturnRefunds = 0;
 
   for (const e of entries) {
     if (e.partyType === 'Supplier') {
-      // Support both proper debit payouts and legacy payable-credit payout backups safely
       const outflow = e.debit > 0 ? e.debit : e.entryType === 'Payable' && e.credit > 0 ? e.credit : 0;
       if (outflow > 0) {
-        if (e.method === 'Cash') supplierCashOutflows += outflow;
-        if (e.method === 'Bank') supplierBankOutflows += outflow;
+        if (e.method === 'Cash') supplierCashOutflows += Math.round(outflow);
+        if (e.method === 'Bank') supplierBankOutflows += Math.round(outflow);
       }
       continue;
     }
-    if ((e.entryType === 'Loan' || e.entryType === 'Cash Reversal') && e.debit > 0) {
-      if (e.method === 'Cash') customerCashOutflows += e.debit;
-      if (e.method === 'Bank') customerBankOutflows += e.debit;
+    if ((e.entryType === 'Loan' || e.entryType === 'Cash Reversal' || e.entryType === 'Reversal') && e.debit > 0) {
+      const amt = Math.round(e.debit);
+      if (e.method === 'Cash') {
+        customerCashOutflows += amt;
+        if (e.entryType === 'Loan') cashLoansOut += amt;
+        else cashReversals += amt;
+      }
+      if (e.method === 'Bank') customerBankOutflows += amt;
       continue;
     }
     if (e.entryType === 'Return') {
-      if (e.method === 'Cash') customerCashOutflows += e.credit;
-      if (e.method === 'Bank') customerBankOutflows += e.credit;
+      const amt = Math.round(e.credit);
+      if (e.method === 'Cash') {
+        customerCashOutflows += amt;
+        cashReturnRefunds += amt;
+      }
+      if (e.method === 'Bank') customerBankOutflows += amt;
       continue;
     }
     if (e.credit <= 0) continue;
-    if (e.method === 'Cash') cashInflows += e.credit;
-    if (e.method === 'Bank') bankInflows += e.credit;
+    if (e.method === 'Cash') cashInflows += Math.round(e.credit);
+    if (e.method === 'Bank') bankInflows += Math.round(e.credit);
   }
 
   let cashExpenses = 0;
   let bankExpenses = 0;
   for (const ex of expenses) {
-    if (ex.method === 'Cash') cashExpenses += ex.amount;
-    if (ex.method === 'Bank') bankExpenses += ex.amount;
+    if (ex.status === 'void') continue;
+    if (ex.method === 'Cash') cashExpenses += Math.round(ex.amount);
+    if (ex.method === 'Bank') bankExpenses += Math.round(ex.amount);
   }
 
-  const cashInDrawer =
-    openingCash + cashInflows - cashExpenses - supplierCashOutflows - customerCashOutflows;
-  const bankBalance =
-    openingBank + bankInflows - bankExpenses - supplierBankOutflows - customerBankOutflows;
+  const totalCashOutflows = cashExpenses + supplierCashOutflows + customerCashOutflows;
+  const totalBankOutflows = bankExpenses + supplierBankOutflows + customerBankOutflows;
+  const cashInDrawer = Math.round(openingCash) + cashInflows - totalCashOutflows;
+  const bankBalance = Math.round(openingBank) + bankInflows - totalBankOutflows;
 
   return {
+    openingCash: Math.round(openingCash),
+    openingBank: Math.round(openingBank),
     cashInDrawer,
     bankBalance,
     totalLiquid: cashInDrawer + bankBalance,
@@ -153,8 +180,63 @@ export function computeCashDrawerSummary(
     supplierBankOutflows,
     customerCashOutflows,
     customerBankOutflows,
+    cashReversals,
+    cashLoansOut,
+    cashReturnRefunds,
+    totalCashOutflows,
+    totalBankOutflows,
     totalExpenses: cashExpenses + bankExpenses,
   };
+}
+
+export interface BankAccountSummary {
+  account: BankAccount;
+  inflows: number;
+  outflows: number;
+  balance: number;
+}
+
+export function computeBankAccountBalances(
+  accounts: readonly BankAccount[],
+  entries: readonly LedgerEntry[],
+  expenses: readonly ExpenseRecord[]
+): BankAccountSummary[] {
+  const defaultId = accounts[0]?.id;
+  return accounts.map((account) => {
+    let inflows = 0;
+    let outflows = 0;
+    for (const e of entries) {
+      if (e.method !== 'Bank') continue;
+      const targetId = e.bankAccountId || defaultId;
+      if (targetId !== account.id) continue;
+      if (e.partyType === 'Supplier') {
+        const out = e.debit > 0 ? e.debit : e.entryType === 'Payable' && e.credit > 0 ? e.credit : 0;
+        outflows += Math.round(out);
+      } else if (
+        (e.entryType === 'Loan' || e.entryType === 'Cash Reversal' || e.entryType === 'Reversal') &&
+        e.debit > 0
+      ) {
+        outflows += Math.round(e.debit);
+      } else if (e.entryType === 'Return' && e.credit > 0) {
+        outflows += Math.round(e.credit);
+      } else if (e.credit > 0) {
+        inflows += Math.round(e.credit);
+      }
+    }
+    for (const ex of expenses) {
+      if (ex.status === 'void' || ex.method !== 'Bank') continue;
+      const targetId = ex.bankAccountId || defaultId;
+      if (targetId !== account.id) continue;
+      outflows += Math.round(ex.amount);
+    }
+    const opening = Math.round(account.openingBalance);
+    return {
+      account,
+      inflows,
+      outflows,
+      balance: opening + inflows - outflows,
+    };
+  });
 }
 
 export interface CashFlowTransaction {
@@ -206,7 +288,7 @@ export function computeCashFlowTransactions(
       continue;
     }
 
-    if ((e.entryType === 'Loan' || e.entryType === 'Cash Reversal') && e.debit > 0) {
+    if ((e.entryType === 'Loan' || e.entryType === 'Cash Reversal' || e.entryType === 'Reversal') && e.debit > 0) {
       raw.push({
         id: e.id,
         date: e.date,
@@ -260,6 +342,7 @@ export function computeCashFlowTransactions(
   }
 
   for (const ex of expenses) {
+    if (ex.status === 'void') continue;
     raw.push({
       id: ex.id,
       date: ex.date,
@@ -410,14 +493,51 @@ export function computeSupplierRunningStatement(
     .sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
 
   const billedInEntries = supEntries.reduce((s, e) => s + e.credit, 0);
-  const unrecordedOpening = Math.max(0, supplier.totalBilled - billedInEntries);
-  let balance = unrecordedOpening;
-  let openingBeforeRange = balance;
+  const paidInEntries = supEntries.reduce((s, e) => s + e.debit, 0);
+  const unrecordedBilled = Math.max(0, supplier.totalBilled - billedInEntries);
+  const unrecordedPaid = Math.max(0, supplier.totalPaid - paidInEntries);
+
+  const syntheticEntries: LedgerEntry[] = [];
+  if (unrecordedBilled > 0) {
+    syntheticEntries.push({
+      id: `${supplier.id}-op-bill`,
+      date: '2026-11-01',
+      partyId: supplier.id,
+      partyName: supplier.vendorName,
+      partyType: 'Supplier',
+      entryType: 'Opening',
+      method: 'Ledger',
+      debit: 0,
+      credit: unrecordedBilled,
+      note: 'Opening billed balance',
+    });
+  }
+  if (unrecordedPaid > 0) {
+    syntheticEntries.push({
+      id: `${supplier.id}-op-paid`,
+      date: '2026-11-01',
+      partyId: supplier.id,
+      partyName: supplier.vendorName,
+      partyType: 'Supplier',
+      entryType: 'Payment',
+      method: 'Ledger',
+      debit: unrecordedPaid,
+      credit: 0,
+      note: 'Opening paid balance',
+    });
+  }
+
+  const combined = [...syntheticEntries, ...supEntries].sort(
+    (a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id)
+  );
+
+  let balance = 0;
+  let openingBeforeRange = 0;
   let totalDebit = 0;
   let totalCredit = 0;
   const rows: PartyStatementRow[] = [];
 
-  for (const e of supEntries) {
+  for (const e of combined) {
     const nextBal = Math.max(0, balance + e.credit - e.debit);
     if (startDate && e.date < startDate) {
       balance = nextBal;
@@ -433,8 +553,8 @@ export function computeSupplierRunningStatement(
     const refMatch = e.note.match(/(RCV-\d+|CH-[A-Z0-9-]+)/i);
     rows.push({
       entry: e,
-      refNo: refMatch ? refMatch[1] : e.method,
-      voucherNo: e.id.toUpperCase(),
+      refNo: refMatch ? refMatch[1] : e.entryType === 'Opening' ? 'OPENING' : e.method,
+      voucherNo: e.entryType === 'Opening' ? 'OPEN' : e.id.toUpperCase(),
       runningBalance: balance,
     });
   }
@@ -493,7 +613,7 @@ export function computeCashFlowTimeline(
       }
       continue;
     }
-    if ((e.entryType === 'Loan' || e.entryType === 'Cash Reversal') && e.debit > 0) {
+    if ((e.entryType === 'Loan' || e.entryType === 'Cash Reversal' || e.entryType === 'Reversal') && e.debit > 0) {
       if (e.method === 'Cash') day.cashOut += e.debit;
       if (e.method === 'Bank') day.bankOut += e.debit;
       continue;
@@ -510,6 +630,7 @@ export function computeCashFlowTimeline(
   }
 
   for (const ex of expenses) {
+    if (ex.status === 'void') continue;
     const day = ensureDay(ex.date);
     if (ex.method === 'Cash') {
       day.cashExpense += ex.amount;

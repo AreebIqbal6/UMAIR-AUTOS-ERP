@@ -31,7 +31,7 @@ export async function requireAuthenticatedOperator(
 ): Promise<Response | void> {
   if (!isDatabaseConfigured()) {
     return c.json(
-      { ok: false, mode: 'standalone-local', error: 'Neon Postgres is not configured; using local vault mode.' },
+      { ok: false, mode: 'standalone-local', error: 'Remote database is not configured; using local vault mode.' },
       503
     );
   }

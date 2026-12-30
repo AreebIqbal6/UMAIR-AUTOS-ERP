@@ -21,7 +21,7 @@ export const user = pgTable('user', {
   email: text('email').notNull().unique(),
   emailVerified: boolean('email_verified').notNull().default(false),
   image: text('image'),
-  role: text('role').notNull().default('billing_clerk'),
+  role: text('role').notNull().default('counter'),
   createdAt: timestamp('created_at').notNull().defaultNow(),
   updatedAt: timestamp('updated_at').notNull().defaultNow(),
 });
@@ -84,7 +84,7 @@ export const deviceTerminals = pgTable(
   {
     id: text('id').primaryKey(),
     deviceName: text('device_name').notNull(),
-    assignedRole: text('assigned_role').notNull().default('accountant'),
+    assignedRole: text('assigned_role').notNull().default('counter'),
     lastActorName: text('last_actor_name').notNull().default('System'),
     lastSeenAt: timestamp('last_seen_at').notNull().defaultNow(),
     isActive: boolean('is_active').notNull().default(true),
@@ -162,6 +162,7 @@ export const products = pgTable(
     sellPrice: integer('sell_price').notNull().default(0),
     kgPerPc: numeric('kg_per_pc', { precision: 10, scale: 2 }).notNull().default('1'),
     reorderPoint: integer('reorder_point').notNull().default(5),
+    archivedAt: timestamp('archived_at'),
     updatedAt: timestamp('updated_at').notNull().defaultNow(),
   },
   (table) => [
@@ -228,6 +229,7 @@ export const suppliers = pgTable('suppliers', {
   totalBilled: integer('total_billed').notNull().default(0),
   totalPaid: integer('total_paid').notNull().default(0),
   note: text('note').notNull().default(''),
+  deletedAt: timestamp('deleted_at'),
 });
 
 export const receivingBatches = pgTable(
@@ -288,10 +290,16 @@ export const invoices = pgTable(
     walkInName: text('walk_in_name'),
     comment: text('comment'),
     isWalking: boolean('is_walking').notNull().default(false),
+    status: text('status').notNull().default('posted'), // draft | posted | void
+    voidedAt: timestamp('voided_at'),
+    voidReason: text('void_reason'),
+    voidedBy: text('voided_by'),
     paymentMethod: text('payment_method').notNull(), // Cash | Bank | Credit
+    bankAccountId: text('bank_account_id'),
     paidAmount: integer('paid_amount').notNull().default(0),
     subtotal: integer('subtotal').notNull(),
     totalProfit: integer('total_profit').notNull(),
+    version: integer('version').notNull().default(1),
     deviceName: text('device_name').notNull().default('Madina Plaza Counter PC'),
     idempotencyKey: text('idempotency_key'),
     createdAt: timestamp('created_at').notNull().defaultNow(),
@@ -343,14 +351,17 @@ export const ledgerEntries = pgTable(
     partyType: text('party_type').notNull(), // Customer | Walking | Supplier
     entryType: text('entry_type').notNull(), // Opening | Bill | Payment | Advance | Payable
     method: text('method').notNull(), // Cash | Bank | Ledger
+    bankAccountId: text('bank_account_id'),
     debit: integer('debit').notNull().default(0),
     credit: integer('credit').notNull().default(0),
     note: text('note').notNull().default(''),
+    idempotencyKey: text('idempotency_key'),
     deviceName: text('device_name').notNull().default('Madina Plaza Counter PC'),
     createdAt: timestamp('created_at').notNull().defaultNow(),
   },
   (table) => [
     index('ledger_party_date_idx').on(table.partyId, table.date),
+    uniqueIndex('ledger_idempotency_idx').on(table.idempotencyKey),
     check('ledger_amounts_nonneg_chk', sql`${table.debit} >= 0 AND ${table.credit} >= 0`),
   ]
 );
@@ -364,26 +375,39 @@ export const expenses = pgTable(
     category: text('category').notNull(),
     amount: integer('amount').notNull(),
     method: text('method').notNull(), // Cash | Bank
+    paymentLabel: text('payment_label').notNull().default('Cash'),
+    bankAccountId: text('bank_account_id'),
+    status: text('status').notNull().default('posted'), // posted | void
+    voidedAt: timestamp('voided_at'),
+    voidReason: text('void_reason'),
+    voidedBy: text('voided_by'),
+    idempotencyKey: text('idempotency_key'),
     deviceName: text('device_name').notNull().default('Madina Plaza Counter PC'),
     createdAt: timestamp('created_at').notNull().defaultNow(),
   },
   (table) => [
     index('expenses_date_idx').on(table.date),
+    uniqueIndex('expenses_idempotency_idx').on(table.idempotencyKey),
     check('expenses_amount_pos_chk', sql`${table.amount} > 0`),
   ]
 );
 
-export const shifts = pgTable('shifts', {
-  id: text('id').primaryKey(),
-  date: text('date').notNull(),
-  operatorName: text('operator_name').notNull(),
-  expectedCash: integer('expected_cash').notNull(),
-  countedCash: integer('counted_cash').notNull(),
-  variance: integer('variance').notNull(),
-  bankTotal: integer('bank_total').notNull(),
-  note: text('note').notNull().default(''),
-  deviceName: text('device_name').notNull().default('Madina Plaza Counter PC'),
-});
+export const shifts = pgTable(
+  'shifts',
+  {
+    id: text('id').primaryKey(),
+    date: text('date').notNull(),
+    operatorName: text('operator_name').notNull(),
+    expectedCash: integer('expected_cash').notNull(),
+    countedCash: integer('counted_cash').notNull(),
+    variance: integer('variance').notNull(),
+    bankTotal: integer('bank_total').notNull(),
+    note: text('note').notNull().default(''),
+    idempotencyKey: text('idempotency_key'),
+    deviceName: text('device_name').notNull().default('Madina Plaza Counter PC'),
+  },
+  (table) => [uniqueIndex('shifts_idempotency_idx').on(table.idempotencyKey)]
+);
 
 export const approvals = pgTable('approvals', {
   id: text('id').primaryKey(),
@@ -426,3 +450,75 @@ export const profilePermissions = pgTable('profile_permissions', {
   canViewProfit: boolean('can_view_profit').notNull().default(false),
   updatedAt: timestamp('updated_at').notNull().defaultNow(),
 });
+
+// ---------------------------------------------------------------------------
+// 6. Bank Accounts, Shop Settings, Transfers & Immutable Audit Log
+// ---------------------------------------------------------------------------
+
+export const bankAccounts = pgTable('bank_accounts', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  bankName: text('bank_name').notNull(),
+  accountNo: text('account_no').notNull(),
+  type: text('type').notNull().default('Bank Transfer'), // Bank Transfer | JazzCash | Easypaisa
+  openingBalance: integer('opening_balance').notNull().default(0),
+  isActive: boolean('is_active').notNull().default(true),
+  createdAt: timestamp('created_at').notNull().defaultNow(),
+});
+
+export const shopSettings = pgTable('shop_settings', {
+  id: text('id').primaryKey().default('default'),
+  shopName: text('shop_name').notNull().default('Umair Autos'),
+  tagline: text('tagline').notNull().default('Wholesale Radiator Dealer'),
+  address: text('address').notNull().default('Madina Plaza, Shop # G-11, M.A. Jinnah Road, Karachi'),
+  phone: text('phone').notNull().default('+92 333 3018956'),
+  secondaryPhone: text('secondary_phone').notNull().default('+92 334 3978359'),
+  ntn: text('ntn').notNull().default(''),
+  strn: text('strn').notNull().default(''),
+  email: text('email').notNull().default('sheikh_umair1993@hotmail.com'),
+  logoUrl: text('logo_url').notNull().default('/brand/umair-autos-logo.png'),
+  receiptFormat: text('receipt_format').notNull().default('80mm'),
+  invoicePrefix: text('invoice_prefix').notNull().default('INV'),
+  updatedAt: timestamp('updated_at').notNull().defaultNow(),
+});
+
+export const stockTransfers = pgTable(
+  'stock_transfers',
+  {
+    id: text('id').primaryKey(),
+    date: text('date').notNull(),
+    productId: text('product_id')
+      .notNull()
+      .references(() => products.id),
+    sku: text('sku').notNull(),
+    productName: text('product_name').notNull(),
+    fromGodam: text('from_godam').notNull(),
+    toGodam: text('to_godam').notNull(),
+    qty: integer('qty').notNull(),
+    status: text('status').notNull().default('posted'),
+    voidReason: text('void_reason'),
+    voidedAt: timestamp('voided_at'),
+    actorName: text('actor_name').notNull().default('Operator'),
+    createdAt: timestamp('created_at').notNull().defaultNow(),
+  },
+  (table) => [
+    index('stock_transfers_date_idx').on(table.date),
+    check('stock_transfers_qty_pos_chk', sql`${table.qty} > 0`),
+  ]
+);
+
+export const auditLogs = pgTable(
+  'audit_logs',
+  {
+    id: text('id').primaryKey(),
+    createdAt: timestamp('created_at').notNull().defaultNow(),
+    actorName: text('actor_name').notNull(),
+    actorRole: text('actor_role').notNull(),
+    deviceName: text('device_name').notNull(),
+    action: text('action').notNull(),
+    entityType: text('entity_type').notNull(),
+    entityId: text('entity_id').notNull(),
+    summary: text('summary').notNull(),
+  },
+  (table) => [index('audit_logs_created_idx').on(table.createdAt)]
+);

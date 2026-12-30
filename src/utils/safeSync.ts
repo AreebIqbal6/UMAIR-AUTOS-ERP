@@ -5,16 +5,24 @@ export interface OfflineSyncMutation {
   id: string;
   kind:
     | 'INVOICE'
+    | 'POST_DRAFT_INVOICE'
+    | 'VOID_INVOICE'
     | 'STOCK_INTAKE'
     | 'TRANSFER_GODAM'
+    | 'VOID_TRANSFER'
     | 'PAYMENT'
     | 'EXPENSE'
+    | 'VOID_EXPENSE'
     | 'SHIFT_CLOSE'
     | 'ADD_WAREHOUSE'
     | 'ADD_BRAND'
     | 'ADD_CUSTOMER'
     | 'ADD_SUPPLIER'
+    | 'UPDATE_SUPPLIER'
+    | 'DELETE_SUPPLIER'
     | 'ADD_PRODUCT'
+    | 'UPDATE_PRODUCT'
+    | 'ARCHIVE_PRODUCT'
     | 'UPDATE_PRICING'
     | 'RECEIVE_BATCH'
     | 'CREATE_APPROVAL'
@@ -24,6 +32,9 @@ export interface OfflineSyncMutation {
     | 'SUPPLIER_PAYMENT'
     | 'OPENING_STOCK'
     | 'OPENING_BALANCES'
+    | 'SAVE_SETTINGS'
+    | 'UPSERT_BANK_ACCOUNT'
+    | 'DELETE_BANK_ACCOUNT'
     | 'DEVICE_REQUEST'
     | 'DEVICE_DECIDE'
     | 'DELETE_DEVICE'
@@ -113,16 +124,24 @@ export async function clearSyncQueue(): Promise<void> {
 
 export const KIND_ENDPOINT_MAP: Record<OfflineSyncMutation['kind'], string> = {
   INVOICE: '/api/erp/invoices',
+  POST_DRAFT_INVOICE: '/api/erp/invoices/post',
+  VOID_INVOICE: '/api/erp/invoices/void',
   STOCK_INTAKE: '/api/erp/intake',
   TRANSFER_GODAM: '/api/erp/transfer',
+  VOID_TRANSFER: '/api/erp/transfers/void',
   PAYMENT: '/api/erp/payments',
   EXPENSE: '/api/erp/expenses',
+  VOID_EXPENSE: '/api/erp/expenses/void',
   SHIFT_CLOSE: '/api/erp/shifts',
   ADD_WAREHOUSE: '/api/erp/warehouses',
   ADD_BRAND: '/api/erp/brands',
   ADD_CUSTOMER: '/api/erp/customers',
   ADD_SUPPLIER: '/api/erp/suppliers',
+  UPDATE_SUPPLIER: '/api/erp/suppliers/update',
+  DELETE_SUPPLIER: '/api/erp/suppliers/delete',
   ADD_PRODUCT: '/api/erp/products',
+  UPDATE_PRODUCT: '/api/erp/products/update',
+  ARCHIVE_PRODUCT: '/api/erp/products/archive',
   UPDATE_PRICING: '/api/erp/pricing',
   RECEIVE_BATCH: '/api/erp/receiving-batches',
   CREATE_APPROVAL: '/api/erp/approvals',
@@ -132,6 +151,9 @@ export const KIND_ENDPOINT_MAP: Record<OfflineSyncMutation['kind'], string> = {
   SUPPLIER_PAYMENT: '/api/erp/supplier-payments',
   OPENING_STOCK: '/api/erp/opening-stock',
   OPENING_BALANCES: '/api/erp/opening-balances',
+  SAVE_SETTINGS: '/api/erp/settings',
+  UPSERT_BANK_ACCOUNT: '/api/erp/bank-accounts',
+  DELETE_BANK_ACCOUNT: '/api/erp/bank-accounts/delete',
   DEVICE_REQUEST: '/api/erp/devices/request',
   DEVICE_DECIDE: '/api/erp/devices/decide',
   DELETE_DEVICE: '/api/erp/devices/delete',

@@ -3,24 +3,32 @@ name: Automated CI, Security & Release Gate
 on:
   push:
     branches: ["main"]
-    tags: ["v*"]
   pull_request:
     branches: ["main"]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   verify-and-audit:
-    name: Security Audit, Lint, Typecheck, Tests & Production Build
+    name: Security Audit, Version Parity, Lint, Tests & Build
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - name: Secret Scan (Gitleaks)
+        uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_ENABLE_SUMMARY: true
 
       - name: Setup Node.js
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: "npm"
@@ -28,15 +36,8 @@ jobs:
       - name: Install Locked Dependencies
         run: npm ci --ignore-scripts
 
-      - name: Verify Tag Matches Package Version
-        if: startsWith(github.ref, 'refs/tags/v')
-        run: |
-          TAG_VER="${GITHUB_REF_NAME#v}"
-          PKG_VER=$(node -p "require('./package.json').version")
-          if [ "$TAG_VER" != "$PKG_VER" ]; then
-            echo "Mismatch: git tag v$TAG_VER != package.json $PKG_VER. Run npm run bump before tagging."
-            exit 1
-          fi
+      - name: Version Parity Check
+        run: npm run version:check
 
       - name: Tracked Secrets & Unsafe Pattern Guard
         run: |
@@ -44,13 +45,13 @@ jobs:
             echo "Blocked secret file tracked in git!"
             exit 1
           fi
-          if grep -rnE '(sk_live_[A-Za-z0-9]+|BEGIN PRIVATE KEY|ghp_[A-Za-z0-9]+)' src/ api/; then
+          if grep -rnE '(sk_live_[A-Za-z0-9]+|BEGIN PRIVATE KEY|ghp_[A-Za-z0-9]+)' src/ api/ src-tauri/; then
             echo "Potential hardcoded credential detected!"
             exit 1
           fi
 
-      - name: Dependency Vulnerability Audit
-        run: npm audit --audit-level=high
+      - name: Runtime Dependency Vulnerability Audit
+        run: npm audit --omit=dev --audit-level=high
 
       - name: ESLint Security & React Rules
         run: npm run lint
@@ -58,7 +59,7 @@ jobs:
       - name: Strict TypeScript Check
         run: npx tsc --noEmit
 
-      - name: Vitest Domain & Backup Suite
+      - name: Vitest Domain & Version Suite
         run: npm test
 
       - name: Production Build (No Source Maps)

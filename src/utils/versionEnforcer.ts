@@ -2,6 +2,14 @@ import pkg from '../../package.json';
 
 export const CURRENT_APP_VERSION = pkg.version;
 
+export interface RemoteVersionInfo {
+  latestVersion: string;
+  minRequiredVersion: string;
+  releaseNotes: string;
+  updatedAt: string;
+  downloadUrl?: string;
+}
+
 export function compareVersions(vA: string, vB: string): number {
   if (!vA || !vB) return 0;
   const cleanA = vA.replace(/^[vV]/, '').trim();
@@ -29,33 +37,65 @@ export function isVersionOutdated(
   return compareVersions(clientVersion, minRequiredVersion) < 0;
 }
 
-export async function fetchRemoteVersionInfo(): Promise<{
-  latestVersion: string;
-  minRequiredVersion: string;
-}> {
-  let highestRequired = CURRENT_APP_VERSION;
+const SEMVER_PATTERN = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/;
+
+function normalizeRemoteVersion(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.replace(/^[vV]/, '').trim();
+  return SEMVER_PATTERN.test(trimmed) ? trimmed : null;
+}
+
+export async function fetchRemoteVersionInfo(baseUrl = ''): Promise<RemoteVersionInfo> {
   let highestLatest = CURRENT_APP_VERSION;
+  let highestRequired = CURRENT_APP_VERSION;
+  let releaseNotes = '';
+  let updatedAt = '';
+  let downloadUrl: string | undefined;
 
   try {
-    const res = await fetch(`/version.json?t=${Date.now()}`, {
+    const cleanBase = baseUrl.replace(/\/+$/, '');
+    const res = await fetch(`${cleanBase}/version.json?t=${Date.now()}`, {
       cache: 'no-store',
       headers: { 'Cache-Control': 'no-cache, no-store, must-revalidate' },
     });
     if (res.ok) {
-      const data = (await res.json()) as { version?: string; minRequiredVersion?: string };
-      if (data.version && compareVersions(data.version, highestLatest) > 0) {
-        highestLatest = data.version;
-      }
-      if (data.minRequiredVersion && compareVersions(data.minRequiredVersion, highestRequired) > 0) {
-        highestRequired = data.minRequiredVersion;
+      const contentType = res.headers.get('content-type') || '';
+      if (!contentType || contentType.includes('json')) {
+        const data = (await res.json()) as {
+          version?: unknown;
+          minRequiredVersion?: unknown;
+          releaseNotes?: unknown;
+          updatedAt?: unknown;
+          downloadUrl?: unknown;
+        };
+        const parsedLatest = normalizeRemoteVersion(data.version);
+        const parsedMin = normalizeRemoteVersion(data.minRequiredVersion);
+        if (parsedLatest && compareVersions(parsedLatest, highestLatest) > 0) {
+          highestLatest = parsedLatest;
+        }
+        if (parsedMin && compareVersions(parsedMin, highestRequired) > 0) {
+          highestRequired = parsedMin;
+        }
+        if (typeof data.releaseNotes === 'string') {
+          releaseNotes = data.releaseNotes.trim().slice(0, 1200);
+        }
+        if (typeof data.updatedAt === 'string') {
+          updatedAt = data.updatedAt;
+        }
+        if (typeof data.downloadUrl === 'string' && data.downloadUrl.startsWith('https://')) {
+          downloadUrl = data.downloadUrl;
+        }
       }
     }
   } catch {
-    // offline or transient failure
+    // offline or transient failure — never break counter billing
   }
 
   return {
     latestVersion: highestLatest,
     minRequiredVersion: highestRequired,
+    releaseNotes,
+    updatedAt,
+    downloadUrl,
   };
 }

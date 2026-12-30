@@ -1,5 +1,6 @@
 {
-  "version": "1.0.0",
-  "minRequiredVersion": "1.0.0",
-  "updatedAt": "2026-12-20T13:52:38.283Z"
+  "version": "2.0.0",
+  "minRequiredVersion": "2.0.0",
+  "releaseNotes": "Umair Autos ERP v2.0.0: Full role-based Counter/Accountant/Admin rebuild, exact rupee reconciliation, installable Windows desktop app, and signed OTA auto-updates.",
+  "updatedAt": "2026-12-30T18:51:36.966Z"
 }

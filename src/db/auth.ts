@@ -34,7 +34,7 @@ function createAuthInstance() {
         role: {
           type: 'string',
           required: false,
-          defaultValue: 'accountant',
+          defaultValue: 'counter',
           input: false,
         },
       },
@@ -52,13 +52,15 @@ function createAuthInstance() {
       'http://localhost:5173',
       'http://localhost:4173',
       'https://umairautoserp.vercel.app',
+      'http://tauri.localhost',
+      'tauri://localhost',
       ...(process.env.VERCEL_URL ? [`https://${process.env.VERCEL_URL}`] : []),
     ],
   });
 }
 
 /**
- * Returns initialized Better Auth handler when Neon Postgres is configured, or null in standalone local mode.
+ * Returns initialized Better Auth handler when cloud database is configured, or null in standalone local mode.
  */
 export function getAuth() {
   if (!cachedAuth) {

@@ -1,8 +1,14 @@
-# Changelog — Maxim Thermal Engineering ERP
+# Changelog — Umair Autos ERP
 
-## v1.0.0 (2026-12-01)
-- Cadra Shell x Maxim Thermal Engineering hybrid ERP interface (`#c62828` crimson, `#0f2a4d` navy, `#f3f4f6` steel canvas)
-- Multi-Godam (`G1–G5`) bay grids with Used/Free/Inbound tracking & automatic invoice split fulfillment
-- Moving weighted-average costing & dual-unit (`pc`/`kg`) invoicing with multi-page A4 & 80mm Maxim receipts
-- Auto-ledgers (Receivables & Supplier Payables), Cash Drawer & Shift Z-Report, 9-Week Dispatch & SKU Dot Heatmaps
-- Offline-first IndexedDB vault, automatic backup sync queue, PWA service worker, PDF & Excel exports, WhatsApp dispatch
+All notable releases of **Umair Autos ERP** (Web, PWA, and Windows Desktop Installer) are documented here.
+
+## [2.0.0] - 2026-12-30
+- Complete role-based ERP rebuild with flat labeled sidebar for Counter (`/`), Accountant (`/accountant`), and Owner/Admin (`/admin`) portals.
+- P0 accounting integrity fixes: integer PKR amounts, draft → posted → void state machine with automatic stock/ledger rollback, overpayment caps, reconciled cash drawer, bank ledger opening balances, and full supplier payable statements.
+- Hardened Counter login (`/login`) with zero cost/profit leakage in counter payloads and strict server-side RBAC.
+- Added installable **Tauri v2 Windows Desktop App** (`.exe` NSIS installer) with offline-first bundled assets, least-privilege capabilities, strict CSP (no `'unsafe-eval'`), and SSRF-safe private-LAN thermal receipt printing.
+- Added **Ed25519-signed auto-updates** (desktop `latest.json` via GitHub Releases) and **Web/PWA OTA updates** (`/version.json`) with visible version badges across Login, Sidebar, and Shop Settings → Software Version & Auto-Updates.
+- Added SHA-pinned GitHub Actions CI, Gitleaks secret scanning, version parity gate, fixed nightly backup workflow, and automated signed desktop release workflow.
+
+## [1.0.0] - 2026-12-01
+- Initial Umair Autos wholesale radiator dealer ERP release covering 7 Karachi warehouses (`1FA`, `1FB`, `BSM`, `GSA–GSC`, `KRG`), weighted average costing, party khata, cash drawer Z-Reports, and offline IndexedDB backup vault.

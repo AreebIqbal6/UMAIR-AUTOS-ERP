@@ -1,0 +1,55 @@
+export const WALKING_CUSTOMER_LABEL = 'Walking Customer (Cash)';
+
+/**
+ * Formats integer PKR amount consistently with comma separators (e.g. "Rs 28,111,000").
+ */
+export function formatPkr(amount: number): string {
+  const safe = Number.isFinite(amount) ? Math.round(amount) : 0;
+  if (safe < 0) return `-Rs ${Math.abs(safe).toLocaleString('en-US')}`;
+  return `Rs ${safe.toLocaleString('en-US')}`;
+}
+
+/**
+ * Formats grammatically correct singular/plural label (e.g. "1 bill" / "3 bills", "1 pc" / "5 pcs").
+ */
+export function pluralize(count: number, singular: string, plural?: string): string {
+  const safe = Math.abs(count);
+  const word = safe === 1 ? singular : (plural ?? `${singular}s`);
+  return `${count} ${word}`;
+}
+
+/**
+ * Normalizes radiator row strings so "3", "3R", "3 Row", or "3 RowR" all display cleanly as "3 Row".
+ */
+export function formatRowsLabel(raw?: string | null): string {
+  if (!raw) return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  const match = trimmed.match(/(\d+)/);
+  if (match) return `${match[1]} Row`;
+  return trimmed.replace(/\s*RowR$/i, ' Row').replace(/\s*R$/i, ' Row');
+}
+
+/**
+ * Maps legacy or modern payment method labels to their cash-vs-bank bucket.
+ */
+export function isCashMethod(method?: string | null): boolean {
+  return (method ?? '').trim().toLowerCase() === 'cash';
+}
+
+export function isBankOrDigitalMethod(method?: string | null): boolean {
+  const m = (method ?? '').trim().toLowerCase();
+  return m === 'bank' || m === 'bank transfer' || m === 'jazzcash' || m === 'easypaisa';
+}
+
+export function normalizeBaseMethod(method?: string | null): 'Cash' | 'Bank' {
+  return isCashMethod(method) ? 'Cash' : 'Bank';
+}
+
+/**
+ * Formats a compact, user-friendly payment method display label.
+ */
+export function formatPaymentMethod(method: string): string {
+  if (method === 'Bank') return 'Bank Transfer';
+  return method;
+}

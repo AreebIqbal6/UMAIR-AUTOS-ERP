@@ -116,6 +116,24 @@ npm run dev
 # 3. Full quality gate (ESLint 0 warnings + 36 Vitest tests + tsc --noEmit + Vite PWA build)
 npm run verify
 
-# 4. Synced version bump before tagging a release
-npm run bump
+# 4. Synced version bump across package.json, Tauri config, Cargo.toml, version.json & CHANGELOG.md
+npm run bump patch -- --notes "Fixed receipt rounding issue"
+```
+
+---
+
+## Installable Windows Desktop App & Self-Installing Auto-Updates
+
+- **Download Latest Installer:** Open [GitHub Releases](https://github.com/AreebIqbal6/UMAIR-AUTOS-ERP/releases/latest) and install the `Umair Autos ERP_x.y.z_x64-setup.exe` NSIS package.
+- **Offline-First:** The desktop app bundles the full frontend (`src-tauri/tauri.conf.json` → `frontendDist: "../dist"`), so it launches instantly even without internet during load-shedding. Cloud sync targets `https://umairautoserp.vercel.app` automatically when online.
+- **Signed Auto-Updates (Zero Manual Reinstall):**
+  - Every `v*` Git tag triggers `.github/workflows/release-desktop.yml`, which compiles, signs with the repository's Ed25519 signing secret (`TAURI_SIGNING_PRIVATE_KEY` in GitHub Secrets only), and publishes the `.exe`, `.sig`, and `latest.json` updater manifest.
+  - Installed desktop apps check `latest.json` automatically on launch and every 30 minutes (or manually via **Shop Settings → Software Version & Auto-Updates**), download with a live progress bar, verify the cryptographic signature, install passively, and restart straight into the new version — keeping all bills, khata, and stock intact.
+  - Web/PWA users automatically receive updates via `/version.json`.
+- **Shipping a Patch to Every Client in 3 Commands:**
+  ```bash
+  npm run bump patch -- --notes "Describe the fix clearly"
+  git add -A && git commit -m "chore(release): v2.0.1" && git tag -a v2.0.1 -m "Umair Autos ERP v2.0.1"
+  git push origin main --follow-tags
+  ```
 ```

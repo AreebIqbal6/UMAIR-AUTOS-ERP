@@ -1,5 +1,15 @@
+import { getCloudApiBaseUrl, isTauriDesktop } from '../utils/updater';
+
 const DEVICE_STORAGE_KEY = 'umair_autos_device_terminal_name';
 const DEFAULT_DEVICE_NAME = 'Madina Plaza Counter PC';
+
+export function resolveApiUrl(path: string): string {
+  if (!path.startsWith('/')) return path;
+  if (isTauriDesktop()) {
+    return `${getCloudApiBaseUrl()}${path}`;
+  }
+  return path;
+}
 
 export function getRegisteredDeviceName(): string {
   try {
@@ -56,7 +66,7 @@ export async function fetchApiHealth(): Promise<ApiHealthStatus> {
     };
   }
   try {
-    const res = await fetchWithTimeout('/api/health', { cache: 'no-store' }, 4_000);
+    const res = await fetchWithTimeout(resolveApiUrl('/api/health'), { cache: 'no-store' }, 4_000);
     if (!res.ok) throw new Error('Health probe unavailable');
     return (await res.json()) as ApiHealthStatus;
   } catch {
@@ -73,7 +83,7 @@ export async function postErpMutation(
   payload: Record<string, unknown> | unknown[],
   idempotencyKey?: string
 ): Promise<{ ok: boolean; status: number }> {
-  const res = await fetchWithTimeout(endpoint, {
+  const res = await fetchWithTimeout(resolveApiUrl(endpoint), {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -91,7 +101,7 @@ export async function fetchAuthSession(): Promise<{
   role: string | null;
 }> {
   try {
-    const res = await fetchWithTimeout('/api/auth/get-session', {
+    const res = await fetchWithTimeout(resolveApiUrl('/api/auth/get-session'), {
       cache: 'no-store',
       credentials: 'include',
     });
@@ -108,7 +118,7 @@ export async function fetchAuthSession(): Promise<{
 
 export async function fetchCloudBootstrap(): Promise<Record<string, unknown> | null> {
   try {
-    const res = await fetchWithTimeout('/api/erp/bootstrap', {
+    const res = await fetchWithTimeout(resolveApiUrl('/api/erp/bootstrap'), {
       cache: 'no-store',
       credentials: 'include',
     });

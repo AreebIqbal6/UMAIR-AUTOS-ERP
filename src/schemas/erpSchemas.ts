@@ -26,26 +26,177 @@ export type ProductCategory = (typeof PRODUCT_CATEGORIES)[number];
 export const UNIT_MODES = ['pc', 'kg'] as const;
 export type UnitMode = (typeof UNIT_MODES)[number];
 
-export const OPERATOR_ROLES = ['admin_1', 'admin_2', 'accountant'] as const;
+export const OPERATOR_ROLES = ['admin', 'accountant', 'counter'] as const;
 export type OperatorRole = (typeof OPERATOR_ROLES)[number];
 
 export const ROLE_LABELS: Record<OperatorRole, string> = {
-  admin_1: 'ADMIN 1 (Main)',
-  admin_2: 'ADMIN 2',
+  admin: 'Owner / Admin',
   accountant: 'Accountant',
+  counter: 'Counter / Cashier',
 };
 
 export const PROFILE_CLOUD_EMAILS: Record<OperatorRole, string> = {
-  admin_1: 'admin1@umairautos.pk',
-  admin_2: 'admin2@umairautos.pk',
+  admin: 'admin@umairautos.pk',
   accountant: 'accountant@umairautos.pk',
+  counter: 'counter@umairautos.pk',
 };
 
 export function normalizeOperatorRole(raw: unknown): OperatorRole {
-  if (raw === 'admin_1' || raw === 'owner') return 'admin_1';
-  if (raw === 'admin_2' || raw === 'manager' || raw === 'godam_keeper') return 'admin_2';
-  if (raw === 'accountant' || raw === 'cashier' || raw === 'billing_clerk') return 'accountant';
-  return 'accountant';
+  if (raw === 'admin' || raw === 'admin_1' || raw === 'owner') return 'admin';
+  if (raw === 'accountant') return 'accountant';
+  if (
+    raw === 'counter' ||
+    raw === 'cashier' ||
+    raw === 'billing_clerk' ||
+    raw === 'admin_2' ||
+    raw === 'manager' ||
+    raw === 'godam_keeper'
+  ) {
+    return 'counter';
+  }
+  return 'counter';
+}
+
+export function resolveLoginEmail(usernameOrEmail: string): string {
+  const clean = usernameOrEmail.trim().toLowerCase();
+  if (clean.includes('@')) return clean;
+  if (clean === 'admin' || clean === 'owner' || clean === 'admin1' || clean === 'admin_1') {
+    return PROFILE_CLOUD_EMAILS.admin;
+  }
+  if (clean === 'accountant' || clean === 'accounts' || clean === 'khata') {
+    return PROFILE_CLOUD_EMAILS.accountant;
+  }
+  if (clean === 'counter' || clean === 'cashier' || clean === 'admin2' || clean === 'admin_2') {
+    return PROFILE_CLOUD_EMAILS.counter;
+  }
+  return clean;
+}
+
+export const DOCUMENT_STATUSES = ['draft', 'posted', 'void'] as const;
+export type DocumentStatus = (typeof DOCUMENT_STATUSES)[number];
+
+export const LIQUID_PAYMENT_METHODS = [
+  'Cash',
+  'Bank',
+  'Bank Transfer',
+  'JazzCash',
+  'Easypaisa',
+] as const;
+export type LiquidPaymentMethod = (typeof LIQUID_PAYMENT_METHODS)[number];
+
+export const BANK_ACCOUNT_TYPES = ['Bank Transfer', 'JazzCash', 'Easypaisa'] as const;
+export type BankAccountType = (typeof BANK_ACCOUNT_TYPES)[number];
+
+export interface BankAccount {
+  id: string;
+  name: string;
+  bankName: string;
+  accountNo: string;
+  type: BankAccountType;
+  openingBalance: number;
+  isActive: boolean;
+}
+
+export const BankAccountSchema = z.object({
+  id: z.string().trim().min(1).max(64).optional(),
+  name: z.string().trim().min(2, 'Enter account label').max(60),
+  bankName: z.string().trim().min(2, 'Enter bank / provider name').max(60),
+  accountNo: z.string().trim().min(3, 'Enter account / wallet number').max(40),
+  type: z.enum(BANK_ACCOUNT_TYPES).default('Bank Transfer'),
+  openingBalance: z.number().int('Use whole PKR rupees').nonnegative().max(1000000000).default(0),
+  isActive: z.boolean().default(true),
+});
+
+export const RECEIPT_FORMATS = ['58mm', '80mm', 'A4'] as const;
+export type ReceiptFormat = (typeof RECEIPT_FORMATS)[number];
+
+export interface ShopSettings {
+  shopName: string;
+  tagline: string;
+  address: string;
+  phone: string;
+  secondaryPhone: string;
+  ntn: string;
+  strn: string;
+  email: string;
+  logoUrl: string;
+  receiptFormat: ReceiptFormat;
+  invoicePrefix: string;
+}
+
+export const ShopSettingsSchema = z.object({
+  shopName: z.string().trim().min(2, 'Enter shop name').max(80),
+  tagline: z.string().trim().max(100).default('Wholesale Radiator Dealer'),
+  address: z.string().trim().min(4, 'Enter shop address').max(180),
+  phone: z
+    .string()
+    .trim()
+    .min(7, 'Enter primary phone number')
+    .max(24),
+  secondaryPhone: z.string().trim().max(24).default(''),
+  ntn: z.string().trim().max(32).default(''),
+  strn: z.string().trim().max(32).default(''),
+  email: z.string().trim().max(80).default(''),
+  logoUrl: z.string().trim().max(240).default('/brand/umair-autos-logo.png'),
+  receiptFormat: z.enum(RECEIPT_FORMATS).default('80mm'),
+  invoicePrefix: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .min(2)
+    .max(8)
+    .regex(/^[A-Z0-9-]+$/, 'Use letters, numbers, or hyphens')
+    .default('INV'),
+});
+
+export interface AuditLogEntry {
+  id: string;
+  createdAt: string;
+  actorName: string;
+  actorRole: OperatorRole;
+  deviceName: string;
+  action:
+    | 'create'
+    | 'edit'
+    | 'post'
+    | 'void'
+    | 'return'
+    | 'transfer'
+    | 'payment'
+    | 'settings'
+    | 'approve'
+    | 'reject'
+    | 'delete';
+  entityType:
+    | 'invoice'
+    | 'expense'
+    | 'transfer'
+    | 'payment'
+    | 'customer'
+    | 'supplier'
+    | 'product'
+    | 'batch'
+    | 'settings'
+    | 'device'
+    | 'approval';
+  entityId: string;
+  summary: string;
+}
+
+export interface StockTransferRecord {
+  id: string;
+  date: string;
+  createdAt: string;
+  productId: string;
+  sku: string;
+  productName: string;
+  fromGodam: GodamId;
+  toGodam: GodamId;
+  qty: number;
+  status: 'posted' | 'void';
+  voidReason?: string;
+  voidedAt?: string;
+  actorName: string;
 }
 
 export const PROFILE_MODULES = [
@@ -65,70 +216,97 @@ export interface ProfileVisibilityConfig {
 }
 
 export const UpdateProfilePermissionsSchema = z.object({
-  role: z.enum(['admin_2', 'accountant']),
+  role: z.enum(['accountant', 'counter']),
   modules: z.record(z.string(), z.boolean()),
   viewProfitAndCost: z.boolean().optional(),
   canViewProfit: z.boolean().optional(),
 });
 
 export const DEFAULT_PROFILE_VISIBILITY: Record<
-  'admin_2' | 'accountant',
+  'accountant' | 'counter',
   ProfileVisibilityConfig
 > = {
-  admin_2: {
+  accountant: {
     modules: {
-      dashboard: true,
-      invoices: true,
-      stock: true,
+      dashboard: false,
+      invoices: false,
+      stock: false,
       ledgers: true,
       cash: true,
       reporting: true,
-      setup: true,
+      setup: false,
     },
     viewProfitAndCost: true,
   },
-  accountant: {
+  counter: {
     modules: {
-      dashboard: true,
+      dashboard: false,
       invoices: true,
       stock: true,
-      ledgers: true,
+      ledgers: false,
       cash: true,
-      reporting: true,
-      setup: true,
+      reporting: false,
+      setup: false,
     },
-    viewProfitAndCost: true,
+    viewProfitAndCost: false,
   },
 };
 
 export function isMainAdmin(role: OperatorRole): boolean {
-  return role === 'admin_1';
+  return role === 'admin';
 }
 
 export function canEditRecords(role: OperatorRole): boolean {
-  return role === 'admin_1' || role === 'admin_2';
+  return role === 'admin' || role === 'accountant' || role === 'counter';
 }
 
 export function canApproveDevices(role: OperatorRole): boolean {
-  return role === 'admin_1';
+  return role === 'admin';
 }
 
 export function canSeeModule(
   role: OperatorRole,
   mod: ProfileModuleKey | 'approvals',
-  visibility: Record<'admin_2' | 'accountant', ProfileVisibilityConfig>
+  visibility?: Partial<Record<'accountant' | 'counter', ProfileVisibilityConfig>>
 ): boolean {
-  if (role === 'admin_1') return true;
+  if (role === 'admin') return true;
   if (mod === 'approvals') return false;
-  return visibility[role]?.modules[mod] ?? true;
+  return visibility?.[role]?.modules[mod] ?? DEFAULT_PROFILE_VISIBILITY[role].modules[mod];
 }
 
 export function canSeeProfit(
   role: OperatorRole,
-  visibility: Record<'admin_2' | 'accountant', ProfileVisibilityConfig>
+  visibility?: Partial<Record<'accountant' | 'counter', ProfileVisibilityConfig>>
 ): boolean {
-  if (role === 'admin_1') return true;
-  return visibility[role]?.viewProfitAndCost ?? false;
+  if (role === 'admin') return true;
+  if (role === 'counter') return false; // Hard lock: Counter never sees cost/profit
+  return visibility?.accountant?.viewProfitAndCost ?? true;
+}
+
+export function isRouteAllowedForRole(role: OperatorRole, pathname: string): boolean {
+  const clean = pathname.replace(/\/+$/, '') || '/';
+  if (clean === '/login') return true;
+  if (role === 'admin') return true;
+  if (role === 'counter') {
+    return ['/', '/bills', '/stock', '/cash'].includes(clean);
+  }
+  if (role === 'accountant') {
+    return [
+      '/accountant',
+      '/accountant/customers',
+      '/accountant/suppliers',
+      '/accountant/expenses',
+      '/accountant/reports',
+      '/bills',
+    ].includes(clean);
+  }
+  return false;
+}
+
+export function defaultHomeForRole(role: OperatorRole): string {
+  if (role === 'admin') return '/admin';
+  if (role === 'accountant') return '/accountant/customers';
+  return '/';
 }
 
 export type DeviceStatus = 'active' | 'pending' | 'revoked';
@@ -152,13 +330,13 @@ export const RequestDeviceAccessSchema = z.object({
   deviceName: z.string().trim().min(2, 'Enter device/system name').max(48),
   fingerprint: z.string().trim().min(4).max(80),
   browserInfo: z.string().trim().max(120).default('Web Browser'),
-  requestedRole: z.enum(OPERATOR_ROLES).default('admin_2'),
+  requestedRole: z.enum(OPERATOR_ROLES).default('counter'),
   requestedBy: z.string().trim().min(2, 'Enter operator name').max(60),
 });
 
 export const DecideDeviceSchema = z.object({
   status: z.enum(['active', 'revoked']),
-  adminPassword: z.string().min(4, 'ADMIN 1 password is required').optional(),
+  adminPassword: z.string().min(4, 'Admin password is required').optional(),
 });
 
 export const FIN_TYPES = ['ZigZag', 'Flat Fin'] as const;
@@ -285,6 +463,18 @@ export const DecideApprovalSchema = z.object({
   decision: z.enum(['approved', 'rejected']),
 });
 
+export const UpdateSupplierSchema = z.object({
+  id: z.string().trim().min(1).max(60),
+  vendorName: z.string().trim().min(2, 'Supplier name must be at least 2 characters').max(80),
+  city: z.string().trim().max(60).default('Karachi'),
+  phone: z.string().trim().max(32).optional(),
+  note: z.string().trim().max(160).optional().default(''),
+});
+
+export const VoidDocumentSchema = z.object({
+  reason: z.string().trim().min(3, 'Enter reason for voiding').max(200),
+});
+
 export const BulkUpdatePricingSchema = z
   .array(UpdateProductPricingSchema)
   .min(1, 'Modify at least one item rate')
@@ -355,11 +545,14 @@ export const InvoiceLineInputSchema = z.object({
 
 export const CreateInvoiceSchema = z
   .object({
+    draftId: z.string().trim().max(64).optional(),
     customerId: z.string().min(1, 'Select a customer'),
     walkInName: z.string().trim().max(80).optional(),
     comment: z.string().trim().max(240).optional(),
-    paymentMethod: z.enum(['Cash', 'Bank', 'Credit']),
-    paidAmount: z.number().nonnegative().max(1000000000),
+    status: z.enum(['draft', 'posted']).default('posted'),
+    paymentMethod: z.enum(['Cash', 'Bank', 'Bank Transfer', 'JazzCash', 'Easypaisa', 'Credit']),
+    bankAccountId: z.string().trim().max(64).optional(),
+    paidAmount: z.number().int('Use whole PKR rupees').nonnegative().max(1000000000),
     date: IsoDateSchema,
     dueDate: IsoDateSchema.optional(),
     lines: z
@@ -375,8 +568,9 @@ export const CreateInvoiceSchema = z
 export const LedgerAdjustmentSchema = z.object({
   customerId: z.string().min(1, 'Select a customer'),
   entryType: z.enum(['Loan', 'Cash Reversal']),
-  amount: z.number().positive('Amount must be greater than 0').max(1000000000),
-  method: z.enum(['Cash', 'Bank']),
+  amount: z.number().int('Use whole PKR rupees').positive('Amount must be greater than 0').max(1000000000),
+  method: z.enum(['Cash', 'Bank', 'Bank Transfer', 'JazzCash', 'Easypaisa']),
+  bankAccountId: z.string().trim().max(64).optional(),
   date: IsoDateSchema,
   note: z.string().trim().min(2, 'Enter adjustment note').max(160),
 });
@@ -384,8 +578,9 @@ export const LedgerAdjustmentSchema = z.object({
 export const PaymentEntrySchema = z.object({
   customerId: z.string().min(1, 'Select a customer'),
   invoiceId: z.string().trim().max(64).optional(),
-  amount: z.number().positive('Amount must be greater than 0').max(1000000000),
-  method: z.enum(['Cash', 'Bank']),
+  amount: z.number().int('Use whole PKR rupees').positive('Amount must be greater than 0').max(1000000000),
+  method: z.enum(['Cash', 'Bank', 'Bank Transfer', 'JazzCash', 'Easypaisa']),
+  bankAccountId: z.string().trim().max(64).optional(),
   entryType: z.enum(['Payment', 'Advance']),
   date: IsoDateSchema,
   note: z.string().trim().max(160),
@@ -393,8 +588,9 @@ export const PaymentEntrySchema = z.object({
 
 export const SupplierPaymentSchema = z.object({
   supplierId: z.string().min(1, 'Select a supplier'),
-  amount: z.number().positive('Amount must be greater than 0').max(1000000000),
-  method: z.enum(['Cash', 'Bank']),
+  amount: z.number().int('Use whole PKR rupees').positive('Amount must be greater than 0').max(1000000000),
+  method: z.enum(['Cash', 'Bank', 'Bank Transfer', 'JazzCash', 'Easypaisa']),
+  bankAccountId: z.string().trim().max(64).optional(),
   date: IsoDateSchema,
   note: z.string().trim().max(160),
 });
@@ -408,8 +604,9 @@ export const ExpenseEntrySchema = z.object({
     'Materials & Consumables',
     'Rent & Overhead',
   ]),
-  amount: z.number().positive('Amount must be greater than 0').max(100000000),
-  method: z.enum(['Cash', 'Bank']),
+  amount: z.number().int('Use whole PKR rupees').positive('Amount must be greater than 0').max(100000000),
+  method: z.enum(['Cash', 'Bank', 'Bank Transfer', 'JazzCash', 'Easypaisa']),
+  bankAccountId: z.string().trim().max(64).optional(),
   date: IsoDateSchema,
 });
 
@@ -451,6 +648,7 @@ export interface Product {
   reorderPoint: number;
   stockByGodam: Record<GodamId, number>;
   batches: StockBatch[];
+  archivedAt?: string;
 }
 
 export interface Customer {
@@ -470,6 +668,7 @@ export interface SupplierPayable {
   totalBilled: number;
   totalPaid: number;
   note: string;
+  deletedAt?: string;
 }
 
 export interface ReceivingBatchLine {
@@ -531,11 +730,17 @@ export interface Invoice {
   walkInName?: string;
   comment?: string;
   isWalking: boolean;
+  status?: DocumentStatus;
+  voidedAt?: string;
+  voidReason?: string;
+  voidedBy?: string;
   paymentMethod: 'Cash' | 'Bank' | 'Credit';
+  bankAccountId?: string;
   paidAmount: number;
   subtotal: number;
   totalProfit: number;
   deviceName?: string;
+  version?: number;
   lines: InvoiceLine[];
 }
 
@@ -576,8 +781,10 @@ export interface LedgerEntry {
     | 'Payable'
     | 'Loan'
     | 'Cash Reversal'
-    | 'Return';
+    | 'Return'
+    | 'Reversal';
   method: 'Cash' | 'Bank' | 'Ledger';
+  bankAccountId?: string;
   debit: number;
   credit: number;
   note: string;
@@ -595,6 +802,12 @@ export interface ExpenseRecord {
     | 'Rent & Overhead';
   amount: number;
   method: 'Cash' | 'Bank';
+  paymentLabel?: 'Cash' | 'Bank Transfer' | 'JazzCash' | 'Easypaisa';
+  bankAccountId?: string;
+  status?: 'posted' | 'void';
+  voidedAt?: string;
+  voidReason?: string;
+  voidedBy?: string;
 }
 
 export const APPROVAL_TYPES = [
