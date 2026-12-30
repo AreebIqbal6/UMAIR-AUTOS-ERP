@@ -37,7 +37,7 @@ jobs:
 
       - name: Upload 30-day GitHub Actions Backup Artifact
         if: steps.dump.outputs.created == 'true'
-        uses: actions/upload-artifact@ea165f8d65b6db9a8b9f2a4d0fe1225601bd1e24 # v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: umair-autos-erp-postgres-backup-${{ github.run_id }}
           path: backups/*.sql.gz
