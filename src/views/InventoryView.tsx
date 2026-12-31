@@ -37,6 +37,7 @@ import { QuickCreateType } from '../components/QuickCreateModals';
 import { ReceivingBatchModal } from '../components/ReceivingBatchModal';
 import { SlidingTabs } from '../components/SlidingTabs';
 import { BulkRateEditorModal } from './inventory/BulkRateEditorModal';
+import { AmountInWordsHint } from '../components/AmountInWordsHint';
 import { getKarachiTodayIso } from '../utils/date';
 
 interface InventoryViewProps {
@@ -77,6 +78,10 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   const [subTab, setSubTab] = useState<'stock' | 'godams' | 'intake' | 'new-sku'>(initialSubTab);
   const effectiveSubTab = subTab;
   const [showAllSkusFlat, setShowAllSkusFlat] = useState(false);
+  const [stockKpiMode, setStockKpiMode] = useState<
+    'all' | 'high_value' | 'in_stock' | 'low_stock' | 'out_of_stock'
+  >('all');
+  const stockTableRef = useRef<HTMLElement>(null);
 
   // Quick Price Edit / Bulk Rate & Receiving Batch Modal state
   const [editingPriceProduct, setEditingPriceProduct] = useState<Product | null>(null);
@@ -136,6 +141,18 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     () => products.filter((p) => getTotalStock(p) <= p.reorderPoint),
     [products]
   );
+  const outOfStockItems = useMemo(
+    () => products.filter((p) => getTotalStock(p) === 0),
+    [products]
+  );
+  const runningLowItems = useMemo(
+    () =>
+      products.filter((p) => {
+        const t = getTotalStock(p);
+        return t > 0 && t <= p.reorderPoint;
+      }),
+    [products]
+  );
 
   const catalogBrands = useMemo(
     () => [...new Set([...storeBrands, ...products.map((p) => p.brand)])].sort(),
@@ -153,19 +170,48 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     return generateSmartSku(brand || 'OT', seed, used);
   }, [brand, prodSize, prodRows, products]);
 
-  const filteredProducts = useMemo(
-    () =>
-      filterProducts(products, {
-        search,
-        brand: brandFilter,
-        category: categoryFilter,
-        size: sizeFilter,
-        godam: godamFilter,
-        warehouses,
-        brandConfigs,
-      }),
-    [products, warehouses, brandConfigs, search, brandFilter, categoryFilter, sizeFilter, godamFilter]
-  );
+  const filteredProducts = useMemo(() => {
+    const base = filterProducts(products, {
+      search,
+      brand: brandFilter,
+      category: categoryFilter,
+      size: sizeFilter,
+      godam: godamFilter,
+      warehouses,
+      brandConfigs,
+    });
+    if (stockKpiMode === 'out_of_stock') {
+      return base.filter((p) => getTotalStock(p) === 0);
+    }
+    if (stockKpiMode === 'low_stock') {
+      return base
+        .filter((p) => getTotalStock(p) <= p.reorderPoint)
+        .sort((a, b) => getTotalStock(a) - getTotalStock(b));
+    }
+    if (stockKpiMode === 'in_stock') {
+      return base
+        .filter((p) => getTotalStock(p) > 0)
+        .sort((a, b) => getTotalStock(b) - getTotalStock(a));
+    }
+    if (stockKpiMode === 'high_value') {
+      return [...base].sort((a, b) => {
+        const valA = getTotalStock(a) * (a.unitMode === 'kg' ? a.kgPerPc : 1) * a.avgCost;
+        const valB = getTotalStock(b) * (b.unitMode === 'kg' ? b.kgPerPc : 1) * b.avgCost;
+        return valB - valA;
+      });
+    }
+    return base;
+  }, [
+    products,
+    warehouses,
+    brandConfigs,
+    search,
+    brandFilter,
+    categoryFilter,
+    sizeFilter,
+    godamFilter,
+    stockKpiMode,
+  ]);
 
   const mobilePageSize = 25;
   const mobileTotalPages = Math.max(1, Math.ceil(filteredProducts.length / mobilePageSize));
@@ -489,11 +535,23 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
 
   const showBrandDirectory =
     !showAllSkusFlat &&
+    stockKpiMode === 'all' &&
     brandFilter === 'All' &&
     categoryFilter === 'All' &&
     sizeFilter.trim() === '' &&
     godamFilter === 'All' &&
     search.trim() === '';
+
+  const activateStockKpi = (
+    mode: 'all' | 'high_value' | 'in_stock' | 'low_stock' | 'out_of_stock'
+  ) => {
+    setStockKpiMode((prev) => (prev === mode ? 'all' : mode));
+    setShowAllSkusFlat(true);
+    setMobilePage(0);
+    window.setTimeout(() => {
+      stockTableRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
+  };
 
   return (
     <div className="space-y-4">
@@ -688,6 +746,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                 placeholder="0"
                 className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] tabular-nums"
               />
+              <AmountInWordsHint value={prodCost} />
             </label>
 
             <label className="sm:col-span-3 block">
@@ -958,6 +1017,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                           Avg: Rs {prod.avgCost.toLocaleString()}
                         </span>
                       )}
+                      <AmountInWordsHint value={line.unitCost} />
                     </label>
                     <div className="md:col-span-2 flex items-center justify-between gap-2">
                       <div>
@@ -1067,9 +1127,15 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
 
       {effectiveSubTab === 'stock' && (
         <>
-          {/* 4 KPI Cards */}
+          {/* 4 Interactive KPI Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <article className="cadra-kpi-hero p-5 flex flex-col justify-between min-h-[120px]">
+            <button
+              type="button"
+              onClick={() => activateStockKpi('high_value')}
+              className={`cadra-kpi-hero p-5 flex flex-col justify-between min-h-[120px] text-left cursor-pointer transition-[box-shadow,transform] hover:ring-2 hover:ring-[var(--brand-gold)]/60 active:scale-[0.99] ${
+                stockKpiMode === 'high_value' ? 'ring-2 ring-[var(--brand-gold)]' : ''
+              }`}
+            >
               <div className="flex items-center gap-2 text-[12px] font-medium text-[var(--text-kpi-hero-muted)]">
                 <Package size={14} weight="bold" />
                 <span>Stock Evaluation (Total)</span>
@@ -1078,11 +1144,17 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                 {!showProfit ? 'Restricted' : `Rs ${valuation.totalAmount.toLocaleString()}`}
               </div>
               <span className="inline-flex w-fit items-center px-2.5 py-0.5 rounded-full bg-[var(--bg-kpi-hero-chip)] text-[10.5px] font-medium tabular-nums">
-                {valuation.totalSkus} SKUs
+                {valuation.totalSkus} SKUs · Sort High Value &gt;
               </span>
-            </article>
+            </button>
 
-            <article className="cadra-kpi-accent p-5 flex flex-col justify-between min-h-[120px]">
+            <button
+              type="button"
+              onClick={() => activateStockKpi('in_stock')}
+              className={`cadra-kpi-accent p-5 flex flex-col justify-between min-h-[120px] text-left cursor-pointer transition-[box-shadow,transform] hover:ring-2 hover:ring-[var(--brand-gold)]/60 active:scale-[0.99] ${
+                stockKpiMode === 'in_stock' ? 'ring-2 ring-[var(--brand-gold)]' : ''
+              }`}
+            >
               <div className="flex items-center gap-2 text-[12px] font-medium text-[var(--text-kpi-accent-muted)]">
                 <Cube size={14} weight="bold" />
                 <span>Units on Hand</span>
@@ -1091,11 +1163,19 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                 {valuation.totalUnits.toLocaleString()}
               </div>
               <span className="inline-flex w-fit items-center px-2.5 py-0.5 rounded-full bg-[var(--bg-kpi-accent-chip)] text-[10.5px] font-medium">
-                {warehouses.length} Warehouses
+                {warehouses.length} Warehouses · In Stock &gt;
               </span>
-            </article>
+            </button>
 
-            <article className="cadra-card p-5 flex flex-col justify-between min-h-[120px]">
+            <button
+              type="button"
+              onClick={() => activateStockKpi('low_stock')}
+              className={`cadra-card p-5 flex flex-col justify-between min-h-[120px] text-left cursor-pointer transition-[border-color,box-shadow,transform] hover:border-[var(--accent-coral)] active:scale-[0.99] ${
+                stockKpiMode === 'low_stock' || stockKpiMode === 'out_of_stock'
+                  ? 'border-[var(--accent-coral)] ring-2 ring-[var(--accent-coral)]/30'
+                  : ''
+              }`}
+            >
               <div className="flex items-center gap-2 text-[12px] font-medium text-[var(--text-secondary)]">
                 <Warning size={14} weight="bold" className="text-[var(--accent-coral)]" />
                 <span>At / Below Reorder</span>
@@ -1104,9 +1184,11 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                 {lowStockItems.length}
               </div>
               <span className="inline-flex w-fit items-center px-2.5 py-0.5 rounded-full bg-[var(--accent-coral-soft)] text-[var(--accent-coral)] text-[10.5px] font-semibold">
-                {lowStockItems.length === 0 ? 'All healthy' : 'Needs intake'}
+                {lowStockItems.length === 0
+                  ? 'All healthy'
+                  : `${outOfStockItems.length} out · ${runningLowItems.length} low · View >`}
               </span>
-            </article>
+            </button>
 
             <article className="cadra-card p-5 flex flex-col justify-between min-h-[120px]">
               <div className="flex items-center gap-2 text-[12px] font-medium text-[var(--text-secondary)]">
@@ -1115,26 +1197,49 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
               </div>
               <div className="h-3 rounded-full bg-[var(--bg-surface-muted)] p-0.5 flex gap-0.5 overflow-hidden my-2">
                 {valuation.byCategory.map((c) => (
-                  <div
+                  <button
                     key={c.category}
-                    title={`${c.category}: Rs ${c.amount.toLocaleString()} (${c.pct}%)`}
+                    type="button"
+                    onClick={() => {
+                      setCategoryFilter((cur) => (cur === c.category ? 'All' : c.category));
+                      setShowAllSkusFlat(true);
+                      setMobilePage(0);
+                      window.setTimeout(() => {
+                        stockTableRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                      }, 60);
+                    }}
+                    title={`Filter ${c.category}: Rs ${c.amount.toLocaleString()} (${c.pct}%)`}
                     style={{ width: `${Math.max(4, c.pct)}%`, backgroundColor: c.color }}
-                    className="h-full rounded-[3px]"
+                    className="h-full rounded-[3px] cursor-pointer hover:opacity-80 transition-opacity"
                   />
                 ))}
               </div>
-              <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[10.5px] text-[var(--text-muted)] tabular-nums">
+              <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[10.5px] text-[var(--text-muted)] tabular-nums">
                 {valuation.byCategory.slice(0, 4).map((c) => (
-                  <span key={c.category}>
+                  <button
+                    key={c.category}
+                    type="button"
+                    onClick={() => {
+                      setCategoryFilter((cur) => (cur === c.category ? 'All' : c.category));
+                      setShowAllSkusFlat(true);
+                      setMobilePage(0);
+                      window.setTimeout(() => {
+                        stockTableRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                      }, 60);
+                    }}
+                    className={`cursor-pointer hover:text-[var(--text-primary)] hover:underline ${
+                      categoryFilter === c.category ? 'font-bold text-[var(--brand-crimson)]' : ''
+                    }`}
+                  >
                     {c.category} {c.pct}%
-                  </span>
+                  </button>
                 ))}
               </div>
             </article>
           </div>
 
           {/* Search & Multi-Faceted Filter Bar (Brand Name, Size, Categories, Godam) */}
-          <section className="cadra-card p-4 space-y-3">
+          <section ref={stockTableRef} className="cadra-card p-4 space-y-3">
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 text-[12px]">
               <div className="relative">
                 <MagnifyingGlass size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)]" />
@@ -1267,11 +1372,64 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
               </div>
             ) : (
               <>
+                {(stockKpiMode === 'low_stock' || stockKpiMode === 'out_of_stock') && (
+                  <div className="p-3 rounded-2xl bg-[var(--accent-coral-soft)]/70 border border-[var(--accent-coral)]/30 flex flex-wrap items-center justify-between gap-2 text-[11.5px]">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-bold text-[var(--accent-coral)] mr-1">
+                        Redline Reorder List:
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setStockKpiMode('low_stock');
+                          setMobilePage(0);
+                        }}
+                        className={`px-2.5 py-1 rounded-full font-semibold cursor-pointer ${
+                          stockKpiMode === 'low_stock'
+                            ? 'bg-[var(--accent-coral)] text-white'
+                            : 'bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-subtle)]'
+                        }`}
+                      >
+                        All Below Reorder ({lowStockItems.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setStockKpiMode('out_of_stock');
+                          setMobilePage(0);
+                        }}
+                        className={`px-2.5 py-1 rounded-full font-semibold cursor-pointer ${
+                          stockKpiMode === 'out_of_stock'
+                            ? 'bg-[var(--brand-navy)] text-white'
+                            : 'bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-subtle)]'
+                        }`}
+                      >
+                        Out of Stock · 0 pcs ({outOfStockItems.length})
+                      </button>
+                      <span className="px-2 py-0.5 rounded-full bg-[var(--bg-surface)] text-[var(--text-secondary)] border border-[var(--border-subtle)] tabular-nums">
+                        Running Low: {runningLowItems.length}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStockKpiMode('all');
+                        setMobilePage(0);
+                      }}
+                      className="text-[11px] font-semibold text-[var(--accent-coral)] hover:underline cursor-pointer"
+                    >
+                      Clear Filter
+                    </button>
+                  </div>
+                )}
+
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <button
                     type="button"
                     onClick={() => {
                       setBrandFilter('All');
+                      setCategoryFilter('All');
+                      setStockKpiMode('all');
                       setShowAllSkusFlat(false);
                       setSearch('');
                     }}
@@ -1279,6 +1437,10 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                   >
                     <span>← All Brands</span>
                     {brandFilter !== 'All' && <span>({brandFilter})</span>}
+                    {stockKpiMode === 'high_value' && <span>· High Value</span>}
+                    {stockKpiMode === 'in_stock' && <span>· In Stock</span>}
+                    {stockKpiMode === 'low_stock' && <span>· Below Reorder</span>}
+                    {stockKpiMode === 'out_of_stock' && <span>· Out of Stock</span>}
                   </button>
                   <span className="text-[11.5px] text-[var(--text-muted)] tabular-nums">
                     Showing {filteredProducts.length} SKU(s)
@@ -1454,6 +1616,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                   onChange={(e) => setEditCostInput(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] tabular-nums"
                 />
+                <AmountInWordsHint value={editCostInput} />
               </label>
               <label className="block">
                 <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
@@ -1466,6 +1629,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                   onChange={(e) => setEditSellInput(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] tabular-nums"
                 />
+                <AmountInWordsHint value={editSellInput} />
               </label>
             </div>
 

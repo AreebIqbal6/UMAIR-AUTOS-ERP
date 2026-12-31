@@ -1,4 +1,4 @@
-import { toPng } from 'html-to-image';
+import { toBlob, toPng } from 'html-to-image';
 import { saveBlobAsFile } from './saveFile';
 import { jsPDF } from 'jspdf';
 import type {
@@ -11,6 +11,7 @@ import type {
 import type { BrandProfitRow, CustomerProfitRow, MonthlySummaryReport } from '../engine/analytics';
 import type { CashFlowTransaction, PartyRunningStatement } from '../engine/ledger';
 import { amountToWordsPkr } from './currency';
+import { buildWhatsAppUrl } from './whatsapp';
 
 let cachedLogoDataUrl: string | null | undefined;
 
@@ -83,10 +84,9 @@ function drawBrandedPdfHeader(
  * Generates and downloads a crisp A4 PDF from the mounted invoice receipt element.
  * Loaded dynamically only when requested so initial Phone/PC bundle stays tiny.
  */
-export async function exportReceiptElementToPdf(
-  element: HTMLElement,
-  invoiceId: string
-): Promise<void> {
+export async function exportReceiptElementToPdfBytes(
+  element: HTMLElement
+): Promise<Uint8Array> {
   const imgData = await toPng(element, {
     cacheBust: true,
     pixelRatio: 3,
@@ -106,41 +106,75 @@ export async function exportReceiptElementToPdf(
   const calculatedHeight = (imgProps.height * pdfWidth) / imgProps.width;
 
   pdf.addImage(imgData, 'PNG', 0, 0, pdfWidth, calculatedHeight);
-  pdf.save(`Umair-Autos-${invoiceId}.pdf`);
+  return new Uint8Array(pdf.output('arraybuffer'));
+}
+
+export async function exportReceiptElementToPngBlob(
+  element: HTMLElement
+): Promise<Blob> {
+  const blob = await toBlob(element, {
+    cacheBust: true,
+    pixelRatio: 3,
+    backgroundColor: '#ffffff',
+    width: element.offsetWidth,
+    height: element.offsetHeight,
+  });
+  if (!blob) throw new Error('Could not render receipt image');
+  return blob;
+}
+
+export async function exportReceiptElementToPdf(
+  element: HTMLElement,
+  invoiceId: string
+): Promise<void> {
+  const bytes = await exportReceiptElementToPdfBytes(element);
+  downloadPdfBytes(bytes, `Umair-Autos-${invoiceId}.pdf`);
 }
 
 /**
  * Generates a headless vectorized A4 PDF byte buffer for silent PC/USB backup
- * without requiring a DOM mount (strictly follows PRD: no internal Godam or Khata balance).
+ * or 1-click Share PDF from Invoice Desk (strictly zero internal Godown/Cost leaks).
  */
-export function buildInvoicePdfBytes(invoice: Invoice, netLedgerDue?: number): Uint8Array {
+export function buildInvoicePdfBytes(
+  invoice: Invoice,
+  netLedgerDue?: number,
+  logoDataUrl?: string | null
+): Uint8Array {
   const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
 
-  pdf.setFont('helvetica', 'bold');
-  pdf.setFontSize(16);
-  pdf.setTextColor(24, 27, 32);
-  pdf.text('UMAIR AUTOS — WHOLESALE RADIATOR DEALER', 105, 16, { align: 'center' });
-
-  pdf.setFont('helvetica', 'normal');
-  pdf.setFontSize(9);
-  pdf.setTextColor(80, 88, 102);
-  pdf.text('SALES BILL  ·  S.M. Waleed: 0333-3018956  ·  M. Umair: 0334-3978359', 105, 22, { align: 'center' });
-
-  pdf.setDrawColor(184, 137, 45);
-  pdf.setLineWidth(0.7);
-  pdf.line(14, 26, 196, 26);
-
-  pdf.setFontSize(9.5);
-  pdf.setTextColor(25, 25, 25);
-  pdf.text(`Invoice #: ${invoice.id}`, 14, 33);
-  pdf.text(`Date: ${invoice.date}`, 140, 33);
-  pdf.text(`Customer: ${invoice.customerName}`, 14, 39);
-  pdf.text(`Mode: ${invoice.paymentMethod}`, 140, 39);
-  if (invoice.dueDate) {
-    pdf.text(`Due Date: ${invoice.dueDate}`, 140, 45);
-  }
-
   let y = 52;
+  if (logoDataUrl) {
+    y = drawBrandedPdfHeader(
+      pdf,
+      'SALES BILL / INVOICE',
+      `Invoice #: ${invoice.id} · Date: ${invoice.date} · Customer: ${invoice.customerName} · Mode: ${invoice.paymentMethod}${invoice.dueDate ? ` · Due: ${invoice.dueDate}` : ''}`,
+      logoDataUrl
+    ) + 8;
+  } else {
+    pdf.setFont('helvetica', 'bold');
+    pdf.setFontSize(16);
+    pdf.setTextColor(24, 27, 32);
+    pdf.text('UMAIR AUTOS — WHOLESALE RADIATOR DEALER', 105, 16, { align: 'center' });
+
+    pdf.setFont('helvetica', 'normal');
+    pdf.setFontSize(9);
+    pdf.setTextColor(80, 88, 102);
+    pdf.text('SALES BILL  ·  S.M. Waleed: 0333-3018956  ·  M. Umair: 0334-3978359', 105, 22, { align: 'center' });
+
+    pdf.setDrawColor(184, 137, 45);
+    pdf.setLineWidth(0.7);
+    pdf.line(14, 26, 196, 26);
+
+    pdf.setFontSize(9.5);
+    pdf.setTextColor(25, 25, 25);
+    pdf.text(`Invoice #: ${invoice.id}`, 14, 33);
+    pdf.text(`Date: ${invoice.date}`, 140, 33);
+    pdf.text(`Customer: ${invoice.customerName}`, 14, 39);
+    pdf.text(`Mode: ${invoice.paymentMethod}`, 140, 39);
+    if (invoice.dueDate) {
+      pdf.text(`Due Date: ${invoice.dueDate}`, 140, 45);
+    }
+  }
   pdf.setFillColor(249, 245, 235);
   pdf.rect(14, y - 4.5, 182, 7, 'F');
   pdf.setFont('helvetica', 'bold');
@@ -527,12 +561,184 @@ export function buildPartyLedgerPdfBytes(input: {
   return new Uint8Array(pdf.output('arraybuffer'));
 }
 
+/**
+ * Renders a crisp 2x DPI branded PNG invoice image directly on an offscreen canvas
+ * so Share Image works in 1 click from Invoice Desk without needing a mounted modal.
+ */
+export async function buildInvoiceImageBlob(
+  invoice: Invoice,
+  netLedgerDue?: number
+): Promise<Blob> {
+  const logoDataUrl = await loadUmairLogoDataUrl();
+  const width = 800;
+  const lineHeight = 32;
+  const headerHeight = 195;
+  const footerHeight = 170 + (invoice.comment ? 26 : 0) + (netLedgerDue !== undefined ? 26 : 0);
+  const height = headerHeight + Math.max(1, invoice.lines.length) * lineHeight + footerHeight;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = width * 2;
+  canvas.height = height * 2;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas 2D context unavailable');
+  ctx.scale(2, 2);
+
+  // Background
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, width, height);
+  ctx.strokeStyle = '#d4d4d8';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(12, 12, width - 24, height - 24);
+
+  // Top Header
+  let headerOffsetY = 30;
+  if (logoDataUrl) {
+    await new Promise<void>((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        ctx.drawImage(img, 36, 28, 220, 36);
+        resolve();
+      };
+      img.onerror = () => resolve();
+      img.src = logoDataUrl;
+    });
+  } else {
+    ctx.fillStyle = '#181b20';
+    ctx.font = 'bold 22px system-ui, sans-serif';
+    ctx.fillText('UMAIR AUTOS', 36, 54);
+  }
+
+  ctx.textAlign = 'right';
+  ctx.fillStyle = '#0f2a4d';
+  ctx.font = 'bold 20px system-ui, sans-serif';
+  ctx.fillText('SALES BILL / INVOICE', width - 36, 48);
+  ctx.fillStyle = '#6b7280';
+  ctx.font = '12px system-ui, sans-serif';
+  ctx.fillText('Madina Plaza, Shop # G-11, M.A. Jinnah Rd, Karachi', width - 36, 66);
+
+  headerOffsetY = 82;
+  ctx.strokeStyle = '#b8892d';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.moveTo(36, headerOffsetY);
+  ctx.lineTo(width - 36, headerOffsetY);
+  ctx.stroke();
+
+  // Invoice Meta
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#181b20';
+  ctx.font = 'bold 13px system-ui, sans-serif';
+  ctx.fillText(`Invoice #: ${invoice.id}`, 36, headerOffsetY + 26);
+  ctx.fillText(`Customer: ${invoice.customerName}`, 36, headerOffsetY + 48);
+  ctx.textAlign = 'right';
+  ctx.font = '13px system-ui, sans-serif';
+  ctx.fillText(`Date: ${invoice.date}`, width - 36, headerOffsetY + 26);
+  ctx.fillText(`Mode: ${invoice.paymentMethod}`, width - 36, headerOffsetY + 48);
+
+  // Table header
+  const tableTop = headerOffsetY + 68;
+  ctx.fillStyle = '#faf4e6';
+  ctx.fillRect(36, tableTop, width - 72, 30);
+  ctx.strokeStyle = '#181b20';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.moveTo(36, tableTop);
+  ctx.lineTo(width - 36, tableTop);
+  ctx.moveTo(36, tableTop + 30);
+  ctx.lineTo(width - 36, tableTop + 30);
+  ctx.stroke();
+
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#181b20';
+  ctx.font = 'bold 12px system-ui, sans-serif';
+  ctx.fillText('#', 46, tableTop + 20);
+  ctx.fillText('Item & Spec', 80, tableTop + 20);
+  ctx.textAlign = 'right';
+  ctx.fillText('Qty / Wt', 530, tableTop + 20);
+  ctx.fillText('Rate', 635, tableTop + 20);
+  ctx.fillText('Amount', width - 46, tableTop + 20);
+
+  let y = tableTop + 52;
+  ctx.font = '12.5px system-ui, sans-serif';
+  invoice.lines.forEach((line, idx) => {
+    const label = `${line.brand} ${line.productName} (${line.size})`.slice(0, 50);
+    const qtyStr = line.unitMode === 'kg' ? `${line.qty} pc (${line.weightKg} kg)` : `${line.qty} pc`;
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#374151';
+    ctx.fillText(String(idx + 1), 46, y);
+    ctx.fillStyle = '#111827';
+    ctx.fillText(label, 80, y);
+    ctx.textAlign = 'right';
+    ctx.fillText(qtyStr, 530, y);
+    ctx.fillText(`Rs ${line.sellRate.toLocaleString()}`, 635, y);
+    ctx.font = 'bold 12.5px system-ui, sans-serif';
+    ctx.fillText(`Rs ${line.lineTotal.toLocaleString()}`, width - 46, y);
+    ctx.font = '12.5px system-ui, sans-serif';
+
+    ctx.strokeStyle = '#e5e7eb';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(36, y + 10);
+    ctx.lineTo(width - 36, y + 10);
+    ctx.stroke();
+    y += lineHeight;
+  });
+
+  const totalPieces = invoice.lines.reduce((s, l) => s + l.qty, 0);
+  y += 12;
+  ctx.strokeStyle = '#181b20';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(36, y);
+  ctx.lineTo(width - 36, y);
+  ctx.stroke();
+
+  y += 28;
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#181b20';
+  ctx.font = 'bold 14px system-ui, sans-serif';
+  ctx.fillText(`Total Pieces: ${totalPieces} pcs`, 36, y);
+  ctx.textAlign = 'right';
+  ctx.font = 'bold 18px system-ui, sans-serif';
+  ctx.fillText(`Grand Total: Rs ${invoice.subtotal.toLocaleString()}`, width - 36, y);
+
+  y += 24;
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#6b7280';
+  ctx.font = 'italic 11.5px system-ui, sans-serif';
+  ctx.fillText(`Amount in Words: ${amountToWordsPkr(invoice.subtotal)}`, 36, y);
+
+  if (netLedgerDue !== undefined) {
+    y += 24;
+    ctx.fillStyle = '#c62828';
+    ctx.font = 'bold 14px system-ui, sans-serif';
+    ctx.fillText(`Balance Due: Rs ${netLedgerDue.toLocaleString()}`, 36, y);
+  }
+  if (invoice.comment) {
+    y += 24;
+    ctx.fillStyle = '#374151';
+    ctx.font = '12px system-ui, sans-serif';
+    ctx.fillText(`Note: ${invoice.comment}`.slice(0, 92), 36, y);
+  }
+
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#6b7280';
+  ctx.font = '11px system-ui, sans-serif';
+  ctx.fillText('Umair Autos · Wholesale Radiator Dealer · Karachi', width / 2, height - 30);
+
+  return new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob((blob) => {
+      if (blob) resolve(blob);
+      else reject(new Error('Failed to encode invoice PNG'));
+    }, 'image/png');
+  });
+}
+
 async function shareOrWhatsAppLedgerPdf(opts: {
   bytes: Uint8Array;
   fileName: string;
   title: string;
   whatsappText: string;
-  phone?: string;
 }): Promise<'shared' | 'whatsapp'> {
   const blob = new Blob([opts.bytes.buffer as ArrayBuffer], { type: 'application/pdf' });
   const file = new File([blob], opts.fileName, { type: 'application/pdf' });
@@ -543,11 +749,7 @@ async function shareOrWhatsAppLedgerPdf(opts: {
     return 'shared';
   }
 
-  const digits = (opts.phone || '').replace(/\D+/g, '');
-  const waDigits = digits.startsWith('0') ? `92${digits.slice(1)}` : digits;
-  const waUrl = waDigits
-    ? `https://wa.me/${waDigits}?text=${encodeURIComponent(opts.whatsappText)}`
-    : `https://wa.me/?text=${encodeURIComponent(opts.whatsappText)}`;
+  const waUrl = buildWhatsAppUrl(opts.whatsappText);
   if (typeof window !== 'undefined') {
     window.open(waUrl, '_blank', 'noopener,noreferrer');
   }
@@ -593,7 +795,6 @@ export async function sharePartyLedgerPdf(input: {
     fileName: `Umair-Autos-Khata-${input.customer.name.replace(/[^a-zA-Z0-9]+/g, '-')}.pdf`,
     title: `Umair Autos Khata — ${input.customer.name}`,
     whatsappText,
-    phone: input.customer.phone,
   });
 }
 
@@ -695,7 +896,6 @@ export async function shareSupplierLedgerPdf(input: {
     fileName: `Umair-Autos-Supplier-${input.supplier.vendorName.replace(/[^a-zA-Z0-9]+/g, '-')}.pdf`,
     title: `Umair Autos Supplier Khata — ${input.supplier.vendorName}`,
     whatsappText,
-    phone: input.supplier.phone,
   });
 }
 

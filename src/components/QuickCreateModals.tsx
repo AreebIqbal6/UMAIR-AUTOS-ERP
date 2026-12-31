@@ -11,6 +11,7 @@ import {
 } from '../schemas/erpSchemas';
 import { getBrandInitialCode } from '../data/inventoryCatalog';
 import { useFocusTrap } from '../hooks/useFocusTrap';
+import { AmountInWordsHint } from './AmountInWordsHint';
 
 export type QuickCreateType = null | 'customer' | 'supplier' | 'warehouse' | 'brand';
 
@@ -296,6 +297,7 @@ export const QuickCreateModals: React.FC<QuickCreateModalsProps> = ({
                   placeholder="0"
                   className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] tabular-nums"
                 />
+                <AmountInWordsHint value={custOpening} />
               </label>
             </div>
             <div className="flex justify-end gap-2 pt-1">
@@ -383,6 +385,7 @@ export const QuickCreateModals: React.FC<QuickCreateModalsProps> = ({
                   placeholder="0"
                   className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] tabular-nums"
                 />
+                <AmountInWordsHint value={supOpening} />
               </label>
             </div>
             <div className="flex justify-end gap-2 pt-1">

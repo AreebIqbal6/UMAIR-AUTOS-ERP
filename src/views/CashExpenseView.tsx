@@ -1,10 +1,11 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { ArrowDownLeft, ArrowUpRight, CheckCircle, Coins, Plus, Printer, Receipt, ShieldCheck } from '@phosphor-icons/react';
 import { ExpenseRecord, ShiftClosing } from '../schemas/erpSchemas';
 import { useErpStore } from '../store/useErpStore';
 import { computeCashDrawerSummary } from '../engine/ledger';
 import { ZReportModal } from '../components/ZReportModal';
 import { DatePickerInput } from '../components/DatePickerInput';
+import { AmountInWordsHint } from '../components/AmountInWordsHint';
 import { getKarachiTodayIso } from '../utils/date';
 
 export const CashExpenseView: React.FC<{ onShowToast: (msg: string) => void }> = ({
@@ -39,6 +40,9 @@ export const CashExpenseView: React.FC<{ onShowToast: (msg: string) => void }> =
   const [countedCash, setCountedCash] = useState('');
   const [shiftNote, setShiftNote] = useState('');
   const [activeZReport, setActiveZReport] = useState<ShiftClosing | null>(null);
+  const countedCashRef = useRef<HTMLInputElement>(null);
+  const expenseSheetRef = useRef<HTMLElement>(null);
+  const shiftHistoryRef = useRef<HTMLElement>(null);
 
   const handleAddExpense = (e: React.FormEvent) => {
     e.preventDefault();
@@ -82,7 +86,14 @@ export const CashExpenseView: React.FC<{ onShowToast: (msg: string) => void }> =
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <article className="cadra-kpi-hero p-5">
+        <button
+          type="button"
+          onClick={() => {
+            countedCashRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            window.setTimeout(() => countedCashRef.current?.focus(), 220);
+          }}
+          className="cadra-kpi-hero p-5 text-left cursor-pointer hover:ring-2 hover:ring-[var(--brand-gold)]/50 transition-[box-shadow,transform] active:scale-[0.99]"
+        >
           <div className="inline-flex items-center gap-1.5 text-[12px] text-[var(--text-kpi-hero-muted)]">
             <Coins size={14} /> Cash in Drawer Now
           </div>
@@ -90,11 +101,15 @@ export const CashExpenseView: React.FC<{ onShowToast: (msg: string) => void }> =
             Rs {drawer.cashInDrawer.toLocaleString()}
           </div>
           <div className="text-[11px] text-[var(--text-kpi-hero-muted)] mt-1 tabular-nums">
-            Opening Rs {openingCash.toLocaleString()} + Inflows − Expenses − Reversals
+            Opening Rs {openingCash.toLocaleString()} · Click to Count Drawer &gt;
           </div>
-        </article>
+        </button>
 
-        <article className="cadra-card p-5">
+        <button
+          type="button"
+          onClick={() => shiftHistoryRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+          className="cadra-card p-5 text-left cursor-pointer hover:border-[var(--accent-emerald)] transition-[border-color,transform] active:scale-[0.99]"
+        >
           <div className="inline-flex items-center gap-1.5 text-[12px] text-[var(--text-secondary)]">
             <ArrowDownLeft size={14} weight="bold" className="text-[var(--accent-emerald)]" />
             <span>Cash Inflows (Receipts &amp; Sales)</span>
@@ -102,10 +117,16 @@ export const CashExpenseView: React.FC<{ onShowToast: (msg: string) => void }> =
           <div className="text-[26px] font-semibold tracking-[-0.03em] text-[var(--accent-emerald)] tabular-nums mt-1.5">
             Rs {drawer.cashInflows.toLocaleString()}
           </div>
-          <div className="text-[11px] text-[var(--text-muted)] mt-1">Physical cash collected at counter</div>
-        </article>
+          <div className="text-[11px] text-[var(--text-muted)] mt-1">
+            Physical cash collected · View Shift History &gt;
+          </div>
+        </button>
 
-        <article className="cadra-card p-5">
+        <button
+          type="button"
+          onClick={() => expenseSheetRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+          className="cadra-card p-5 text-left cursor-pointer hover:border-[var(--accent-coral)] transition-[border-color,transform] active:scale-[0.99]"
+        >
           <div className="inline-flex items-center gap-1.5 text-[12px] text-[var(--text-secondary)]">
             <ArrowUpRight size={14} weight="bold" className="text-[var(--accent-coral)]" />
             <span>Cash Expenses Paid</span>
@@ -114,9 +135,9 @@ export const CashExpenseView: React.FC<{ onShowToast: (msg: string) => void }> =
             Rs {drawer.cashExpenses.toLocaleString()}
           </div>
           <div className="text-[11px] text-[var(--text-muted)] mt-1">
-            {cashExpensesList.length} cash vouchers (Bank activity lives in Ledger)
+            {cashExpensesList.length} cash vouchers · Click to inspect &gt;
           </div>
-        </article>
+        </button>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
@@ -174,6 +195,7 @@ export const CashExpenseView: React.FC<{ onShowToast: (msg: string) => void }> =
                   placeholder="15000"
                   className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] tabular-nums"
                 />
+                <AmountInWordsHint value={amount} />
               </label>
 
               <div className="block">
@@ -192,7 +214,7 @@ export const CashExpenseView: React.FC<{ onShowToast: (msg: string) => void }> =
             </button>
           </form>
 
-        <section className="lg:col-span-7 cadra-card p-5">
+        <section ref={expenseSheetRef} className="lg:col-span-7 cadra-card p-5">
           <div className="inline-flex items-center gap-2 text-[14px] font-bold maxim-bar text-[var(--text-primary)] mb-3">
             <Receipt size={16} />
             <span>Cash Expense Sheet ({cashExpensesList.length})</span>
@@ -244,6 +266,7 @@ export const CashExpenseView: React.FC<{ onShowToast: (msg: string) => void }> =
                 Physical Counted Cash (Rs)
               </span>
               <input
+                ref={countedCashRef}
                 type="number"
                 min={0}
                 value={countedCash}
@@ -251,6 +274,7 @@ export const CashExpenseView: React.FC<{ onShowToast: (msg: string) => void }> =
                 placeholder="Enter counted cash"
                 className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] tabular-nums"
               />
+              <AmountInWordsHint value={countedCash} />
             </label>
             <div className="p-2.5 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] flex flex-col justify-center tabular-nums">
               <span className="text-[10.5px] text-[var(--text-muted)]">Drawer Variance</span>
@@ -287,7 +311,7 @@ export const CashExpenseView: React.FC<{ onShowToast: (msg: string) => void }> =
           </button>
         </form>
 
-        <section className="lg:col-span-7 cadra-card p-5">
+        <section ref={shiftHistoryRef} className="lg:col-span-7 cadra-card p-5">
           <div className="inline-flex items-center gap-2 text-[14px] font-bold maxim-bar text-[var(--text-primary)] mb-3">
             <CheckCircle size={15} className="text-[var(--accent-emerald)]" />
             <span>Closed Shifts History ({shifts.length})</span>

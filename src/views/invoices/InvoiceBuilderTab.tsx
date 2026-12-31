@@ -27,6 +27,7 @@ import {
 import { DatePickerInput } from '../../components/DatePickerInput';
 import { ProductSearchCombobox, SearchableSelect } from '../../components/ProductSearchCombobox';
 import { LiveReceiptPreview } from '../../components/LiveReceiptPreview';
+import { AmountInWordsHint } from '../../components/AmountInWordsHint';
 
 export interface DraftLine {
   key: string;
@@ -504,6 +505,7 @@ export const InvoiceBuilderTab: React.FC<InvoiceBuilderTabProps> = ({
                       onChange={(e) => onUpdateLine(line.key, { sellRate: e.target.value })}
                       className="w-full px-2.5 py-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-primary)] font-semibold tabular-nums"
                     />
+                    <AmountInWordsHint value={line.sellRate} />
                   </label>
 
                   <div
@@ -637,6 +639,7 @@ export const InvoiceBuilderTab: React.FC<InvoiceBuilderTabProps> = ({
               <strong className="text-[16px] text-[var(--text-primary)]">
                 Rs {invoiceSubtotal.toLocaleString()}
               </strong>
+              <AmountInWordsHint value={invoiceSubtotal} />
             </div>
             {canShowProfit && (
               <div>
@@ -650,16 +653,19 @@ export const InvoiceBuilderTab: React.FC<InvoiceBuilderTabProps> = ({
 
           <div className="flex items-center gap-2">
             {paymentMethod === 'Credit' && (
-              <input
-                type="number"
-                min={0}
-                max={invoiceSubtotal}
-                value={paidAmount}
-                onChange={(e) => onChangePaidAmount(e.target.value)}
-                placeholder="Advance paid (Rs)"
-                aria-label="Advance paid amount"
-                className="w-36 px-3 py-1.5 rounded-full bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[12px] tabular-nums"
-              />
+              <div className="flex flex-col">
+                <input
+                  type="number"
+                  min={0}
+                  max={invoiceSubtotal}
+                  value={paidAmount}
+                  onChange={(e) => onChangePaidAmount(e.target.value)}
+                  placeholder="Advance paid (Rs)"
+                  aria-label="Advance paid amount"
+                  className="w-36 px-3 py-1.5 rounded-full bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[12px] tabular-nums"
+                />
+                <AmountInWordsHint value={paidAmount} className="max-w-[160px] px-1" />
+              </div>
             )}
             <button
               type="submit"

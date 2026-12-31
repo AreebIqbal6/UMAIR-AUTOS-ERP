@@ -15,6 +15,7 @@ export interface OfflineSyncMutation {
     | 'VOID_EXPENSE'
     | 'SHIFT_CLOSE'
     | 'ADD_WAREHOUSE'
+    | 'REMOVE_WAREHOUSE'
     | 'ADD_BRAND'
     | 'ADD_CUSTOMER'
     | 'ADD_SUPPLIER'
@@ -141,6 +142,7 @@ export const KIND_ENDPOINT_MAP: Record<OfflineSyncMutation['kind'], string> = {
   VOID_EXPENSE: '/api/erp/expenses/void',
   SHIFT_CLOSE: '/api/erp/shifts',
   ADD_WAREHOUSE: '/api/erp/warehouses',
+  REMOVE_WAREHOUSE: '/api/erp/warehouses/remove',
   ADD_BRAND: '/api/erp/brands',
   ADD_CUSTOMER: '/api/erp/customers',
   ADD_SUPPLIER: '/api/erp/suppliers',

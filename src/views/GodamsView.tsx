@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { Info, Plus, Warehouse, WhatsappLogo, X } from '@phosphor-icons/react';
-import { canSeeProfit, ProductCategory } from '../schemas/erpSchemas';
+import { Info, Plus, Trash, Warehouse, WhatsappLogo, X } from '@phosphor-icons/react';
+import { canEditRecords, canSeeProfit, ProductCategory } from '../schemas/erpSchemas';
 import { useErpStore } from '../store/useErpStore';
 import { SlidingTabs } from '../components/SlidingTabs';
 import { buildWhatsAppUrl, generateWarehouseStockWhatsAppText } from '../utils/whatsapp';
@@ -12,13 +12,17 @@ const COLOR_OPTIONS = ['#0f2a4d', '#0d7a4e', '#9a6d16', '#b45309', '#6d28d9', '#
 export const GodamsView: React.FC<{ onShowToast?: (msg: string) => void }> = ({
   onShowToast,
 }) => {
-  const { warehouses, products, addWarehouse, operatorRole, profileVisibility } = useErpStore();
+  const { warehouses, products, addWarehouse, removeWarehouse, operatorRole, profileVisibility } =
+    useErpStore();
   const showProfit = canSeeProfit(operatorRole, profileVisibility);
+  const canRemoveGodown = canEditRecords(operatorRole);
   const [selectedBrandByGodown, setSelectedBrandByGodown] = useState<Record<string, string | null>>({});
   const [filter, setFilter] = useState<GodamCategoryFilter>('All');
   const [hoveredBin, setHoveredBin] = useState<{ godam: string; idx: number; status: string } | null>(
     null
   );
+  const [removingGodownId, setRemovingGodownId] = useState<string | null>(null);
+  const [transferToGodownId, setTransferToGodownId] = useState<string>('');
 
   // Add New Warehouse modal/panel state
   const [showAddForm, setShowAddForm] = useState(false);
@@ -200,7 +204,7 @@ export const GodamsView: React.FC<{ onShowToast?: (msg: string) => void }> = ({
               type="submit"
               className="px-4 py-1.5 rounded-full bg-[var(--brand-crimson)] hover:bg-[var(--brand-crimson-hover)] text-white text-[12px] font-semibold cursor-pointer btn-press"
             >
-              Save Warehouse
+              Save Godown
             </button>
           </div>
         </form>
@@ -252,24 +256,42 @@ export const GodamsView: React.FC<{ onShowToast?: (msg: string) => void }> = ({
               <div>
                 <div className="h-[3px] w-full" style={{ backgroundColor: gMeta.accentColor }} />
                 <div className="p-5">
-                  <div className="flex items-start gap-3 mb-4">
-                    <span
-                      className="min-w-9 h-9 px-2 rounded-xl flex items-center justify-center text-[11px] font-bold shrink-0"
-                      style={{
-                        backgroundColor: `${gMeta.accentColor}20`,
-                        color: gMeta.accentColor,
-                      }}
-                    >
-                      {gMeta.code}
-                    </span>
-                    <div className="min-w-0">
-                      <h3 className="text-[14px] font-semibold text-[var(--text-primary)] leading-tight truncate">
-                        {gMeta.name}
-                      </h3>
-                      <p className="text-[11.5px] text-[var(--text-muted)] mt-0.5 truncate m-0">
-                        {gMeta.subtitle}
-                      </p>
+                  <div className="flex items-start justify-between gap-2 mb-4">
+                    <div className="flex items-start gap-3 min-w-0">
+                      <span
+                        className="min-w-9 h-9 px-2 rounded-xl flex items-center justify-center text-[11px] font-bold shrink-0"
+                        style={{
+                          backgroundColor: `${gMeta.accentColor}20`,
+                          color: gMeta.accentColor,
+                        }}
+                      >
+                        {gMeta.code}
+                      </span>
+                      <div className="min-w-0">
+                        <h3 className="text-[14px] font-semibold text-[var(--text-primary)] leading-tight truncate">
+                          {gMeta.name}
+                        </h3>
+                        <p className="text-[11.5px] text-[var(--text-muted)] mt-0.5 truncate m-0">
+                          {gMeta.subtitle}
+                        </p>
+                      </div>
                     </div>
+                    {canRemoveGodown && warehouses.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const fallback = warehouses.find((w) => w.id !== gMeta.id)?.id ?? '';
+                          setTransferToGodownId(fallback);
+                          setRemovingGodownId(gMeta.id);
+                        }}
+                        title={`Remove ${gMeta.name}`}
+                        aria-label={`Remove ${gMeta.name}`}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-full text-[10.5px] font-semibold text-[var(--accent-coral)] border border-[var(--accent-coral)]/30 hover:bg-[var(--accent-coral-soft)] cursor-pointer shrink-0"
+                      >
+                        <Trash size={12} />
+                        <span>Remove</span>
+                      </button>
+                    )}
                   </div>
 
                   <div className="flex items-center justify-between gap-2 text-[11px] mb-2">
@@ -418,6 +440,99 @@ export const GodamsView: React.FC<{ onShowToast?: (msg: string) => void }> = ({
           );
         })}
       </div>
+
+      {removingGodownId && (() => {
+        const target = warehouses.find((w) => w.id === removingGodownId);
+        if (!target) return null;
+        const heldRows = products
+          .map((p) => ({ id: p.id, qty: p.stockByGodam[target.id] || 0 }))
+          .filter((r) => r.qty > 0);
+        const heldUnits = heldRows.reduce((s, r) => s + r.qty, 0);
+        const otherWarehouses = warehouses.filter((w) => w.id !== target.id);
+
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Remove Godown ${target.name}`}
+            className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+            onClick={() => setRemovingGodownId(null)}
+          >
+            <div
+              className="w-full max-w-md cadra-card p-5 space-y-4"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <h3 className="text-[15px] font-bold text-[var(--text-primary)]">
+                    Remove Godown: {target.code} · {target.name}
+                  </h3>
+                  <p className="text-[12px] text-[var(--text-muted)] m-0 mt-1">
+                    {heldUnits > 0
+                      ? `This godown currently holds ${heldUnits} pcs across ${heldRows.length} SKU(s). Move stock safely before removing.`
+                      : 'This godown is currently empty and can be removed safely.'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setRemovingGodownId(null)}
+                  aria-label="Cancel remove godown"
+                  className="p-1 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              {heldUnits > 0 && (
+                <label className="block text-[12px]">
+                  <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                    Move all {heldUnits} pcs to:
+                  </span>
+                  <select
+                    value={transferToGodownId}
+                    onChange={(e) => setTransferToGodownId(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+                  >
+                    {otherWarehouses.map((w) => (
+                      <option key={w.id} value={w.id}>
+                        {w.code} · {w.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setRemovingGodownId(null)}
+                  className="px-4 py-1.5 rounded-full border border-[var(--border-subtle)] text-[12px] font-medium text-[var(--text-secondary)] cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const res = removeWarehouse(
+                      target.id,
+                      heldUnits > 0 ? transferToGodownId : undefined
+                    );
+                    if (res.ok) {
+                      onShowToast?.(res.message);
+                      setRemovingGodownId(null);
+                    } else {
+                      onShowToast?.(res.error);
+                    }
+                  }}
+                  className="px-4 py-1.5 rounded-full bg-[var(--accent-coral)] text-white text-[12px] font-semibold cursor-pointer btn-press"
+                >
+                  {heldUnits > 0 ? 'Move Stock & Remove' : 'Remove Godown'}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

@@ -217,6 +217,8 @@ interface ErpState {
     accentColor?: string;
   }) => ActionResult;
 
+  removeWarehouse: (id: GodamId, transferToId?: GodamId) => ActionResult;
+
   addBrand: (
     input:
       | string
@@ -944,6 +946,73 @@ export const useErpStore = create<ErpState>()(
             accentColor: newWh.accentColor,
           }).then((count) => set({ pendingSyncCount: count }));
           return { ok: true, message: `Added warehouse ${newWh.code} · ${newWh.name}` };
+        },
+
+        removeWarehouse: (rawId, rawTransferToId) => {
+          if (!isMainAdmin(get().operatorRole)) {
+            return { ok: false, error: 'Only Admin 1 (Owner) can remove a godown.' };
+          }
+          const cleanId = rawId.trim().toUpperCase();
+          const allWh = get().warehouses;
+          const target = allWh.find((w) => w.id.toUpperCase() === cleanId);
+          if (!target) {
+            return { ok: false, error: `Godown ${cleanId} not found.` };
+          }
+          if (allWh.length <= 1) {
+            return { ok: false, error: 'Cannot remove the last remaining godown.' };
+          }
+
+          const totalUnits = get().products.reduce(
+            (sum, p) => sum + (p.stockByGodam[target.id] || 0),
+            0
+          );
+          let destWh: Warehouse | undefined;
+          if (totalUnits > 0) {
+            const cleanDest = (rawTransferToId ?? '').trim().toUpperCase();
+            destWh = allWh.find(
+              (w) => w.id.toUpperCase() === cleanDest && w.id.toUpperCase() !== target.id.toUpperCase()
+            );
+            if (!destWh) {
+              return {
+                ok: false,
+                error: `${target.name} holds ${totalUnits} pcs. Select a destination godown to move stock before removing.`,
+              };
+            }
+          }
+
+          set((s) => ({
+            warehouses: s.warehouses.filter((w) => w.id !== target.id),
+            products: s.products.map((p) => {
+              const qty = p.stockByGodam[target.id] || 0;
+              const nextStock = { ...p.stockByGodam };
+              delete nextStock[target.id];
+              if (destWh && qty > 0) {
+                nextStock[destWh.id] = (nextStock[destWh.id] || 0) + qty;
+              }
+              return { ...p, stockByGodam: nextStock };
+            }),
+            auditLogs: appendAudit(
+              'void',
+              'settings',
+              target.code,
+              destWh && totalUnits > 0
+                ? `Removed godown ${target.code} (${target.name}) · moved ${totalUnits} pcs to ${destWh.code}`
+                : `Removed empty godown ${target.code} (${target.name})`
+            ),
+          }));
+
+          void enqueueSyncMutation('REMOVE_WAREHOUSE', `Removed godown ${target.code}`, {
+            id: target.id,
+            ...(destWh ? { transferToId: destWh.id } : {}),
+          }).then((count) => set({ pendingSyncCount: count }));
+
+          return {
+            ok: true,
+            message:
+              destWh && totalUnits > 0
+                ? `Removed ${target.code} · moved ${totalUnits} pcs to ${destWh.code}`
+                : `Removed empty godown ${target.code}`,
+          };
         },
 
         addBrand: (rawInput) => {

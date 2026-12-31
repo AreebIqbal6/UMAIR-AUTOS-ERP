@@ -5,8 +5,10 @@ import {
   Eye,
   EyeSlash,
   FilePdf,
+  ImageSquare,
   MagnifyingGlass,
   Package,
+  ShareNetwork,
   WhatsappLogo,
   X,
 } from '@phosphor-icons/react';
@@ -15,8 +17,9 @@ import type { InvoiceAgingDetail } from '../../engine/analytics';
 import {
   buildWhatsAppUrl,
   generateInvoiceWhatsAppText,
-  generatePickingSlipText,
 } from '../../utils/whatsapp';
+import { shareFileWithFallback } from '../../utils/shareDocument';
+import { AmountInWordsHint } from '../../components/AmountInWordsHint';
 import { DatePickerInput } from '../../components/DatePickerInput';
 import { addDaysToIso, getKarachiTodayIso } from '../../utils/date';
 
@@ -62,6 +65,7 @@ interface InvoiceDeskTabProps {
   }) => { ok: boolean; message?: string; error?: string };
   onVoidInvoice?: (invoiceId: string, reason: string) => { ok: boolean; message?: string; error?: string };
   onOpenReceipt: (inv: Invoice) => void;
+  onPrintGodownParchi: (inv: Invoice) => void;
   onShowToast: (msg: string) => void;
 }
 
@@ -95,11 +99,61 @@ export const InvoiceDeskTab: React.FC<InvoiceDeskTabProps> = ({
   onProcessReturn,
   onVoidInvoice,
   onOpenReceipt,
+  onPrintGodownParchi,
   onShowToast,
 }) => {
   // Cost & profit masked by default for counter screen privacy
   const [revealProfit, setRevealProfit] = useState(false);
+  const [sharingPdf, setSharingPdf] = useState(false);
+  const [sharingImage, setSharingImage] = useState(false);
   const canShowProfit = showProfitAllowed && revealProfit;
+
+  const handleDeskSharePdf = async (inv: Invoice) => {
+    setSharingPdf(true);
+    try {
+      const { buildInvoicePdfBytes, loadUmairLogoDataUrl } = await import('../../utils/exportPdf');
+      const logo = await loadUmairLogoDataUrl();
+      const bytes = buildInvoicePdfBytes(inv, selectedStatusMeta?.balanceDue, logo);
+      const outcome = await shareFileWithFallback({
+        blob: new Blob([bytes.buffer as ArrayBuffer], { type: 'application/pdf' }),
+        fileName: `Umair-Autos-${inv.id}.pdf`,
+        mimeType: 'application/pdf',
+        title: `Umair Autos Invoice ${inv.id}`,
+        text: generateInvoiceWhatsAppText(inv, selectedStatusMeta?.balanceDue),
+      });
+      if (outcome === 'shared') onShowToast(`Shared ${inv.id}.pdf`);
+      else if (outcome === 'downloaded') onShowToast('Saved PDF — attach directly in WhatsApp');
+    } catch {
+      onShowToast('PDF share failed — open Receipt / PDF instead');
+    } finally {
+      setSharingPdf(false);
+    }
+  };
+
+  const handleDeskShareImage = async (inv: Invoice) => {
+    setSharingImage(true);
+    try {
+      const { buildInvoiceImageBlob } = await import('../../utils/exportPdf');
+      const blob = await buildInvoiceImageBlob(inv, selectedStatusMeta?.balanceDue);
+      const outcome = await shareFileWithFallback({
+        blob,
+        fileName: `Umair-Autos-${inv.id}.png`,
+        mimeType: 'image/png',
+        title: `Umair Autos Invoice ${inv.id}`,
+        text: generateInvoiceWhatsAppText(inv, selectedStatusMeta?.balanceDue),
+      });
+      if (outcome === 'shared') onShowToast(`Shared ${inv.id} image`);
+      else if (outcome === 'copied_and_saved') {
+        onShowToast('Image copied & saved — paste (Ctrl+V) in WhatsApp');
+      } else if (outcome === 'downloaded') {
+        onShowToast('Saved image — attach directly in WhatsApp');
+      }
+    } catch {
+      onShowToast('Image share failed — open Receipt / PDF instead');
+    } finally {
+      setSharingImage(false);
+    }
+  };
 
   // Return / Leak claim form state
   const [returningInvoiceId, setReturningInvoiceId] = useState<string | null>(null);
@@ -526,17 +580,20 @@ export const InvoiceDeskTab: React.FC<InvoiceDeskTabProps> = ({
                 onSubmit={onQuickSettle}
                 className="p-3.5 rounded-2xl bg-[var(--bg-surface-subtle)] border border-[var(--border-strong)] flex flex-wrap items-center gap-2.5 text-[12px]"
               >
-                <input
-                  autoFocus
-                  type="number"
-                  min={1}
-                  max={selectedStatusMeta?.balanceDue || undefined}
-                  required
-                  value={quickPayAmount}
-                  onChange={(e) => onChangeQuickPayAmount(e.target.value)}
-                  placeholder="Amount received (Rs)"
-                  className="flex-1 min-w-[140px] px-3 py-1.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] tabular-nums"
-                />
+                <div className="flex-1 min-w-[140px]">
+                  <input
+                    autoFocus
+                    type="number"
+                    min={1}
+                    max={selectedStatusMeta?.balanceDue || undefined}
+                    required
+                    value={quickPayAmount}
+                    onChange={(e) => onChangeQuickPayAmount(e.target.value)}
+                    placeholder="Amount received (Rs)"
+                    className="w-full px-3 py-1.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] tabular-nums"
+                  />
+                  <AmountInWordsHint value={quickPayAmount} />
+                </div>
                 <select
                   value={quickPayMethod}
                   onChange={(e) => onChangeQuickPayMethod(e.target.value as 'Cash' | 'Bank')}
@@ -626,16 +683,19 @@ export const InvoiceDeskTab: React.FC<InvoiceDeskTabProps> = ({
                     placeholder="Qty"
                     className="px-2.5 py-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] tabular-nums"
                   />
-                  <input
-                    type="number"
-                    min={1}
-                    required
-                    value={retUnitAmount}
-                    onChange={(e) => setRetUnitAmount(e.target.value)}
-                    placeholder="Return Rate (Rs)"
-                    aria-label="Return unit amount"
-                    className="px-2.5 py-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] tabular-nums"
-                  />
+                  <div>
+                    <input
+                      type="number"
+                      min={1}
+                      required
+                      value={retUnitAmount}
+                      onChange={(e) => setRetUnitAmount(e.target.value)}
+                      placeholder="Return Rate (Rs)"
+                      aria-label="Return unit amount"
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] tabular-nums"
+                    />
+                    <AmountInWordsHint value={retUnitAmount} />
+                  </div>
                   <select
                     value={retRefundMethod}
                     onChange={(e) => setRetRefundMethod(e.target.value as 'Ledger' | 'Cash' | 'Bank')}
@@ -745,16 +805,33 @@ export const InvoiceDeskTab: React.FC<InvoiceDeskTabProps> = ({
                   <WhatsappLogo size={14} weight="fill" />
                   <span>WhatsApp</span>
                 </a>
-                <a
-                  href={buildWhatsAppUrl(generatePickingSlipText(selectedInvoice, warehouses))}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  title="Loader picking slip (warehouse + qty only, zero prices)"
+                <button
+                  type="button"
+                  disabled={sharingPdf}
+                  onClick={() => void handleDeskSharePdf(selectedInvoice)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-full bg-[var(--brand-navy)] text-white text-[11.5px] font-semibold hover:opacity-90 cursor-pointer btn-press disabled:opacity-60"
+                >
+                  <ShareNetwork size={14} weight="bold" />
+                  <span>{sharingPdf ? 'Sharing...' : 'Share PDF'}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={sharingImage}
+                  onClick={() => void handleDeskShareImage(selectedInvoice)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-full bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[11.5px] font-semibold text-[var(--text-primary)] hover:border-[var(--border-strong)] cursor-pointer btn-press disabled:opacity-60"
+                >
+                  <ImageSquare size={14} weight="bold" />
+                  <span>{sharingImage ? 'Capturing...' : 'Share Image'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onPrintGodownParchi(selectedInvoice)}
+                  title="Print 80mm thermal Godown Parchi (godown + qty only, zero prices)"
                   className="inline-flex items-center gap-1.5 px-3 py-2 rounded-full bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[11.5px] font-semibold text-[var(--text-primary)] hover:border-[var(--border-strong)] cursor-pointer btn-press"
                 >
                   <Package size={14} />
-                  <span>Godown Parchi</span>
-                </a>
+                  <span>Godown Parchi (80mm)</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => onOpenReceipt(selectedInvoice)}

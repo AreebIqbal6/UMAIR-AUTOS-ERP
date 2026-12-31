@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { type Context, Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { cors } from 'hono/cors';
-import { eq, sql } from 'drizzle-orm';
+import { and, asc, eq, sql } from 'drizzle-orm';
 import type { z } from 'zod';
 import { ensureErpSchema, ensureOperatorAccounts, isSchemaReady } from '../db/ensureSchema.js';
 import { type ErpDatabase, getDb, isDatabaseConfigured } from '../db/index.js';
@@ -41,6 +41,7 @@ import {
   CreateReceivingBatchSchema,
   CreateSupplierSchema,
   CreateWarehouseSchema,
+  RemoveWarehouseSchema,
   DecideApprovalSchema,
   DecideDeviceSchema,
   ExpenseEntrySchema,
@@ -793,6 +794,110 @@ export function createErpApp() {
     });
 
     return c.json({ ok: true, id: code }, 201);
+  });
+
+  erp.post('/warehouses/remove', requireRoles('admin1'), async (c) => {
+    const parsed = await parseBody(c.req.raw, RemoveWarehouseSchema);
+    if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
+    const db = c.get('db');
+    const actor = c.get('actor');
+    const targetId = parsed.data.id.toUpperCase();
+    const transferToId = parsed.data.transferToId?.toUpperCase();
+
+    const result = await db.transaction(async (tx) => {
+      const allWh = await tx
+        .select()
+        .from(warehouses)
+        .orderBy(asc(warehouses.id));
+      const targetWh = allWh.find((w) => w.id.toUpperCase() === targetId);
+      if (!targetWh) {
+        return { ok: false as const, status: 404 as const, error: `Godown ${targetId} not found` };
+      }
+      if (allWh.length <= 1) {
+        return { ok: false as const, status: 400 as const, error: 'Cannot remove the last remaining godown.' };
+      }
+
+      const lockedRows = await tx
+        .select()
+        .from(godamStock)
+        .where(eq(godamStock.godamId, targetWh.id))
+        .for('update');
+      const positiveRows = lockedRows.filter((r) => r.qty > 0);
+      const totalUnits = positiveRows.reduce((s, r) => s + r.qty, 0);
+
+      if (totalUnits > 0) {
+        if (!transferToId || transferToId === targetWh.id) {
+          return {
+            ok: false as const,
+            status: 400 as const,
+            error: `Godown ${targetWh.code} holds ${totalUnits} pcs. Choose another godown to move stock before removing.`,
+          };
+        }
+        const destWh = allWh.find((w) => w.id.toUpperCase() === transferToId);
+        if (!destWh) {
+          return { ok: false as const, status: 400 as const, error: `Destination godown ${transferToId} not found.` };
+        }
+        const sortedRows = [...positiveRows].sort((a, b) => a.productId.localeCompare(b.productId));
+        for (const row of sortedRows) {
+          const [existingDest] = await tx
+            .select()
+            .from(godamStock)
+            .where(and(eq(godamStock.productId, row.productId), eq(godamStock.godamId, destWh.id)))
+            .for('update');
+          if (existingDest) {
+            await tx
+              .update(godamStock)
+              .set({ qty: existingDest.qty + row.qty })
+              .where(eq(godamStock.id, existingDest.id));
+          } else {
+            await tx.insert(godamStock).values({
+              id: `${row.productId}-${destWh.id}`,
+              productId: row.productId,
+              godamId: destWh.id,
+              qty: row.qty,
+            });
+          }
+        }
+      }
+
+      await tx.delete(godamStock).where(eq(godamStock.godamId, targetWh.id));
+      await tx.delete(warehouses).where(eq(warehouses.id, targetWh.id));
+
+      await emitOwnerAlert(tx, {
+        category: 'device_activity',
+        severity: 'warning',
+        deviceName: actor.deviceName,
+        actorRole: actor.role,
+        actorName: actor.userName,
+        title: `Godown removed · ${targetWh.code}`,
+        detail:
+          totalUnits > 0 && transferToId
+            ? `${targetWh.name} deleted · ${totalUnits} pcs moved to ${transferToId}`
+            : `${targetWh.name} deleted (empty)`,
+        refId: targetWh.code,
+      });
+
+      return {
+        ok: true as const,
+        status: 200 as const,
+        id: targetWh.id,
+        transferredUnits: totalUnits,
+        transferToId: totalUnits > 0 ? transferToId : undefined,
+      };
+    });
+
+    if (!result.ok) {
+      return c.json({ ok: false, error: result.error }, result.status);
+    }
+    return c.json(
+      {
+        ok: true,
+        id: result.id,
+        transferredUnits: result.transferredUnits,
+        transferToId: result.transferToId,
+      },
+      200
+    );
   });
 
   erp.post('/brands', requireRoles('admin1', 'admin2'), async (c) => {

@@ -1,6 +1,6 @@
 {
-  "version": "2.2.1",
-  "minRequiredVersion": "2.2.1",
-  "releaseNotes": "Restrict bill/return/expense/transfer voiding and backdating strictly to Admin 1, and unify all 4 role passwords to umair123",
-  "updatedAt": "2026-12-31T16:53:02.224Z"
+  "version": "2.2.2",
+  "minRequiredVersion": "2.2.2",
+  "releaseNotes": "Saad 31-Dec feedback: fix invoice close cross, live amount-in-words on all money inputs, 80mm thermal Godown Parchi print, Share PDF & Image, phone-less WhatsApp contact picker, interactive KPI cards & redline low-stock list, and Remove Godown with atomic stock transfer",
+  "updatedAt": "2026-12-31T17:28:31.269Z"
 }

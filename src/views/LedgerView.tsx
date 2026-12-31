@@ -35,6 +35,7 @@ import { DatePickerInput } from '../components/DatePickerInput';
 import { ProductSearchCombobox, SearchableSelect } from '../components/ProductSearchCombobox';
 import { QuickCreateType } from '../components/QuickCreateModals';
 import { SlidingTabs } from '../components/SlidingTabs';
+import { AmountInWordsHint } from '../components/AmountInWordsHint';
 import { getKarachiTodayIso } from '../utils/date';
 
 export const LedgerView: React.FC<{
@@ -485,7 +486,11 @@ export const LedgerView: React.FC<{
 
       {/* 4 Unambiguous Financial Clarity Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        <article className="cadra-kpi-hero p-5">
+        <button
+          type="button"
+          onClick={() => setLedgerTab('flow')}
+          className="cadra-kpi-hero p-5 text-left cursor-pointer hover:ring-2 hover:ring-[var(--brand-gold)]/50 transition-[box-shadow,transform] active:scale-[0.99]"
+        >
           <div className="inline-flex items-center gap-1.5 text-[12px] text-[var(--text-kpi-hero-muted)]">
             <Coins size={14} /> Cash in Drawer Now
           </div>
@@ -493,11 +498,15 @@ export const LedgerView: React.FC<{
             Rs {drawer.cashInDrawer.toLocaleString()}
           </div>
           <div className="text-[11px] text-[var(--text-kpi-hero-muted)] mt-1 tabular-nums">
-            Physical cash after drawer expenses
+            View Cash Flow Statement &gt;
           </div>
-        </article>
+        </button>
 
-        <article className="cadra-kpi-accent p-5">
+        <button
+          type="button"
+          onClick={() => setLedgerTab('flow')}
+          className="cadra-kpi-accent p-5 text-left cursor-pointer hover:ring-2 hover:ring-[var(--brand-gold)]/50 transition-[box-shadow,transform] active:scale-[0.99]"
+        >
           <div className="inline-flex items-center gap-1.5 text-[12px] text-[var(--text-kpi-accent-muted)]">
             <Bank size={14} /> Bank Balance
           </div>
@@ -508,27 +517,35 @@ export const LedgerView: React.FC<{
             In Rs {drawer.bankInflows.toLocaleString()} − Out Rs{' '}
             {(drawer.bankExpenses + drawer.customerBankOutflows).toLocaleString()}
           </div>
-        </article>
+        </button>
 
-        <article className="cadra-card p-5">
+        <button
+          type="button"
+          onClick={() => setLedgerTab('receivables')}
+          className="cadra-card p-5 text-left cursor-pointer hover:border-[var(--brand-gold)] transition-[border-color,transform] active:scale-[0.99]"
+        >
           <div className="text-[12px] text-[var(--text-secondary)]">Customers Owe You</div>
           <div className="text-[26px] font-semibold tracking-[-0.03em] text-[var(--accent-emerald)] tabular-nums mt-1.5">
             Rs {totalReceivable.toLocaleString()}
           </div>
           <div className="text-[11px] text-[var(--text-muted)] mt-1 tabular-nums">
-            Advances held: Rs {totalAdvance.toLocaleString()}
+            Advances held: Rs {totalAdvance.toLocaleString()} · Open Khata &gt;
           </div>
-        </article>
+        </button>
 
-        <article className="cadra-card p-5">
+        <button
+          type="button"
+          onClick={() => setLedgerTab('payables')}
+          className="cadra-card p-5 text-left cursor-pointer hover:border-[var(--brand-crimson)] transition-[border-color,transform] active:scale-[0.99]"
+        >
           <div className="text-[12px] text-[var(--text-secondary)]">You Owe Suppliers</div>
           <div className="text-[26px] font-semibold tracking-[-0.03em] text-[var(--brand-crimson)] tabular-nums mt-1.5">
             Rs {totalSupplierPayable.toLocaleString()}
           </div>
           <div className="text-[11px] text-[var(--text-muted)] mt-1 tabular-nums">
-            {suppliers.length} supplier account{suppliers.length === 1 ? '' : 's'}
+            {suppliers.length} supplier account{suppliers.length === 1 ? '' : 's'} · View &gt;
           </div>
-        </article>
+        </button>
       </div>
 
       {ledgerTab === 'flow' && (
@@ -791,6 +808,7 @@ export const LedgerView: React.FC<{
                     placeholder="25000"
                     className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] tabular-nums"
                   />
+                  <AmountInWordsHint value={bankExpAmount} />
                 </label>
                 <div className="block">
                   <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
@@ -994,16 +1012,19 @@ export const LedgerView: React.FC<{
                       ariaLabel="Payment customer"
                     />
                   </div>
-                  <input
-                    type="number"
-                    min={1}
-                    required
-                    value={payAmount}
-                    onChange={(e) => setPayAmount(e.target.value)}
-                    placeholder="Amount (Rs)"
-                    aria-label="Payment amount"
-                    className="w-full min-w-0 px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] tabular-nums"
-                  />
+                  <div className="min-w-0">
+                    <input
+                      type="number"
+                      min={1}
+                      required
+                      value={payAmount}
+                      onChange={(e) => setPayAmount(e.target.value)}
+                      placeholder="Amount (Rs)"
+                      aria-label="Payment amount"
+                      className="w-full min-w-0 px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] tabular-nums"
+                    />
+                    <AmountInWordsHint value={payAmount} />
+                  </div>
                   <select
                     required
                     value={payMethod}
@@ -1121,6 +1142,7 @@ export const LedgerView: React.FC<{
                               : 'border-[var(--border-subtle)]'
                           }`}
                         />
+                        <AmountInWordsHint value={retUnitAmount} />
                         {selectedReturnMaxSold > 0 && (
                           <div
                             className={`text-[10px] mt-0.5 tabular-nums ${
@@ -1213,16 +1235,19 @@ export const LedgerView: React.FC<{
                         <option value="Cash">Cash Drawer</option>
                         <option value="Bank">Bank Transfer</option>
                       </select>
-                      <input
-                        type="number"
-                        min={1}
-                        required
-                        value={adjAmount}
-                        onChange={(e) => setAdjAmount(e.target.value)}
-                        placeholder="Amount (Rs)"
-                        aria-label="Adjustment amount"
-                        className="w-full min-w-0 px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] tabular-nums"
-                      />
+                      <div className="min-w-0">
+                        <input
+                          type="number"
+                          min={1}
+                          required
+                          value={adjAmount}
+                          onChange={(e) => setAdjAmount(e.target.value)}
+                          placeholder="Amount (Rs)"
+                          aria-label="Adjustment amount"
+                          className="w-full min-w-0 px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] tabular-nums"
+                        />
+                        <AmountInWordsHint value={adjAmount} />
+                      </div>
                       <DatePickerInput
                         value={payDate}
                         onChange={setPayDate}
@@ -1278,15 +1303,18 @@ export const LedgerView: React.FC<{
                     aria-label="Customer phone"
                     className="px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
                   />
-                  <input
-                    type="number"
-                    min={0}
-                    value={newCustOpening}
-                    onChange={(e) => setNewCustOpening(e.target.value)}
-                    placeholder="Opening Rs"
-                    aria-label="Opening balance"
-                    className="px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] tabular-nums"
-                  />
+                  <div className="min-w-0">
+                    <input
+                      type="number"
+                      min={0}
+                      value={newCustOpening}
+                      onChange={(e) => setNewCustOpening(e.target.value)}
+                      placeholder="Opening Rs"
+                      aria-label="Opening balance"
+                      className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] tabular-nums"
+                    />
+                    <AmountInWordsHint value={newCustOpening} />
+                  </div>
                 </div>
                 <button
                   type="submit"
@@ -1365,16 +1393,19 @@ export const LedgerView: React.FC<{
                       ariaLabel="Supplier for payment"
                     />
                   </div>
-                  <input
-                    type="number"
-                    min={1}
-                    required
-                    value={supPayAmount}
-                    onChange={(e) => setSupPayAmount(e.target.value)}
-                    placeholder="Amount (Rs)"
-                    aria-label="Supplier payment amount"
-                    className="w-full min-w-0 px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] tabular-nums"
-                  />
+                  <div className="min-w-0">
+                    <input
+                      type="number"
+                      min={1}
+                      required
+                      value={supPayAmount}
+                      onChange={(e) => setSupPayAmount(e.target.value)}
+                      placeholder="Amount (Rs)"
+                      aria-label="Supplier payment amount"
+                      className="w-full min-w-0 px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] tabular-nums"
+                    />
+                    <AmountInWordsHint value={supPayAmount} />
+                  </div>
                   <select
                     required
                     value={supPayMethod}

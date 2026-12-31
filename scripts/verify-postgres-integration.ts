@@ -259,8 +259,69 @@ async function main() {
       .set({ booksLockedUntil: null })
       .where(sql`id = 'default'`);
 
+    // 8. Verify atomic Remove Godown (moves stock & deletes warehouse inside transaction)
+    await db
+      .insert(schema.warehouses)
+      .values({
+        id: 'TST',
+        code: 'TST',
+        name: 'CI Temp Yard',
+        subtitle: 'Integration test warehouse',
+        accentColor: '#0f2a4d',
+        capacityBins: 60,
+        cols: 15,
+      })
+      .onConflictDoNothing();
+    await db
+      .insert(schema.godamStock)
+      .values({ id: 'ci-p1-TST', productId: 'ci-p1', godamId: 'TST', qty: 3 })
+      .onConflictDoUpdate({ target: [schema.godamStock.productId, schema.godamStock.godamId], set: { qty: 3 } });
+
+    const [before1Fa] = await db
+      .select()
+      .from(schema.godamStock)
+      .where(sql`product_id = 'ci-p1' AND godam_id = '1FA'`);
+    const beforeQty = Number(before1Fa?.qty ?? 0);
+
+    await db.transaction(async (tx) => {
+      const tstRows = await tx
+        .select()
+        .from(schema.godamStock)
+        .where(eq(schema.godamStock.godamId, 'TST'))
+        .for('update');
+      for (const r of tstRows) {
+        const [dest] = await tx
+          .select()
+          .from(schema.godamStock)
+          .where(sql`product_id = ${r.productId} AND godam_id = '1FA'`)
+          .for('update');
+        if (dest) {
+          await tx
+            .update(schema.godamStock)
+            .set({ qty: dest.qty + r.qty })
+            .where(eq(schema.godamStock.id, dest.id));
+        }
+      }
+      await tx.delete(schema.godamStock).where(eq(schema.godamStock.godamId, 'TST'));
+      await tx.delete(schema.warehouses).where(eq(schema.warehouses.id, 'TST'));
+    });
+
+    const [after1Fa] = await db
+      .select()
+      .from(schema.godamStock)
+      .where(sql`product_id = 'ci-p1' AND godam_id = '1FA'`);
+    assert(
+      Number(after1Fa?.qty ?? 0) === beforeQty + 3,
+      `Expected 1FA stock to increase by 3 on TST godown removal, got ${after1Fa?.qty} vs ${beforeQty + 3}`
+    );
+    const remainingTst = await db
+      .select()
+      .from(schema.warehouses)
+      .where(eq(schema.warehouses.id, 'TST'));
+    assert(remainingTst.length === 0, 'TST warehouse must be deleted');
+
     process.stdout.write(
-      'PASS: PostgreSQL 17 integration (idempotent schema, 4-role provisioning & RBAC strip, ACID void rollback, concurrent double-sell & double-pay locks, period lock)\n'
+      'PASS: PostgreSQL 17 integration (idempotent schema, 4-role provisioning & RBAC strip, ACID void rollback, concurrent double-sell & double-pay locks, period lock, atomic remove godown)\n'
     );
   } finally {
     await pool.end();

@@ -451,6 +451,11 @@ export const CreateWarehouseSchema = z.object({
     .optional(),
 });
 
+export const RemoveWarehouseSchema = z.object({
+  id: z.string().trim().min(1, 'Warehouse id is required').max(24),
+  transferToId: z.string().trim().min(1).max(24).optional(),
+});
+
 export interface Warehouse {
   id: GodamId;
   code: string;

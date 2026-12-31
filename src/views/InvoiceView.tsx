@@ -53,6 +53,8 @@ export const InvoiceView: React.FC<{
   const [deskDateTo, setDeskDateTo] = useState('');
   const [selectedInvoiceId, setSelectedInvoiceId] = useState<string>(initialInvoiceId || '');
   const [activeReceipt, setActiveReceipt] = useState<Invoice | null>(null);
+  const [receiptInitialLayout, setReceiptInitialLayout] = useState<'a4' | 'parchi'>('a4');
+  const [receiptAutoPrint, setReceiptAutoPrint] = useState(false);
   const [payingInvoiceId, setPayingInvoiceId] = useState<string | null>(null);
   const [quickPayAmount, setQuickPayAmount] = useState('');
   const [quickPayMethod, setQuickPayMethod] = useState<'Cash' | 'Bank'>('Cash');
@@ -112,7 +114,7 @@ export const InvoiceView: React.FC<{
     ? (filteredDeskInvoices.find((i) => i.id === selectedInvoiceId) ??
       invoices.find((i) => i.id === selectedInvoiceId) ??
       null)
-    : (filteredDeskInvoices[0] ?? null);
+    : null;
 
   const selectedStatusMeta = selectedInvoice ? aging.invoiceStatuses[selectedInvoice.id] : undefined;
   const selectedCustomerObj = selectedInvoice
@@ -482,15 +484,21 @@ export const InvoiceView: React.FC<{
         />
       </div>
 
-      {/* Top Total Unpaid Summary Card */}
+      {/* Top Total Unpaid Summary Card (Interactive KPI Controls) */}
       <section className="cadra-card p-5 space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-[var(--border-subtle)]">
-          <div>
-            <div className="text-[11.5px] font-medium text-[var(--text-muted)]">Total unpaid khata</div>
+          <button
+            type="button"
+            onClick={() => setActiveTab('aging')}
+            className="text-left group cursor-pointer rounded-xl p-1.5 -m-1.5 hover:bg-[var(--bg-surface-subtle)] transition-colors"
+          >
+            <div className="text-[11.5px] font-medium text-[var(--text-muted)] group-hover:text-[var(--text-primary)]">
+              Total unpaid khata · View Aging &gt;
+            </div>
             <div className="text-[28px] sm:text-[32px] font-bold text-[var(--text-primary)] tabular-nums leading-tight mt-0.5">
               Rs {aging.totalUnpaid.toLocaleString()}
             </div>
-          </div>
+          </button>
 
           <div className="flex-1 max-w-xl space-y-2">
             <div className="h-2.5 w-full rounded-full bg-[var(--bg-surface-muted)] overflow-hidden flex">
@@ -537,27 +545,45 @@ export const InvoiceView: React.FC<{
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-[12px] tabular-nums">
-          <div>
-            <div className="text-[var(--text-muted)]">Overdue khata</div>
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('desk');
+              setDeskFilter('overdue');
+            }}
+            className="text-left p-2.5 -m-2 rounded-xl hover:bg-[var(--brand-crimson-soft)]/50 transition-colors cursor-pointer"
+          >
+            <div className="text-[var(--text-muted)]">Overdue khata · Click to filter</div>
             <div className="text-[20px] font-bold text-[var(--brand-crimson)] mt-0.5">
               Rs {aging.overdueAmount.toLocaleString()}
             </div>
             <div className="text-[11px] text-[var(--text-muted)]">{aging.overdueCount} invoices</div>
-          </div>
-          <div>
-            <div className="text-[var(--text-muted)]">Open current bills</div>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('desk');
+              setDeskFilter('all');
+            }}
+            className="text-left p-2.5 -m-2 rounded-xl hover:bg-[var(--bg-surface-subtle)] transition-colors cursor-pointer"
+          >
+            <div className="text-[var(--text-muted)]">Open current bills · View all</div>
             <div className="text-[20px] font-bold text-[var(--text-primary)] mt-0.5">
               Rs {aging.currentDueAmount.toLocaleString()}
             </div>
             <div className="text-[11px] text-[var(--text-muted)]">{aging.currentDueCount} current</div>
-          </div>
-          <div>
-            <div className="text-[var(--text-muted)]">Avg days to settle</div>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('aging')}
+            className="text-left p-2.5 -m-2 rounded-xl hover:bg-[var(--bg-surface-subtle)] transition-colors cursor-pointer"
+          >
+            <div className="text-[var(--text-muted)]">Avg days to settle · Party aging</div>
             <div className="text-[20px] font-bold text-[var(--text-primary)] mt-0.5">
               {aging.avgDaysToPay} days
             </div>
             <div className="text-[11px] text-[var(--accent-emerald)]">Karachi shop turnaround</div>
-          </div>
+          </button>
         </div>
       </section>
 
@@ -594,7 +620,16 @@ export const InvoiceView: React.FC<{
           onQuickSettle={handleQuickSettle}
           onProcessReturn={processInvoiceReturn}
           onVoidInvoice={isAdmin1 ? voidInvoice : undefined}
-          onOpenReceipt={setActiveReceipt}
+          onOpenReceipt={(inv) => {
+            setReceiptInitialLayout('a4');
+            setReceiptAutoPrint(false);
+            setActiveReceipt(inv);
+          }}
+          onPrintGodownParchi={(inv) => {
+            setReceiptInitialLayout('parchi');
+            setReceiptAutoPrint(true);
+            setActiveReceipt(inv);
+          }}
           onShowToast={onShowToast}
         />
       )}
@@ -690,7 +725,13 @@ export const InvoiceView: React.FC<{
               })()
             : 0
         }
-        onClose={() => setActiveReceipt(null)}
+        initialLayout={receiptInitialLayout}
+        autoPrint={receiptAutoPrint}
+        onClose={() => {
+          setActiveReceipt(null);
+          setReceiptAutoPrint(false);
+          setReceiptInitialLayout('a4');
+        }}
         onShowToast={onShowToast}
       />
     </div>

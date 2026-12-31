@@ -44,8 +44,7 @@ export const InvoiceAgingTab: React.FC<{
                 {bal.netReceivable > 0 && (
                   <a
                     href={buildWhatsAppUrl(
-                      `Umair Autos (Karachi) Account Update (${c.name}): Open balance due is Rs ${bal.netReceivable.toLocaleString()}. Kindly arrange payment. — S.M. Waleed: 0333-3018956`,
-                      c.phone
+                      `Umair Autos (Karachi) Account Update (${c.name}): Open balance due is Rs ${bal.netReceivable.toLocaleString()}. Kindly arrange payment. — Umair Autos (Karachi)`
                     )}
                     target="_blank"
                     rel="noopener noreferrer"

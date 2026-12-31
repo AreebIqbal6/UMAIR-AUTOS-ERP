@@ -171,10 +171,11 @@ export function generateLedgerWhatsAppText(input: {
   ].join('\n');
 }
 
-export function buildWhatsAppUrl(text: string, rawPhone?: string): string {
+/**
+ * Opens the device's WhatsApp composer with prefilled text and NO recipient phone number,
+ * so the user always chooses the intended chat themselves (never defaults to a hardcoded number).
+ */
+export function buildWhatsAppUrl(text: string): string {
   const encoded = encodeURIComponent(text);
-  const phone = rawPhone ? formatPhoneNumberForWhatsApp(rawPhone) : '';
-  return phone
-    ? `https://api.whatsapp.com/send?phone=${phone}&text=${encoded}`
-    : `https://api.whatsapp.com/send?text=${encoded}`;
+  return `https://api.whatsapp.com/send?text=${encoded}`;
 }

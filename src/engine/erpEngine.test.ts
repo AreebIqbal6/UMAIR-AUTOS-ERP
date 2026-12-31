@@ -85,7 +85,7 @@ import {
   getPendingSyncQueue,
   KIND_ENDPOINT_MAP,
 } from '../utils/safeSync';
-import { amountToWordsPkr } from '../utils/currency';
+import { amountToWordsPkr, formatAmountInWordsReadable } from '../utils/currency';
 import { generateInvoiceSql, getBackupSnapshots, parseFullErpJsonBackup, recordRollingSnapshot } from '../utils/autoBackup';
 import { getKarachiTodayIso } from '../utils/date';
 import { escapeCsvField, sanitizeSpreadsheetCell } from '../utils/exportSafe';
@@ -394,7 +394,7 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
     expect(negQty.success).toBe(false);
   });
 
-  it('formats Pakistani phone numbers and Umair Autos WhatsApp bill URLs cleanly', async () => {
+  it('formats Pakistani phone numbers and phone-less Umair Autos WhatsApp URLs cleanly', async () => {
     expect(formatPhoneNumberForWhatsApp('0333-3018956')).toBe('923333018956');
     expect(formatPhoneNumberForWhatsApp('3343978359')).toBe('923343978359');
 
@@ -403,8 +403,9 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
     expect(msg).toContain('INV-1');
     expect(msg).not.toContain('[G1]');
 
-    const url = buildWhatsAppUrl(msg, '0333-3018956');
-    expect(url.startsWith('https://api.whatsapp.com/send?phone=923333018956&text=')).toBe(true);
+    const url = buildWhatsAppUrl(msg);
+    expect(url.startsWith('https://api.whatsapp.com/send?text=')).toBe(true);
+    expect(url).not.toContain('phone=');
 
     await idbSet('test_erp_key', { count: 42 });
     const loaded = await idbGet('test_erp_key', { count: 0 });
@@ -2414,5 +2415,54 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
     expect(joined).toContain('GRAND TOTAL');
     expect(joined.toLowerCase()).not.toContain('avg cost');
     expect(joined.toLowerCase()).not.toContain('profit');
+  });
+
+  it('formats readable amount-in-words with Lakh/Crore shorthand and warns on absurd typos', () => {
+    expect(formatAmountInWordsReadable(0)).toBe('');
+    expect(formatAmountInWordsReadable(-500)).toBe('');
+    expect(formatAmountInWordsReadable(34000)).toBe('Thirty-Four Thousand Rupees');
+    expect(formatAmountInWordsReadable(340000)).toContain('3.40 Lakh');
+    expect(formatAmountInWordsReadable(15000000)).toContain('1.50 Crore');
+    expect(formatAmountInWordsReadable(5_000_000_000_000)).toContain('recheck digits');
+  });
+
+  it('enforces Admin 1 RBAC and atomic stock transfer on removeWarehouse', () => {
+    const store = useErpStore.getState();
+    store.resetDemoData();
+    useErpStore.setState({ operatorRole: 'admin1' });
+
+    const added = useErpStore.getState().addWarehouse({ code: 'TST', name: 'Test Yard' });
+    expect(added.ok).toBe(true);
+
+    // Move 2 pcs of the first product into TST
+    const firstProd = useErpStore.getState().products.find((p) => (p.stockByGodam['1FA'] || 0) >= 2)!;
+    const orig1Fa = firstProd.stockByGodam['1FA'] || 0;
+    const tr = useErpStore.getState().transferStock({
+      productId: firstProd.id,
+      fromGodam: '1FA',
+      toGodam: 'TST',
+      qty: 2,
+    });
+    expect(tr.ok).toBe(true);
+
+    // Non-admin1 roles cannot remove warehouses
+    for (const role of ['admin2', 'accountant', 'counter'] as const) {
+      useErpStore.setState({ operatorRole: role });
+      const denied = useErpStore.getState().removeWarehouse('TST', '1FA');
+      expect(denied.ok).toBe(false);
+    }
+
+    // Admin 1 cannot delete a non-empty warehouse without destination
+    useErpStore.setState({ operatorRole: 'admin1' });
+    const blocked = useErpStore.getState().removeWarehouse('TST');
+    expect(blocked.ok).toBe(false);
+
+    // Admin 1 moves stock back and deletes TST cleanly
+    const removed = useErpStore.getState().removeWarehouse('TST', '1FA');
+    expect(removed.ok).toBe(true);
+    expect(useErpStore.getState().warehouses.some((w) => w.id === 'TST')).toBe(false);
+    const updatedProd = useErpStore.getState().products.find((p) => p.id === firstProd.id)!;
+    expect(updatedProd.stockByGodam['1FA']).toBe(orig1Fa);
+    expect(updatedProd.stockByGodam['TST']).toBeUndefined();
   });
 });

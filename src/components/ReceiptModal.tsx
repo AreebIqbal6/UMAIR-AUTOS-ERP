@@ -3,9 +3,11 @@ import { QRCodeSVG } from 'qrcode.react';
 import {
   DownloadSimple,
   FloppyDisk,
+  ImageSquare,
   Package,
   Printer,
   Receipt as ReceiptIcon,
+  ShareNetwork,
   WhatsappLogo,
   X,
 } from '@phosphor-icons/react';
@@ -13,8 +15,8 @@ import type { Invoice } from '../schemas/erpSchemas';
 import {
   buildWhatsAppUrl,
   generateInvoiceWhatsAppText,
-  generatePickingSlipText,
 } from '../utils/whatsapp';
+import { shareFileWithFallback } from '../utils/shareDocument';
 import { useErpStore } from '../store/useErpStore';
 import { amountToWordsPkr } from '../utils/currency';
 import { saveInvoiceBackupBundle } from '../utils/autoBackup';
@@ -28,6 +30,8 @@ interface ReceiptModalProps {
   customerCity?: string;
   previousLedgerBalance?: number;
   netLedgerDue?: number;
+  initialLayout?: 'a4' | 'parchi';
+  autoPrint?: boolean;
   onClose: () => void;
   onShowToast: (msg: string) => void;
 }
@@ -77,6 +81,8 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
   invoice,
   customerCity,
   netLedgerDue,
+  initialLayout = 'a4',
+  autoPrint = false,
   onClose,
   onShowToast,
 }) => {
@@ -84,8 +90,34 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
   const shopSettings = useErpStore((s) => s.shopSettings);
   const sheetRef = useRef<HTMLDivElement>(null);
   const [downloading, setDownloading] = useState(false);
+  const [sharingPdf, setSharingPdf] = useState(false);
+  const [sharingImage, setSharingImage] = useState(false);
   const [lanPrinting, setLanPrinting] = useState(false);
-  const [layoutMode, setLayoutMode] = useState<'a4' | 'parchi'>('a4');
+  const [layoutOverride, setLayoutOverride] = useState<{
+    key: string;
+    mode: 'a4' | 'parchi';
+  } | null>(null);
+  const modalKey = `${invoice?.id ?? ''}:${initialLayout}`;
+  const layoutMode: 'a4' | 'parchi' =
+    layoutOverride?.key === modalKey ? layoutOverride.mode : initialLayout;
+  const setLayoutMode = useCallback(
+    (updater: 'a4' | 'parchi' | ((prev: 'a4' | 'parchi') => 'a4' | 'parchi')) => {
+      setLayoutOverride((cur) => {
+        const prevMode = cur?.key === modalKey ? cur.mode : initialLayout;
+        const nextMode = typeof updater === 'function' ? updater(prevMode) : updater;
+        return { key: modalKey, mode: nextMode };
+      });
+    },
+    [modalKey, initialLayout]
+  );
+
+  useEffect(() => {
+    if (!invoice || !autoPrint) return undefined;
+    const timer = window.setTimeout(() => {
+      window.print();
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [invoice, autoPrint]);
 
   const chunks = useMemo(() => {
     if (!invoice) return [];
@@ -114,6 +146,68 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
     }
   }, [invoice, layoutMode, onShowToast]);
 
+  const handleSharePdf = useCallback(async () => {
+    if (!sheetRef.current || !invoice) return;
+    setSharingPdf(true);
+    try {
+      const { exportReceiptElementToPdfBytes } = await import('../utils/exportPdf');
+      const bytes = await exportReceiptElementToPdfBytes(sheetRef.current);
+      const fileSlug = layoutMode === 'parchi' ? `${invoice.id}-Parchi` : invoice.id;
+      const outcome = await shareFileWithFallback({
+        blob: new Blob([bytes.buffer as ArrayBuffer], { type: 'application/pdf' }),
+        fileName: `Umair-Autos-${fileSlug}.pdf`,
+        mimeType: 'application/pdf',
+        title: `Umair Autos Invoice ${invoice.id}`,
+        text: generateInvoiceWhatsAppText(invoice, netLedgerDue),
+      });
+      if (outcome === 'shared') onShowToast(`Shared ${fileSlug}.pdf`);
+      else if (outcome === 'downloaded') onShowToast('Saved PDF — attach directly in WhatsApp');
+    } catch {
+      onShowToast('PDF share failed — try Download PDF instead');
+    } finally {
+      setSharingPdf(false);
+    }
+  }, [invoice, layoutMode, netLedgerDue, onShowToast]);
+
+  const handleShareImage = useCallback(async () => {
+    if (!sheetRef.current || !invoice) return;
+    setSharingImage(true);
+    try {
+      const { exportReceiptElementToPngBlob } = await import('../utils/exportPdf');
+      const blob = await exportReceiptElementToPngBlob(sheetRef.current);
+      const fileSlug = layoutMode === 'parchi' ? `${invoice.id}-Parchi` : invoice.id;
+      const outcome = await shareFileWithFallback({
+        blob,
+        fileName: `Umair-Autos-${fileSlug}.png`,
+        mimeType: 'image/png',
+        title: `Umair Autos Invoice ${invoice.id}`,
+        text: generateInvoiceWhatsAppText(invoice, netLedgerDue),
+      });
+      if (outcome === 'shared') onShowToast(`Shared ${fileSlug} image`);
+      else if (outcome === 'copied_and_saved') {
+        onShowToast('Image copied & saved — paste (Ctrl+V) in WhatsApp');
+      } else if (outcome === 'downloaded') {
+        onShowToast('Saved image — attach directly in WhatsApp');
+      }
+    } catch {
+      onShowToast('Image share failed — try PDF instead');
+    } finally {
+      setSharingImage(false);
+    }
+  }, [invoice, layoutMode, netLedgerDue, onShowToast]);
+
+  const handlePrintGodownParchi = useCallback(() => {
+    if (!invoice) return;
+    if (layoutMode === 'parchi') {
+      window.print();
+      return;
+    }
+    setLayoutMode('parchi');
+    window.setTimeout(() => {
+      window.print();
+    }, 180);
+  }, [invoice, layoutMode, setLayoutMode]);
+
   useEffect(() => {
     if (!invoice) return;
     const onKey = (e: KeyboardEvent) => {
@@ -137,7 +231,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [invoice, onClose, handleDownloadPdf]);
+  }, [invoice, onClose, handleDownloadPdf, setLayoutMode]);
 
   if (!invoice) return null;
 
@@ -163,7 +257,6 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
 
   const totalPieces = invoice.lines.reduce((s, l) => s + l.qty, 0);
   const whatsappUrl = buildWhatsAppUrl(generateInvoiceWhatsAppText(invoice, netLedgerDue));
-  const parchiUrl = buildWhatsAppUrl(generatePickingSlipText(invoice, warehouses));
 
   return (
     <div
@@ -229,16 +322,33 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
             <WhatsappLogo size={14} weight="fill" />
             <span>WhatsApp</span>
           </a>
-          <a
-            href={parchiUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            title="Loader picking slip (godown + qty only, zero prices)"
+          <button
+            type="button"
+            onClick={handleSharePdf}
+            disabled={sharingPdf}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--brand-navy)] text-white text-[11.5px] font-semibold cursor-pointer btn-press disabled:opacity-60"
+          >
+            <ShareNetwork size={13} weight="bold" />
+            <span>{sharingPdf ? 'Sharing...' : 'Share PDF'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleShareImage}
+            disabled={sharingImage}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-primary)] text-[11.5px] font-semibold cursor-pointer btn-press disabled:opacity-60"
+          >
+            <ImageSquare size={13} weight="bold" />
+            <span>{sharingImage ? 'Capturing...' : 'Share Image'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={handlePrintGodownParchi}
+            title="Switch to 80mm thermal Godown Parchi and print (zero prices)"
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-primary)] text-[11.5px] font-semibold cursor-pointer btn-press"
           >
             <Package size={13} />
-            <span>Godown Parchi</span>
-          </a>
+            <span>Print Godown Parchi (80mm)</span>
+          </button>
           <button
             type="button"
             onClick={handleDownloadPdf}
@@ -292,6 +402,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
             <div
               ref={sheetRef}
               id="umair-receipt-sheet"
+              data-layout="parchi"
               className="mx-auto w-[310px] bg-white text-[#111827] p-4 border border-[#d1d5db] shadow-xs text-[11px] space-y-2.5"
             >
               <div className="text-center border-b-2 border-[#0f2a4d] pb-2 space-y-1">
@@ -373,7 +484,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
               </div>
             </div>
           ) : (
-            <div ref={sheetRef} id="umair-receipt-sheet" className="space-y-4">
+            <div ref={sheetRef} id="umair-receipt-sheet" data-layout="a4" className="space-y-4">
               {chunks.map((chunk, pageIndex) => {
                 const isLastPage = pageIndex === chunks.length - 1;
                 const totalPages = chunks.length;

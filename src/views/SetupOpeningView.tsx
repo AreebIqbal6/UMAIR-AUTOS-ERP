@@ -32,6 +32,7 @@ import { canEditRecords, GodamId, ROLE_LABELS } from '../schemas/erpSchemas';
 import { useErpStore } from '../store/useErpStore';
 import { fetchApiHealth } from '../lib/apiClient';
 import { DatePickerInput } from '../components/DatePickerInput';
+import { AmountInWordsHint } from '../components/AmountInWordsHint';
 import { clearSyncQueue } from '../utils/safeSync';
 import {
   BackupSnapshotRecord,
@@ -229,6 +230,7 @@ export const SetupOpeningView: React.FC<{
               onChange={(e) => setCash(e.target.value)}
               className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] tabular-nums"
             />
+            <AmountInWordsHint value={cash} />
           </label>
           <label className="block">
             <span className="block text-[11.5px] font-medium text-[var(--text-secondary)] mb-1">
@@ -241,6 +243,7 @@ export const SetupOpeningView: React.FC<{
               onChange={(e) => setBank(e.target.value)}
               className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] tabular-nums"
             />
+            <AmountInWordsHint value={bank} />
           </label>
           <label className="block">
             <span className="block text-[11.5px] font-medium text-[var(--text-secondary)] mb-1">
@@ -253,6 +256,7 @@ export const SetupOpeningView: React.FC<{
               onChange={(e) => setPayable(e.target.value)}
               className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] tabular-nums"
             />
+            <AmountInWordsHint value={payable} />
           </label>
           <div className="block">
             <span className="block text-[11.5px] font-medium text-[var(--text-secondary)] mb-1">

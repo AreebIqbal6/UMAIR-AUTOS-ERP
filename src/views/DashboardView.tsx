@@ -382,20 +382,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
       </div>
 
-      {/* Single Source of Truth 4 Financial Snapshot Cards */}
+      {/* Single Source of Truth 4 Financial Snapshot Cards (Interactive) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <article className="cadra-kpi-hero p-5 flex flex-col justify-between gap-2">
-          <div className="flex items-center justify-between text-[12px] text-[var(--text-kpi-hero-muted)]">
+        <button
+          type="button"
+          onClick={() => onNavigate('cash')}
+          className="cadra-kpi-hero p-5 flex flex-col justify-between gap-2 text-left cursor-pointer hover:ring-2 hover:ring-[var(--brand-gold)]/50 transition-[box-shadow,transform] active:scale-[0.99]"
+        >
+          <div className="flex items-center justify-between w-full text-[12px] text-[var(--text-kpi-hero-muted)]">
             <span className="inline-flex items-center gap-1.5 font-medium">
               <Coins size={14} weight="bold" /> Cash in Drawer
             </span>
-            <button
-              type="button"
-              onClick={() => onNavigate('cash')}
-              className="text-[11px] font-semibold underline cursor-pointer"
-            >
-              Cash Tab &gt;
-            </button>
+            <span className="text-[11px] font-semibold underline">Cash Tab &gt;</span>
           </div>
           <div className="text-[24px] font-bold tabular-nums">
             Rs {drawer.cashInDrawer.toLocaleString()}
@@ -403,20 +401,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <div className="text-[11px] text-[var(--text-kpi-hero-muted)] tabular-nums">
             Cash Expenses: Rs {drawer.cashExpenses.toLocaleString()}
           </div>
-        </article>
+        </button>
 
-        <article className="cadra-kpi-accent p-5 flex flex-col justify-between gap-2">
-          <div className="flex items-center justify-between text-[12px] text-[var(--text-kpi-accent-muted)]">
+        <button
+          type="button"
+          onClick={() => onNavigate('ledgers')}
+          className="cadra-kpi-accent p-5 flex flex-col justify-between gap-2 text-left cursor-pointer hover:ring-2 hover:ring-[var(--brand-gold)]/50 transition-[box-shadow,transform] active:scale-[0.99]"
+        >
+          <div className="flex items-center justify-between w-full text-[12px] text-[var(--text-kpi-accent-muted)]">
             <span className="inline-flex items-center gap-1.5 font-medium">
               <Bank size={14} weight="bold" /> Bank Balance
             </span>
-            <button
-              type="button"
-              onClick={() => onNavigate('ledgers')}
-              className="text-[11px] font-semibold underline cursor-pointer"
-            >
-              Ledger Graph &gt;
-            </button>
+            <span className="text-[11px] font-semibold underline">Ledger &gt;</span>
           </div>
           <div className="text-[24px] font-bold tabular-nums">
             Rs {drawer.bankBalance.toLocaleString()}
@@ -424,20 +420,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <div className="text-[11px] text-[var(--text-kpi-accent-muted)] tabular-nums">
             Tracked in Ledger Cash Flow
           </div>
-        </article>
+        </button>
 
-        <article className="cadra-card p-5 flex flex-col justify-between gap-2">
-          <div className="flex items-center justify-between text-[12px] text-[var(--text-secondary)]">
+        <button
+          type="button"
+          onClick={() => onNavigate('ledgers')}
+          className="cadra-card p-5 flex flex-col justify-between gap-2 text-left cursor-pointer hover:border-[var(--brand-crimson)] transition-[border-color,transform] active:scale-[0.99]"
+        >
+          <div className="flex items-center justify-between w-full text-[12px] text-[var(--text-secondary)]">
             <span className="inline-flex items-center gap-1.5 font-medium">
               <Users size={14} weight="bold" className="text-[var(--brand-crimson)]" /> Customers Owe You
             </span>
-            <button
-              type="button"
-              onClick={() => onNavigate('ledgers')}
-              className="text-[11px] font-semibold text-[var(--brand-crimson)] hover:underline cursor-pointer"
-            >
-              Khata &gt;
-            </button>
+            <span className="text-[11px] font-semibold text-[var(--brand-crimson)]">Khata &gt;</span>
           </div>
           <div className="text-[24px] font-bold text-[var(--text-primary)] tabular-nums">
             Rs {totalReceivable.toLocaleString()}
@@ -445,20 +439,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <div className="text-[11px] text-[var(--text-muted)] tabular-nums">
             {openPartyBalances.length} open party · Payables Rs {summary.totalPayables.toLocaleString()}
           </div>
-        </article>
+        </button>
 
-        <article className="cadra-card p-5 flex flex-col justify-between gap-2">
-          <div className="flex items-center justify-between text-[12px] text-[var(--text-secondary)]">
+        <button
+          type="button"
+          onClick={() => onNavigate('stock')}
+          className="cadra-card p-5 flex flex-col justify-between gap-2 text-left cursor-pointer hover:border-[var(--accent-blue)] transition-[border-color,transform] active:scale-[0.99]"
+        >
+          <div className="flex items-center justify-between w-full text-[12px] text-[var(--text-secondary)]">
             <span className="inline-flex items-center gap-1.5 font-medium">
               <Package size={14} weight="bold" className="text-[var(--accent-blue)]" /> Physical Inventory
             </span>
-            <button
-              type="button"
-              onClick={() => onNavigate('stock')}
-              className="text-[11px] font-semibold text-[var(--accent-blue)] hover:underline cursor-pointer"
-            >
-              Stock &gt;
-            </button>
+            <span className="text-[11px] font-semibold text-[var(--accent-blue)]">Stock &gt;</span>
           </div>
           <div className="text-[24px] font-bold text-[var(--text-primary)] tabular-nums">
             {valuation.totalUnits.toLocaleString()} pcs
@@ -468,7 +460,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               ? `${valuation.totalSkus} SKUs · ${warehouses.length} Godowns`
               : `Cost Val: Rs ${valuation.totalAmount.toLocaleString()}`}
           </div>
-        </article>
+        </button>
       </div>
 
       {/* Live Revenue & Warehouse Strip */}

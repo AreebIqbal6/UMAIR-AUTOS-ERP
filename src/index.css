@@ -252,6 +252,16 @@ select:focus-visible {
     box-shadow: none !important;
     border-color: #d4d4d8 !important;
   }
+  #umair-receipt-sheet[data-layout="parchi"] {
+    width: 76mm !important;
+    max-width: 76mm !important;
+    margin: 0 !important;
+    padding: 2mm !important;
+    border: none !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

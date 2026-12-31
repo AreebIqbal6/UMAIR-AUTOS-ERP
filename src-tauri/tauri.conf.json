@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "Umair Autos ERP",
-  "version": "2.2.1",
+  "version": "2.2.2",
   "identifier": "pk.umairautos.erp",
   "build": {
     "frontendDist": "../dist",
