@@ -1,6 +1,6 @@
 [package]
 name = "umair-autos-erp"
-version = "2.1.1"
+version = "2.1.2"
 description = "Umair Autos Wholesale Radiator Dealer ERP (Karachi)"
 authors = ["Umair Autos"]
 license = "UNLICENSED"

@@ -12,6 +12,41 @@ interface State {
   error: Error | null;
 }
 
+const CHUNK_RETRY_KEY = 'umair_eb_chunk_retry_at';
+
+function isChunkOrStaleBundleError(error: Error | null): boolean {
+  const msg = `${error?.name ?? ''} ${error?.message ?? ''}`.toLowerCase();
+  return (
+    msg.includes('chunkloaderror') ||
+    msg.includes('failed to fetch dynamically imported module') ||
+    msg.includes('error loading dynamically imported module') ||
+    msg.includes('importing a module script failed') ||
+    msg.includes('unable to preload css')
+  );
+}
+
+async function clearServiceWorkerAndCaches(): Promise<void> {
+  try {
+    if ('caches' in window) {
+      const keys = await caches.keys();
+      await Promise.all(keys.map((k) => caches.delete(k)));
+    }
+    if ('serviceWorker' in navigator) {
+      const regs = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(regs.map((r) => r.unregister()));
+    }
+  } catch {
+    // ignore browser cache API errors
+  }
+}
+
+function hardReloadFresh(): void {
+  const sep = window.location.search ? '&' : '?';
+  window.location.replace(
+    `${window.location.pathname}${window.location.search}${sep}force_update=${Date.now()}${window.location.hash}`
+  );
+}
+
 export class ErrorBoundary extends Component<Props, State> {
   public state: State = {
     hasError: false,
@@ -24,10 +59,28 @@ export class ErrorBoundary extends Component<Props, State> {
 
   public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
     captureClientError('boundary', error);
+    if (isChunkOrStaleBundleError(error)) {
+      try {
+        const last = Number(sessionStorage.getItem(CHUNK_RETRY_KEY) || '0');
+        const now = Date.now();
+        if (!last || now - last > 30_000) {
+          sessionStorage.setItem(CHUNK_RETRY_KEY, String(now));
+          void clearServiceWorkerAndCaches().finally(hardReloadFresh);
+          return;
+        }
+      } catch {
+        // fall through to recovery card
+      }
+    }
     if (import.meta.env.DEV) {
       console.error('Unhandled ERP runtime error:', error, errorInfo);
     }
   }
+
+  private handleReloadClean = async () => {
+    await clearServiceWorkerAndCaches();
+    hardReloadFresh();
+  };
 
   private handleEmergencyBackup = async () => {
     try {
@@ -52,6 +105,7 @@ export class ErrorBoundary extends Component<Props, State> {
   };
 
   private handleResetCacheAndReload = async () => {
+    await clearServiceWorkerAndCaches();
     try {
       const { idbDel, ERP_VAULT_STORAGE_KEY, LEGACY_VAULT_STORAGE_KEY } = await import(
         '../utils/idbStorage'
@@ -84,7 +138,7 @@ export class ErrorBoundary extends Component<Props, State> {
             <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
               <button
                 type="button"
-                onClick={() => window.location.reload()}
+                onClick={() => void this.handleReloadClean()}
                 className="px-4 py-2 rounded-full bg-[var(--bg-active-pill)] text-[var(--text-active-pill)] text-[12.5px] font-medium cursor-pointer btn-press"
               >
                 Reload Workspace

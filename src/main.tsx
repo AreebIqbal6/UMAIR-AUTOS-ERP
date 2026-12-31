@@ -27,15 +27,31 @@ if (typeof window !== 'undefined') {
 
   window.addEventListener('vite:preloadError', (event) => {
     event.preventDefault();
+    const hardReload = () => {
+      const cleanup: Promise<unknown>[] = [];
+      if ('caches' in window) {
+        cleanup.push(caches.keys().then((keys) => Promise.all(keys.map((k) => caches.delete(k)))));
+      }
+      if ('serviceWorker' in navigator) {
+        cleanup.push(
+          navigator.serviceWorker
+            .getRegistrations()
+            .then((regs) => Promise.all(regs.map((r) => r.unregister())))
+        );
+      }
+      void Promise.allSettled(cleanup).finally(() => {
+        window.location.reload();
+      });
+    };
     try {
       const lastReload = sessionStorage.getItem('umair_last_chunk_reload');
       const now = Date.now();
       if (!lastReload || now - parseInt(lastReload, 10) > 15_000) {
         sessionStorage.setItem('umair_last_chunk_reload', String(now));
-        window.location.reload();
+        hardReload();
       }
     } catch {
-      window.location.reload();
+      hardReload();
     }
   });
 }
