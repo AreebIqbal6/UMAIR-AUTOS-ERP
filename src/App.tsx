@@ -700,8 +700,8 @@ export function App() {
         cloudRoleLocked={Boolean(authSession?.email)}
       />
 
-      {/* Mobile & Tablet Horizontal Capsule Strip covering all 9 routes */}
-      <div className="lg:hidden px-4 py-1.5 overflow-x-auto no-scrollbar flex items-center gap-1.5 no-print">
+      {/* Mobile & Tablet Horizontal Capsule Strip covering role-allowed routes */}
+      <div className="lg:hidden w-full max-w-full px-3 sm:px-6 py-1.5 overflow-x-auto no-scrollbar flex items-center gap-1.5 no-print">
         {mobileSecondaryItems.map((m) => (
           <button
             key={m.id}
@@ -736,7 +736,7 @@ export function App() {
         onOpenBrandCodes={() => setModal('brand-codes')}
       />
 
-      <main id="main-content" className="w-full max-w-[1380px] mx-auto px-4 sm:px-6 lg:px-10 xl:pl-16 pt-2">
+      <main id="main-content" className="w-full max-w-[1380px] mx-auto px-3 sm:px-6 lg:px-10 xl:pl-16 pt-2 pb-24 lg:pb-10">
         <Suspense
           fallback={
             <div className="cadra-card p-6 text-[13px] text-[var(--text-muted)]">

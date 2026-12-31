@@ -151,11 +151,11 @@ export const TopNav: React.FC<TopNavProps> = ({
   );
 
   return (
-    <header className="w-full max-w-[1380px] mx-auto px-4 sm:px-6 lg:px-10 pt-3.5 pb-2.5 flex items-center justify-between gap-3">
+    <header className="w-full max-w-[1380px] mx-auto px-3 sm:px-6 lg:px-10 pt-3 sm:pt-3.5 pb-2.5 flex items-center justify-between gap-2 sm:gap-3">
       <button
         type="button"
         onClick={() => onSelectNav('dashboard')}
-        className="flex items-center gap-2.5 text-left cursor-pointer group shrink-0"
+        className="flex items-center gap-2 text-left cursor-pointer group min-w-0 shrink"
         aria-label="Umair Autos Home"
       >
         <img
@@ -163,7 +163,7 @@ export const TopNav: React.FC<TopNavProps> = ({
           alt="Umair Autos — Wholesale Radiator Dealer"
           width={222}
           height={32}
-          className="h-7 sm:h-8 w-auto object-contain transition-transform duration-150 group-active:scale-95"
+          className="h-5.5 sm:h-8 max-w-[140px] sm:max-w-none w-auto object-contain object-left transition-transform duration-150 group-active:scale-95"
         />
       </button>
 
@@ -263,38 +263,38 @@ export const TopNav: React.FC<TopNavProps> = ({
           type="button"
           onClick={onOpenSearch}
           aria-label="Search (Ctrl+K)"
-          className="xl:hidden w-9 h-9 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-[var(--shadow-pill)] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer btn-press"
+          className="xl:hidden w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-[var(--shadow-pill)] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer btn-press"
         >
-          <MagnifyingGlass size={16} />
+          <MagnifyingGlass size={15} />
         </button>
 
         <button
           type="button"
           onClick={onToggleTheme}
           aria-label="Toggle theme"
-          className="xl:hidden w-9 h-9 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-[var(--shadow-pill)] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer btn-press"
+          className="xl:hidden w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-[var(--shadow-pill)] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer btn-press"
         >
-          {theme === 'light' ? <Sun size={16} /> : <Moon size={16} />}
+          {theme === 'light' ? <Sun size={15} /> : <Moon size={15} />}
         </button>
 
         <button
           type="button"
           onClick={() => setNotifOpen((v) => !v)}
           aria-label="Notifications"
-          className="relative w-9 h-9 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-[var(--shadow-pill)] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer btn-press"
+          className="relative w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-[var(--shadow-pill)] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer btn-press"
         >
-          <Bell size={17} />
+          <Bell size={16} />
           {(lowStockCount > 0 ||
             openReceivablesCount > 0 ||
             pendingApprovalsCount > 0 ||
             unreadAlerts.length > 0 ||
             overdueCreditCount > 0) && (
-            <span className="absolute top-2 right-2.5 w-1.5 h-1.5 rounded-full bg-[var(--brand-crimson)]" />
+            <span className="absolute top-1.5 right-2 sm:top-2 sm:right-2.5 w-1.5 h-1.5 rounded-full bg-[var(--brand-crimson)]" />
           )}
         </button>
 
         {notifOpen && (
-          <div className="absolute right-0 top-11 z-40 w-[22rem] cadra-card p-3.5 shadow-[var(--shadow-tooltip)]">
+          <div className="absolute right-0 top-11 z-40 w-[min(22rem,calc(100vw-24px))] cadra-card p-3.5 shadow-[var(--shadow-tooltip)]">
             <div className="flex items-center justify-between pb-2 mb-2 border-b border-[var(--border-subtle)]">
               <div>
                 <span className="text-[12.5px] font-semibold text-[var(--text-primary)] block">
@@ -434,13 +434,13 @@ export const TopNav: React.FC<TopNavProps> = ({
             onClick={onSignOut}
             title={cloudSessionEmail ? `Signed in: ${cloudSessionEmail} — Sign out` : 'Sign out'}
             aria-label="Sign out"
-            className={`w-9 h-9 rounded-full border shadow-[var(--shadow-pill)] flex items-center justify-center cursor-pointer btn-press ${
+            className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full border shadow-[var(--shadow-pill)] flex items-center justify-center cursor-pointer btn-press ${
               cloudSessionEmail
                 ? 'bg-[var(--accent-emerald-soft)] border-[var(--accent-emerald)]/40 text-[var(--accent-emerald)]'
                 : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
             }`}
           >
-            <LockKey size={15} weight={cloudSessionEmail ? 'fill' : 'regular'} />
+            <LockKey size={14} weight={cloudSessionEmail ? 'fill' : 'regular'} />
           </button>
         )}
 
@@ -449,7 +449,7 @@ export const TopNav: React.FC<TopNavProps> = ({
           onClick={() => onSelectNav('setup')}
           title={`Operator Role, Backup & System Setup (v${CURRENT_APP_VERSION})`}
           aria-label="Operator Role & System Setup"
-          className={`w-9 h-9 rounded-full border flex items-center justify-center text-[11.5px] font-bold cursor-pointer btn-press ${
+          className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full border flex items-center justify-center text-[11px] sm:text-[11.5px] font-bold cursor-pointer btn-press ${
             activeNav === 'setup'
               ? 'bg-[var(--brand-crimson)] text-white border-[var(--brand-crimson)]'
               : 'bg-[var(--brand-navy)] text-white border-[var(--border-subtle)]'

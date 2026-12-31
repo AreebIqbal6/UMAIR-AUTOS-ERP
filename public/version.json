@@ -1,6 +1,6 @@
 {
-  "version": "2.2.2",
-  "minRequiredVersion": "2.2.2",
-  "releaseNotes": "Saad 31-Dec feedback: fix invoice close cross, live amount-in-words on all money inputs, 80mm thermal Godown Parchi print, Share PDF & Image, phone-less WhatsApp contact picker, interactive KPI cards & redline low-stock list, and Remove Godown with atomic stock transfer",
-  "updatedAt": "2026-12-31T17:28:31.269Z"
+  "version": "2.2.3",
+  "minRequiredVersion": "2.2.3",
+  "releaseNotes": "Mobile responsiveness fixes: fit TopNav cleanly on 360-390px phones without clipping UA button, role-aware MobileBottomNav without label clipping, non-colliding mobile invoice table, bottom nav clearance, and clean Home Quick Access labels",
+  "updatedAt": "2026-12-31T18:58:50.839Z"
 }

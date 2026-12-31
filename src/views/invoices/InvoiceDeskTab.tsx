@@ -496,15 +496,15 @@ export const InvoiceDeskTab: React.FC<InvoiceDeskTabProps> = ({
             </div>
 
             {/* Line Items Table */}
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-[12px]">
+            <div className="overflow-x-auto -mx-1 px-1">
+              <table className="w-full min-w-[480px] text-left border-collapse text-[12px]">
                 <thead>
                   <tr className="border-b border-[var(--border-subtle)] text-[10.5px] uppercase tracking-wider text-[var(--text-muted)]">
-                    <th className="py-2 font-semibold">Item &amp; Spec</th>
-                    <th className="py-2 font-semibold">Godown</th>
-                    <th className="py-2 font-semibold text-right">Qty / Wt</th>
-                    <th className="py-2 font-semibold text-right">Rate</th>
-                    <th className="py-2 font-semibold text-right">Amount</th>
+                    <th className="py-2 pr-2 font-semibold">Item &amp; Spec</th>
+                    <th className="py-2 px-2 font-semibold whitespace-nowrap">Godown</th>
+                    <th className="py-2 px-2 font-semibold text-right whitespace-nowrap">Qty / Wt</th>
+                    <th className="py-2 px-2 font-semibold text-right whitespace-nowrap">Rate</th>
+                    <th className="py-2 pl-2 font-semibold text-right whitespace-nowrap">Amount</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--border-subtle)] tabular-nums">
@@ -519,18 +519,18 @@ export const InvoiceDeskTab: React.FC<InvoiceDeskTabProps> = ({
                           {canShowProfit && ` · Cost Rs ${l.avgCostSnapshot.toLocaleString()}`}
                         </div>
                       </td>
-                      <td className="py-2.5">
+                      <td className="py-2.5 px-2 whitespace-nowrap">
                         <span className="px-2 py-0.5 rounded-full bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[10.5px] font-bold">
                           {l.godam}
                         </span>
                       </td>
-                      <td className="py-2.5 text-right">
+                      <td className="py-2.5 px-2 text-right whitespace-nowrap">
                         {l.qty} pcs {l.unitMode === 'kg' ? `(${l.weightKg} kg)` : ''}
                       </td>
-                      <td className="py-2.5 text-right">
+                      <td className="py-2.5 px-2 text-right whitespace-nowrap">
                         Rs {l.sellRate.toLocaleString()}/{l.unitMode}
                       </td>
-                      <td className="py-2.5 text-right font-bold text-[var(--text-primary)]">
+                      <td className="py-2.5 pl-2 text-right font-bold text-[var(--text-primary)] whitespace-nowrap">
                         Rs {l.lineTotal.toLocaleString()}
                       </td>
                     </tr>

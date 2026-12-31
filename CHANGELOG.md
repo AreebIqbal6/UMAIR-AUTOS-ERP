@@ -31,6 +31,9 @@ All notable releases of **Umair Autos ERP** (Web, PWA, and Windows Desktop Insta
 ## [1.0.0] - 2026-12-01
 - Initial Umair Autos wholesale radiator dealer ERP release covering 7 Karachi warehouses (`1FA`, `1FB`, `BSM`, `GSA–GSC`, `KRG`), weighted average costing, party khata, cash drawer Z-Reports, and offline IndexedDB backup vault.
 
+## [2.2.3] - 2026-12-31
+- Mobile responsiveness fixes: fit TopNav cleanly on 360-390px phones without clipping UA button, role-aware MobileBottomNav without label clipping, non-colliding mobile invoice table, bottom nav clearance, and clean Home Quick Access labels
+
 ## [2.2.2] - 2026-12-31
 - Saad 31-Dec feedback: fix invoice close cross, live amount-in-words on all money inputs, 80mm thermal Godown Parchi print, Share PDF & Image, phone-less WhatsApp contact picker, interactive KPI cards & redline low-stock list, and Remove Godown with atomic stock transfer
 

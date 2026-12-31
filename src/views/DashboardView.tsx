@@ -331,7 +331,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--brand-navy)] text-white text-[11.5px] font-semibold cursor-pointer btn-press"
           >
             <Package size={13} weight="bold" />
-            <span>+ Add Batch / Receive Stock</span>
+            <span>Add Batch / Receive Stock</span>
           </button>
           <button
             type="button"
@@ -339,7 +339,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[11.5px] font-semibold text-[var(--text-primary)] cursor-pointer btn-press"
           >
             <UserPlus size={13} weight="bold" />
-            <span>+ Add Customer</span>
+            <span>Add Customer</span>
           </button>
           <button
             type="button"
@@ -347,7 +347,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[11.5px] font-semibold text-[var(--text-primary)] cursor-pointer btn-press"
           >
             <Plus size={13} weight="bold" />
-            <span>+ Add Supplier</span>
+            <span>Add Supplier</span>
           </button>
           <button
             type="button"
@@ -355,7 +355,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[11.5px] font-semibold text-[var(--text-primary)] cursor-pointer btn-press"
           >
             <WarehouseIcon size={13} weight="bold" />
-            <span>+ Add Godown</span>
+            <span>Add Godown</span>
           </button>
           <button
             type="button"
@@ -363,7 +363,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[11.5px] font-semibold text-[var(--text-primary)] cursor-pointer btn-press"
           >
             <Plus size={13} weight="bold" />
-            <span>+ Add Brand</span>
+            <span>Add Brand</span>
           </button>
           <button
             type="button"
@@ -377,7 +377,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             onClick={() => onNavigate('cash')}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[11.5px] font-semibold text-[var(--accent-coral)] cursor-pointer btn-press"
           >
-            <span>+ Cash Expense</span>
+            <span>Cash Expense</span>
           </button>
         </div>
       </div>
