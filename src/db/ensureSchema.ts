@@ -408,14 +408,21 @@ const ENSURE_STATEMENTS: string[] = [
   `ALTER TABLE "products" ADD COLUMN IF NOT EXISTS "archived_at" timestamp`,
   `ALTER TABLE "suppliers" ADD COLUMN IF NOT EXISTS "deleted_at" timestamp`,
 
+  `ALTER TABLE "owner_alerts" ADD COLUMN IF NOT EXISTS "idempotency_key" text`,
+
   `ALTER TABLE "invoices" ADD COLUMN IF NOT EXISTS "status" text NOT NULL DEFAULT 'posted'`,
   `ALTER TABLE "invoices" ADD COLUMN IF NOT EXISTS "voided_at" timestamp`,
   `ALTER TABLE "invoices" ADD COLUMN IF NOT EXISTS "void_reason" text`,
   `ALTER TABLE "invoices" ADD COLUMN IF NOT EXISTS "voided_by" text`,
   `ALTER TABLE "invoices" ADD COLUMN IF NOT EXISTS "bank_account_id" text`,
   `ALTER TABLE "invoices" ADD COLUMN IF NOT EXISTS "version" integer NOT NULL DEFAULT 1`,
+  `ALTER TABLE "invoices" ADD COLUMN IF NOT EXISTS "idempotency_key" text`,
+  `ALTER TABLE "invoices" ADD COLUMN IF NOT EXISTS "device_name" text NOT NULL DEFAULT 'Madina Plaza Counter PC'`,
 
   `ALTER TABLE "ledger_entries" ADD COLUMN IF NOT EXISTS "bank_account_id" text`,
+  `ALTER TABLE "ledger_entries" ADD COLUMN IF NOT EXISTS "idempotency_key" text`,
+  `ALTER TABLE "ledger_entries" ADD COLUMN IF NOT EXISTS "device_name" text NOT NULL DEFAULT 'Madina Plaza Counter PC'`,
+  `ALTER TABLE "ledger_entries" ADD COLUMN IF NOT EXISTS "created_at" timestamp NOT NULL DEFAULT now()`,
 
   `ALTER TABLE "expenses" ADD COLUMN IF NOT EXISTS "payment_label" text NOT NULL DEFAULT 'Cash'`,
   `ALTER TABLE "expenses" ADD COLUMN IF NOT EXISTS "bank_account_id" text`,
@@ -423,23 +430,29 @@ const ENSURE_STATEMENTS: string[] = [
   `ALTER TABLE "expenses" ADD COLUMN IF NOT EXISTS "voided_at" timestamp`,
   `ALTER TABLE "expenses" ADD COLUMN IF NOT EXISTS "void_reason" text`,
   `ALTER TABLE "expenses" ADD COLUMN IF NOT EXISTS "voided_by" text`,
+  `ALTER TABLE "expenses" ADD COLUMN IF NOT EXISTS "idempotency_key" text`,
+  `ALTER TABLE "expenses" ADD COLUMN IF NOT EXISTS "device_name" text NOT NULL DEFAULT 'Madina Plaza Counter PC'`,
+  `ALTER TABLE "expenses" ADD COLUMN IF NOT EXISTS "created_at" timestamp NOT NULL DEFAULT now()`,
+
+  `ALTER TABLE "shifts" ADD COLUMN IF NOT EXISTS "idempotency_key" text`,
+  `ALTER TABLE "shifts" ADD COLUMN IF NOT EXISTS "device_name" text NOT NULL DEFAULT 'Madina Plaza Counter PC'`,
 
   `ALTER TABLE "opening_settings" ADD COLUMN IF NOT EXISTS "books_locked_until" text`,
 
-  // Key query indexes
+  // Key query indexes (unique idempotency indexes guarded against legacy duplicate rows without dropping data)
   `CREATE UNIQUE INDEX IF NOT EXISTS "device_terminals_name_idx" ON "device_terminals" ("device_name")`,
-  `CREATE UNIQUE INDEX IF NOT EXISTS "owner_alerts_idem_idx" ON "owner_alerts" ("idempotency_key")`,
+  `DO $$ BEGIN CREATE UNIQUE INDEX IF NOT EXISTS "owner_alerts_idem_idx" ON "owner_alerts" ("idempotency_key"); EXCEPTION WHEN unique_violation THEN NULL; END $$`,
   `CREATE INDEX IF NOT EXISTS "owner_alerts_created_idx" ON "owner_alerts" ("created_at")`,
   `CREATE UNIQUE INDEX IF NOT EXISTS "godam_stock_product_godam_idx" ON "godam_stock" ("product_id", "godam_id")`,
   `CREATE INDEX IF NOT EXISTS "invoices_date_idx" ON "invoices" ("date")`,
   `CREATE INDEX IF NOT EXISTS "invoices_customer_date_idx" ON "invoices" ("customer_id", "date")`,
   `CREATE INDEX IF NOT EXISTS "invoices_due_date_idx" ON "invoices" ("due_date")`,
-  `CREATE UNIQUE INDEX IF NOT EXISTS "invoices_idempotency_idx" ON "invoices" ("idempotency_key")`,
+  `DO $$ BEGIN CREATE UNIQUE INDEX IF NOT EXISTS "invoices_idempotency_idx" ON "invoices" ("idempotency_key"); EXCEPTION WHEN unique_violation THEN NULL; END $$`,
   `CREATE INDEX IF NOT EXISTS "ledger_customer_idx" ON "ledger_entries" ("party_id", "date")`,
-  `CREATE UNIQUE INDEX IF NOT EXISTS "ledger_idempotency_idx" ON "ledger_entries" ("idempotency_key")`,
+  `DO $$ BEGIN CREATE UNIQUE INDEX IF NOT EXISTS "ledger_idempotency_idx" ON "ledger_entries" ("idempotency_key"); EXCEPTION WHEN unique_violation THEN NULL; END $$`,
   `CREATE INDEX IF NOT EXISTS "expenses_date_idx" ON "expenses" ("date")`,
-  `CREATE UNIQUE INDEX IF NOT EXISTS "expenses_idempotency_idx" ON "expenses" ("idempotency_key")`,
-  `CREATE UNIQUE INDEX IF NOT EXISTS "shifts_idempotency_idx" ON "shifts" ("idempotency_key")`,
+  `DO $$ BEGIN CREATE UNIQUE INDEX IF NOT EXISTS "expenses_idempotency_idx" ON "expenses" ("idempotency_key"); EXCEPTION WHEN unique_violation THEN NULL; END $$`,
+  `DO $$ BEGIN CREATE UNIQUE INDEX IF NOT EXISTS "shifts_idempotency_idx" ON "shifts" ("idempotency_key"); EXCEPTION WHEN unique_violation THEN NULL; END $$`,
   `CREATE INDEX IF NOT EXISTS "stock_transfers_date_idx" ON "stock_transfers" ("date")`,
   `CREATE INDEX IF NOT EXISTS "audit_logs_created_idx" ON "audit_logs" ("created_at")`,
   `CREATE INDEX IF NOT EXISTS "journal_entries_date_idx" ON "journal_entries" ("date")`,

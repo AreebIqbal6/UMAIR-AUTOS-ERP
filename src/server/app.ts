@@ -190,6 +190,8 @@ export function createErpApp() {
           schemaReady = isSchemaReady();
           dbLatencyMs = Date.now() - started;
         } catch (err) {
+          const causeMsg =
+            err instanceof Error && err.cause instanceof Error ? ` (${err.cause.message})` : '';
           logStructuredEvent({
             ts: new Date().toISOString(),
             level: 'error',
@@ -198,7 +200,7 @@ export function createErpApp() {
             path: '/api/health',
             status: 503,
             durationMs: Date.now() - started,
-            error: err instanceof Error ? err.message : 'Schema check failed',
+            error: `${err instanceof Error ? err.message : 'Schema check failed'}${causeMsg}`,
           });
           return c.json(
             {

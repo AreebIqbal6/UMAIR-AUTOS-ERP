@@ -1,5 +1,8 @@
 # Changelog — Umair Autos ERP
 
+## [2.1.1] - 2026-12-31
+- Ensure legacy Neon idempotency_key columns exist and guard unique idempotency index creation against duplicate legacy rows without dropping data
+
 ## [2.1.0] - 2026-12-31
 - Self-healing Neon Postgres schema sync, double-entry Trial Balance, fiscal period lock, distributed rate limiting, structured request observability, client diagnostics, React UI and PostgreSQL 17 CI integration tests
 

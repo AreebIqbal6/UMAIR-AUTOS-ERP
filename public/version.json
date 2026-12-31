@@ -1,6 +1,6 @@
 {
-  "version": "2.1.0",
-  "minRequiredVersion": "2.1.0",
-  "releaseNotes": "Self-healing Neon Postgres schema sync, double-entry Trial Balance, fiscal period lock, distributed rate limiting, structured request observability, client diagnostics, React UI and PostgreSQL 17 CI integration tests",
-  "updatedAt": "2026-12-31T08:04:34.617Z"
+  "version": "2.1.1",
+  "minRequiredVersion": "2.1.1",
+  "releaseNotes": "Ensure legacy Neon idempotency_key columns exist and guard unique idempotency index creation against duplicate legacy rows without dropping data",
+  "updatedAt": "2026-12-31T08:07:54.454Z"
 }
