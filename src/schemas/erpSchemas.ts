@@ -258,16 +258,50 @@ export const DEFAULT_PROFILE_VISIBILITY: Record<
   },
 };
 
+export function sanitizeProfileVisibility(
+  raw: unknown
+): Record<'accountant' | 'counter', ProfileVisibilityConfig> {
+  const src = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const pickCfg = (
+    key: 'accountant' | 'counter',
+    legacyKey?: string
+  ): ProfileVisibilityConfig => {
+    const def = DEFAULT_PROFILE_VISIBILITY[key];
+    const candidate =
+      (src[key] && typeof src[key] === 'object' ? src[key] : undefined) ??
+      (legacyKey && src[legacyKey] && typeof src[legacyKey] === 'object'
+        ? src[legacyKey]
+        : undefined);
+    const obj = candidate as Partial<ProfileVisibilityConfig> | undefined;
+    const rawMods =
+      obj?.modules && typeof obj.modules === 'object' ? obj.modules : undefined;
+    return {
+      modules: { ...def.modules, ...(rawMods ?? {}) },
+      viewProfitAndCost:
+        key === 'counter'
+          ? false
+          : typeof obj?.viewProfitAndCost === 'boolean'
+            ? obj.viewProfitAndCost
+            : def.viewProfitAndCost,
+    };
+  };
+  return {
+    accountant: pickCfg('accountant'),
+    counter: pickCfg('counter', 'admin_2'),
+  };
+}
+
 export function isMainAdmin(role: OperatorRole): boolean {
-  return role === 'admin';
+  return normalizeOperatorRole(role) === 'admin';
 }
 
 export function canEditRecords(role: OperatorRole): boolean {
-  return role === 'admin' || role === 'accountant' || role === 'counter';
+  const r = normalizeOperatorRole(role);
+  return r === 'admin' || r === 'accountant' || r === 'counter';
 }
 
 export function canApproveDevices(role: OperatorRole): boolean {
-  return role === 'admin';
+  return normalizeOperatorRole(role) === 'admin';
 }
 
 export function canSeeModule(
@@ -275,28 +309,31 @@ export function canSeeModule(
   mod: ProfileModuleKey | 'approvals',
   visibility?: Partial<Record<'accountant' | 'counter', ProfileVisibilityConfig>>
 ): boolean {
-  if (role === 'admin') return true;
+  const r = normalizeOperatorRole(role);
+  if (r === 'admin') return true;
   if (mod === 'approvals') return false;
-  return visibility?.[role]?.modules[mod] ?? DEFAULT_PROFILE_VISIBILITY[role].modules[mod];
+  return visibility?.[r]?.modules?.[mod] ?? DEFAULT_PROFILE_VISIBILITY[r].modules[mod];
 }
 
 export function canSeeProfit(
   role: OperatorRole,
   visibility?: Partial<Record<'accountant' | 'counter', ProfileVisibilityConfig>>
 ): boolean {
-  if (role === 'admin') return true;
-  if (role === 'counter') return false; // Hard lock: Counter never sees cost/profit
+  const r = normalizeOperatorRole(role);
+  if (r === 'admin') return true;
+  if (r === 'counter') return false; // Hard lock: Counter never sees cost/profit
   return visibility?.accountant?.viewProfitAndCost ?? true;
 }
 
 export function isRouteAllowedForRole(role: OperatorRole, pathname: string): boolean {
+  const r = normalizeOperatorRole(role);
   const clean = pathname.replace(/\/+$/, '') || '/';
   if (clean === '/login') return true;
-  if (role === 'admin') return true;
-  if (role === 'counter') {
+  if (r === 'admin') return true;
+  if (r === 'counter') {
     return ['/', '/bills', '/stock', '/cash'].includes(clean);
   }
-  if (role === 'accountant') {
+  if (r === 'accountant') {
     return [
       '/accountant',
       '/accountant/customers',
@@ -310,8 +347,9 @@ export function isRouteAllowedForRole(role: OperatorRole, pathname: string): boo
 }
 
 export function defaultHomeForRole(role: OperatorRole): string {
-  if (role === 'admin') return '/admin';
-  if (role === 'accountant') return '/accountant/customers';
+  const r = normalizeOperatorRole(role);
+  if (r === 'admin') return '/admin';
+  if (r === 'accountant') return '/accountant/customers';
   return '/';
 }
 

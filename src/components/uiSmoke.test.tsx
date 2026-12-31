@@ -6,7 +6,7 @@ import { LiveReceiptPreview } from './LiveReceiptPreview';
 import { VersionGate } from './VersionGate';
 import { AppModals } from './AppModals';
 import { useErpStore } from '../store/useErpStore';
-import type { Product } from '../schemas/erpSchemas';
+import { canSeeModule, type Product, sanitizeProfileVisibility } from '../schemas/erpSchemas';
 
 // React 19 act() test environment flag
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -152,5 +152,14 @@ describe('UI component security & UX smoke tests', () => {
     expect(text).toContain('9.9.9');
     expect(text).toMatch(/Update|Reload/i);
     vi.useRealTimers();
+  });
+
+  it('normalizes legacy role strings and malformed profileVisibility without throwing', () => {
+    expect(canSeeModule('admin_1' as never, 'dashboard', {})).toBe(true);
+    expect(canSeeModule('admin_2' as never, 'invoices', { admin_2: {} } as never)).toBe(true);
+    const cleaned = sanitizeProfileVisibility({ admin_2: { modules: {} } });
+    expect(cleaned.accountant.modules.ledgers).toBe(true);
+    expect(cleaned.counter.modules.invoices).toBe(true);
+    expect(cleaned.counter.viewProfitAndCost).toBe(false);
   });
 });

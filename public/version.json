@@ -1,6 +1,6 @@
 {
-  "version": "2.1.2",
-  "minRequiredVersion": "2.1.2",
-  "releaseNotes": "Auto-clear stale PWA Service Worker caches on chunk load errors in ErrorBoundary and vite:preloadError, and fix duplicate c-walking key in DashboardView",
-  "updatedAt": "2026-12-31T16:23:38.732Z"
+  "version": "2.1.3",
+  "minRequiredVersion": "2.1.3",
+  "releaseNotes": "Normalize legacy role strings and sanitize profileVisibility during IndexedDB rehydration (persist v8) to eliminate mobile ErrorBoundary crash on existing devices",
+  "updatedAt": "2026-12-31T16:38:55.818Z"
 }

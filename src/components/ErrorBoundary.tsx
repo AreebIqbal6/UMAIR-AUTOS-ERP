@@ -130,7 +130,10 @@ export class ErrorBoundary extends Component<Props, State> {
               A temporary display error interrupted the screen. Your local data has not been erased — reload or export a recovery copy below.
             </p>
             {this.state.error?.message && (
-              <details className="text-left text-[11px] text-[var(--text-muted)] bg-[var(--bg-surface-subtle)] p-2.5 rounded-xl border border-[var(--border-subtle)]">
+              <details
+                open
+                className="text-left text-[11px] text-[var(--text-muted)] bg-[var(--bg-surface-subtle)] p-2.5 rounded-xl border border-[var(--border-subtle)]"
+              >
                 <summary className="cursor-pointer font-medium">Technical details</summary>
                 <div className="mt-1 break-words font-mono">{this.state.error.message}</div>
               </details>

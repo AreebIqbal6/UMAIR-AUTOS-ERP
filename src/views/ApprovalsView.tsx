@@ -14,6 +14,7 @@ import {
 } from '@phosphor-icons/react';
 import {
   canApproveDevices,
+  DEFAULT_PROFILE_VISIBILITY,
   OPERATOR_ROLES,
   OperatorRole,
   PROFILE_MODULES,
@@ -102,7 +103,7 @@ export const ApprovalsView: React.FC<{ onShowToast: (msg: string) => void }> = (
   };
 
   const toggleModule = (role: 'counter' | 'accountant', mod: ProfileModuleKey) => {
-    const cur = profileVisibility[role];
+    const cur = profileVisibility[role] ?? DEFAULT_PROFILE_VISIBILITY[role];
     const res = updateProfileVisibility(role, {
       ...cur,
       modules: { ...cur.modules, [mod]: !cur.modules[mod] },
@@ -111,7 +112,7 @@ export const ApprovalsView: React.FC<{ onShowToast: (msg: string) => void }> = (
   };
 
   const toggleProfit = (role: 'counter' | 'accountant') => {
-    const cur = profileVisibility[role];
+    const cur = profileVisibility[role] ?? DEFAULT_PROFILE_VISIBILITY[role];
     const res = updateProfileVisibility(role, {
       ...cur,
       viewProfitAndCost: !cur.viewProfitAndCost,
@@ -418,7 +419,7 @@ export const ApprovalsView: React.FC<{ onShowToast: (msg: string) => void }> = (
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
           {(['counter', 'accountant'] as const).map((targetRole) => {
-            const cfg = profileVisibility[targetRole];
+            const cfg = profileVisibility[targetRole] ?? DEFAULT_PROFILE_VISIBILITY[targetRole];
             return (
               <section key={targetRole} className="lg:col-span-6 cadra-card p-5 space-y-3">
                 <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-2.5">

@@ -30,3 +30,7 @@ All notable releases of **Umair Autos ERP** (Web, PWA, and Windows Desktop Insta
 
 ## [1.0.0] - 2026-12-01
 - Initial Umair Autos wholesale radiator dealer ERP release covering 7 Karachi warehouses (`1FA`, `1FB`, `BSM`, `GSA–GSC`, `KRG`), weighted average costing, party khata, cash drawer Z-Reports, and offline IndexedDB backup vault.
+
+## [2.1.3] - 2026-12-31
+- Normalize legacy role strings and sanitize profileVisibility during IndexedDB rehydration (persist v8) to eliminate mobile ErrorBoundary crash on existing devices
+

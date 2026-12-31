@@ -41,6 +41,7 @@ import {
   RegisteredDevice,
   RequestDeviceAccessSchema,
   ROLE_LABELS,
+  sanitizeProfileVisibility,
   ShiftClosing,
   ShiftClosingSchema,
   ShopSettings,
@@ -2878,7 +2879,9 @@ export const useErpStore = create<ErpState>()(
             registeredDevices: Array.isArray(snapshot.registeredDevices)
               ? snapshot.registeredDevices
               : s.registeredDevices,
-            profileVisibility: snapshot.profileVisibility ?? s.profileVisibility,
+            profileVisibility: sanitizeProfileVisibility(
+              snapshot.profileVisibility ?? s.profileVisibility
+            ),
             products:
               snapshot.products && snapshot.products.length > 0 ? snapshot.products : s.products,
             customers: Array.isArray(snapshot.customers) ? snapshot.customers : s.customers,
@@ -2947,33 +2950,114 @@ export const useErpStore = create<ErpState>()(
     },
     {
       name: ERP_VAULT_STORAGE_KEY,
-      version: 7,
+      version: 8,
       migrate: (persisted) => {
         const state = persisted as Record<string, unknown> | null;
         if (!state || typeof state !== 'object') return persisted;
         const normalizedRole = normalizeOperatorRole(state.operatorRole);
+        const opName =
+          typeof state.operatorName === 'string' && state.operatorName.trim()
+            ? state.operatorName
+            : ROLE_LABELS[normalizedRole];
         return {
           ...state,
           operatorRole: normalizedRole,
-          operatorName: (state.operatorName as string) || ROLE_LABELS[normalizedRole],
+          operatorName: opName,
           counterPrivacyHidden:
             typeof state.counterPrivacyHidden === 'boolean' ? state.counterPrivacyHidden : true,
+          warehouses: Array.isArray(state.warehouses) ? state.warehouses : INITIAL_WAREHOUSES,
+          brands: Array.isArray(state.brands) ? state.brands : INITIAL_BRANDS,
+          products: Array.isArray(state.products) ? state.products : INITIAL_PRODUCTS,
+          customers: Array.isArray(state.customers) ? state.customers : INITIAL_CUSTOMERS,
+          suppliers: Array.isArray(state.suppliers) ? state.suppliers : INITIAL_SUPPLIERS,
+          invoices: Array.isArray(state.invoices) ? state.invoices : INITIAL_INVOICES,
+          ledgerEntries: Array.isArray(state.ledgerEntries)
+            ? state.ledgerEntries
+            : INITIAL_LEDGER_ENTRIES,
+          expenses: Array.isArray(state.expenses) ? state.expenses : INITIAL_EXPENSES,
+          shifts: Array.isArray(state.shifts) ? state.shifts : INITIAL_SHIFTS,
+          approvals: Array.isArray(state.approvals) ? state.approvals : INITIAL_APPROVALS,
+          receivingBatches: Array.isArray(state.receivingBatches)
+            ? state.receivingBatches
+            : INITIAL_RECEIVING_BATCHES,
+          ownerAlerts: Array.isArray(state.ownerAlerts) ? state.ownerAlerts : [],
           bankAccounts:
             Array.isArray(state.bankAccounts) && state.bankAccounts.length > 0
               ? state.bankAccounts
               : INITIAL_BANK_ACCOUNTS,
-          shopSettings: state.shopSettings ?? INITIAL_SHOP_SETTINGS,
+          shopSettings:
+            state.shopSettings && typeof state.shopSettings === 'object'
+              ? state.shopSettings
+              : INITIAL_SHOP_SETTINGS,
           stockTransfers: Array.isArray(state.stockTransfers) ? state.stockTransfers : [],
           auditLogs: Array.isArray(state.auditLogs) ? state.auditLogs : INITIAL_AUDIT_LOGS,
-          brandConfigs: state.brandConfigs ?? INITIAL_BRAND_CONFIGS,
-          registeredDevices: state.registeredDevices ?? INITIAL_DEVICES,
-          profileVisibility: state.profileVisibility ?? DEFAULT_PROFILE_VISIBILITY,
+          brandConfigs:
+            state.brandConfigs && typeof state.brandConfigs === 'object'
+              ? state.brandConfigs
+              : INITIAL_BRAND_CONFIGS,
+          registeredDevices: Array.isArray(state.registeredDevices)
+            ? state.registeredDevices
+            : INITIAL_DEVICES,
+          profileVisibility: sanitizeProfileVisibility(state.profileVisibility),
           localProfilePassHashes: {
             admin: '',
             accountant: '',
             counter: '',
           },
           authenticatedLocally: Boolean(state.authenticatedLocally),
+        };
+      },
+      merge: (persistedState, currentState) => {
+        const p =
+          persistedState && typeof persistedState === 'object'
+            ? (persistedState as Partial<ErpState> & Record<string, unknown>)
+            : {};
+        const operatorRole = normalizeOperatorRole(p.operatorRole);
+        const operatorName =
+          typeof p.operatorName === 'string' && p.operatorName.trim()
+            ? p.operatorName
+            : ROLE_LABELS[operatorRole];
+        return {
+          ...currentState,
+          ...p,
+          operatorRole,
+          operatorName,
+          profileVisibility: sanitizeProfileVisibility(p.profileVisibility),
+          warehouses: Array.isArray(p.warehouses) ? p.warehouses : currentState.warehouses,
+          brands: Array.isArray(p.brands) ? p.brands : currentState.brands,
+          products: Array.isArray(p.products) ? p.products : currentState.products,
+          customers: Array.isArray(p.customers) ? p.customers : currentState.customers,
+          suppliers: Array.isArray(p.suppliers) ? p.suppliers : currentState.suppliers,
+          invoices: Array.isArray(p.invoices) ? p.invoices : currentState.invoices,
+          ledgerEntries: Array.isArray(p.ledgerEntries)
+            ? p.ledgerEntries
+            : currentState.ledgerEntries,
+          expenses: Array.isArray(p.expenses) ? p.expenses : currentState.expenses,
+          shifts: Array.isArray(p.shifts) ? p.shifts : currentState.shifts,
+          approvals: Array.isArray(p.approvals) ? p.approvals : currentState.approvals,
+          receivingBatches: Array.isArray(p.receivingBatches)
+            ? p.receivingBatches
+            : currentState.receivingBatches,
+          registeredDevices: Array.isArray(p.registeredDevices)
+            ? p.registeredDevices
+            : currentState.registeredDevices,
+          stockTransfers: Array.isArray(p.stockTransfers)
+            ? p.stockTransfers
+            : currentState.stockTransfers,
+          auditLogs: Array.isArray(p.auditLogs) ? p.auditLogs : currentState.auditLogs,
+          ownerAlerts: Array.isArray(p.ownerAlerts) ? p.ownerAlerts : currentState.ownerAlerts,
+          bankAccounts:
+            Array.isArray(p.bankAccounts) && p.bankAccounts.length > 0
+              ? p.bankAccounts
+              : currentState.bankAccounts,
+          shopSettings:
+            p.shopSettings && typeof p.shopSettings === 'object'
+              ? p.shopSettings
+              : currentState.shopSettings,
+          brandConfigs:
+            p.brandConfigs && typeof p.brandConfigs === 'object'
+              ? p.brandConfigs
+              : currentState.brandConfigs,
         };
       },
       storage: createJSONStorage(() => zustandIdbStorage),
