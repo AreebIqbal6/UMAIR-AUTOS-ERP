@@ -9,6 +9,9 @@ import { sweepUnbackedInvoices, type FullErpBackupPayload } from './utils/autoBa
 import { subscribeCrossTabSecurity } from './utils/authSecurity';
 import {
   canSeeModule,
+  canTransferStock,
+  isAnyAdmin,
+  isMainAdmin,
   normalizeOperatorRole,
   OPERATOR_ROLES,
   OperatorRole,
@@ -115,8 +118,10 @@ export function App() {
     queryKey: ['cloud-bootstrap'],
     queryFn: fetchCloudBootstrap,
     enabled: isCloudMode && Boolean(authSession?.email),
-    staleTime: 60_000,
-    refetchInterval: 120_000,
+    staleTime: 10_000,
+    refetchInterval: 15_000,
+    refetchOnWindowFocus: true,
+    refetchOnReconnect: true,
     refetchIntervalInBackground: false,
   });
 
@@ -227,7 +232,10 @@ export function App() {
   useEffect(() => {
     registerSyncFlushListener((res) => {
       useErpStore.setState({ pendingSyncCount: res.remaining });
-      if (res.flushed > 0) {
+      if (res.droppedConflicts && res.droppedConflicts.length > 0) {
+        void queryClient.invalidateQueries({ queryKey: ['cloud-bootstrap'] });
+        toast(`Sync refreshed from server: ${res.droppedConflicts[0].reason}`);
+      } else if (res.flushed > 0) {
         void queryClient.invalidateQueries({ queryKey: ['cloud-bootstrap'] });
       }
     });
@@ -376,11 +384,11 @@ export function App() {
         }
         if (altKey === 't') {
           e.preventDefault();
-          if (canSeeModule(operatorRole, 'stock', profileVisibility)) {
+          if (canTransferStock(operatorRole)) {
             setTransferProductId(undefined);
             setModal('transfer');
           } else {
-            toast(`Access restricted: ${ROLE_LABELS[operatorRole]} cannot transfer stock.`);
+            toast('Access restricted: Only Admin 1 & Admin 2 can transfer stock.');
           }
           return;
         }
@@ -472,14 +480,14 @@ export function App() {
 
   const openTransferModal = useCallback(
     (productId?: string) => {
-      if (!canSeeModule(operatorRole, 'stock', profileVisibility)) {
-        toast(`Access restricted: ${ROLE_LABELS[operatorRole]} cannot transfer stock.`);
+      if (!canTransferStock(operatorRole)) {
+        toast('Access restricted: Only Admin 1 & Admin 2 can transfer stock.');
         return;
       }
       setTransferProductId(productId);
       setModal('transfer');
     },
-    [operatorRole, profileVisibility]
+    [operatorRole]
   );
 
   const activeNav: MainNavId = routeState === '404' ? 'dashboard' : routeState;
@@ -637,7 +645,7 @@ export function App() {
                   onChange={(e) => setReqDevRole(e.target.value as OperatorRole)}
                   className="px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
                 >
-                  {OPERATOR_ROLES.filter((r) => r !== 'admin').map((r) => (
+                  {OPERATOR_ROLES.filter((r) => !isAnyAdmin(r)).map((r) => (
                     <option key={r} value={r}>
                       {ROLE_LABELS[r]}
                     </option>
@@ -862,7 +870,7 @@ export function App() {
         onShowToast={showToast}
       />
 
-      {operatorRole === 'admin' &&
+      {isMainAdmin(operatorRole) &&
         (() => {
           const pendingPopup = registeredDevices.find(
             (d) => d.status === 'pending' && !dismissedPendingIds.includes(d.id)

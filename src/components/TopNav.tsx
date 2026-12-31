@@ -2,7 +2,7 @@ import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { PillElement, slidePill } from '../utils/pillMotion';
 import { useErpStore } from '../store/useErpStore';
 import { computeInvoiceAgingSummary } from '../engine/analytics';
-import { canSeeModule, ROLE_LABELS } from '../schemas/erpSchemas';
+import { canSeeModule, isAnyAdmin, isMainAdmin, ROLE_LABELS } from '../schemas/erpSchemas';
 import { CURRENT_APP_VERSION } from '../utils/versionEnforcer';
 import {
   Bell,
@@ -231,9 +231,9 @@ export const TopNav: React.FC<TopNavProps> = ({
         <button
           type="button"
           onClick={() => {
-            if (operatorRole === 'admin') onSelectNav('setup');
+            if (isMainAdmin(operatorRole)) onSelectNav('setup');
           }}
-          title={`Umair Autos ERP v${CURRENT_APP_VERSION}${operatorRole === 'admin' ? ' — Click to check for updates' : ''}`}
+          title={`Umair Autos ERP v${CURRENT_APP_VERSION}${isMainAdmin(operatorRole) ? ' — Click to check for updates' : ''}`}
           className="hidden xl:inline-flex items-center px-1.5 py-0.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[10px] font-mono font-semibold text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer whitespace-nowrap"
         >
           v{CURRENT_APP_VERSION}
@@ -242,13 +242,21 @@ export const TopNav: React.FC<TopNavProps> = ({
         <span
           title={`Signed in as ${ROLE_LABELS[operatorRole]} · v${CURRENT_APP_VERSION}${cloudRoleLocked ? ' (cloud session)' : ''}`}
           className={`hidden xl:inline-flex items-center gap-1 px-2 py-1.5 rounded-full border text-[10.5px] font-semibold whitespace-nowrap ${
-            operatorRole === 'admin'
+            isAnyAdmin(operatorRole)
               ? 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-primary)]'
               : 'bg-[var(--accent-amber)]/20 border-[var(--accent-amber)] text-[var(--accent-amber)]'
           }`}
         >
           <UserCheck size={12} weight="bold" />
-          <span>{operatorRole === 'admin' ? 'Owner' : ROLE_LABELS[operatorRole]}</span>
+          <span>
+            {operatorRole === 'admin1'
+              ? 'Admin 1'
+              : operatorRole === 'admin2'
+                ? 'Admin 2'
+                : operatorRole === 'counter'
+                  ? 'Cashier'
+                  : 'Accountant'}
+          </span>
         </span>
 
         <button

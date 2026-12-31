@@ -38,6 +38,7 @@ import {
   DocumentStatus,
   GodamId,
   InvoiceLine,
+  isAnyAdmin,
   LedgerEntry,
   normalizeOperatorRole,
   OperatorRole,
@@ -115,7 +116,7 @@ export async function fetchBootstrapSnapshot(
     isCounter ? Promise.resolve([]) : db.select().from(auditLogs).orderBy(desc(auditLogs.createdAt)).limit(200),
     db.select().from(openingSettings).where(eq(openingSettings.id, 'default')),
     isCounter ? Promise.resolve([]) : db.select().from(ownerAlerts).orderBy(desc(ownerAlerts.createdAt)).limit(60),
-    isCounter ? Promise.resolve([]) : db.select().from(deviceTerminals),
+    actorRole === 'admin1' ? db.select().from(deviceTerminals) : Promise.resolve([]),
     db.select().from(profilePermissions),
   ]);
 
@@ -464,11 +465,11 @@ export async function txCreateInvoice(
         : input.paymentMethod === 'Cash'
           ? 'Cash'
           : 'Bank';
-    if (input.actorRole !== 'admin' && input.date !== getKarachiTodayIso()) {
+    if (!isAnyAdmin(input.actorRole) && input.date !== getKarachiTodayIso()) {
       return {
         ok: false as const,
         status: 400 as const,
-        error: 'Invoice date is locked to today. Only Owner / Admin can change invoice date.',
+        error: 'Invoice date is locked to today. Only Admin 1 / Admin 2 can change invoice date.',
       };
     }
     if ((input.status ?? 'posted') !== 'draft') {
@@ -522,7 +523,7 @@ export async function txCreateInvoice(
 
       if (!isDraft) {
         const stockResult = await tx.execute(
-          sql`SELECT id, godam_id, qty FROM godam_stock WHERE product_id = ${pid} FOR UPDATE`
+          sql`SELECT id, godam_id, qty FROM godam_stock WHERE product_id = ${pid} ORDER BY id FOR UPDATE`
         );
         const rows = stockResult.rows as { id: string; godam_id: string; qty: number }[];
         const bayMap = new Map<GodamId, { stockRowId: string; qty: number }>();
@@ -733,7 +734,7 @@ export async function txAddStockIntake(
     if (!prod) return { ok: false as const, status: 404 as const, error: 'Product not found' };
 
     const stockRes = await tx.execute(
-      sql`SELECT id, godam_id, qty FROM godam_stock WHERE product_id = ${input.productId} FOR UPDATE`
+      sql`SELECT id, godam_id, qty FROM godam_stock WHERE product_id = ${input.productId} ORDER BY id FOR UPDATE`
     );
     const rows = stockRes.rows as { id: string; godam_id: string; qty: number }[];
     const currentTotal = rows.reduce((s, r) => s + Number(r.qty), 0);
@@ -801,7 +802,7 @@ export async function txTransferGodam(
     if (!prod) return { ok: false as const, status: 404 as const, error: 'Product not found' };
 
     const stockRes = await tx.execute(
-      sql`SELECT id, godam_id, qty FROM godam_stock WHERE product_id = ${input.productId} FOR UPDATE`
+      sql`SELECT id, godam_id, qty FROM godam_stock WHERE product_id = ${input.productId} ORDER BY id FOR UPDATE`
     );
     const rows = stockRes.rows as { id: string; godam_id: string; qty: number }[];
     const fromRow = rows.find((r) => r.godam_id === input.fromGodam);
@@ -933,7 +934,7 @@ export async function txScanOverdueInvoices(db: ErpDatabase, referenceDate: stri
       category: 'overdue_payment',
       severity: 'critical',
       deviceName: 'Automated Due Monitor',
-      actorRole: 'admin',
+      actorRole: 'admin1',
       actorName: 'Scheduler',
       title: `Overdue Payment · ${inv.customerName}`,
       detail: `${inv.id} due on ${inv.dueDate} · Balance Rs ${dueLeft.toLocaleString()}`,
@@ -1437,10 +1438,9 @@ export async function txVoidInvoice(
     }
 
     if (inv.status === 'posted') {
-      const lineRows = await tx
-        .select()
-        .from(invoiceLines)
-        .where(eq(invoiceLines.invoiceId, inv.id));
+      const lineRows = (
+        await tx.select().from(invoiceLines).where(eq(invoiceLines.invoiceId, inv.id))
+      ).sort((a, b) => a.productId.localeCompare(b.productId) || a.godamId.localeCompare(b.godamId));
 
       for (const l of lineRows) {
         const stRes = await tx.execute(
@@ -1503,6 +1503,7 @@ export async function txVoidInvoice(
         voidedAt: new Date(),
         voidReason: input.reason,
         voidedBy: input.actorName,
+        version: sql`${invoices.version} + 1`,
       })
       .where(eq(invoices.id, inv.id));
 

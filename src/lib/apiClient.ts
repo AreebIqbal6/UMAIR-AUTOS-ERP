@@ -86,7 +86,7 @@ export async function postErpMutation(
   endpoint: string,
   payload: Record<string, unknown> | unknown[],
   idempotencyKey?: string
-): Promise<{ ok: boolean; status: number }> {
+): Promise<{ ok: boolean; status: number; error?: string }> {
   const res = await fetchWithTimeout(resolveApiUrl(endpoint), {
     method: 'POST',
     headers: {
@@ -97,7 +97,14 @@ export async function postErpMutation(
     credentials: 'include',
     body: JSON.stringify(payload),
   });
-  return { ok: res.ok, status: res.status };
+  let error: string | undefined;
+  if (!res.ok) {
+    const json = (await res.json().catch(() => null)) as { error?: string } | null;
+    if (typeof json?.error === 'string' && json.error.trim()) {
+      error = json.error;
+    }
+  }
+  return { ok: res.ok, status: res.status, error };
 }
 
 export async function fetchAuthSession(): Promise<{

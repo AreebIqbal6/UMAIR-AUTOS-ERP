@@ -26,35 +26,38 @@ export type ProductCategory = (typeof PRODUCT_CATEGORIES)[number];
 export const UNIT_MODES = ['pc', 'kg'] as const;
 export type UnitMode = (typeof UNIT_MODES)[number];
 
-export const OPERATOR_ROLES = ['admin', 'accountant', 'counter'] as const;
+export const OPERATOR_ROLES = ['admin1', 'admin2', 'accountant', 'counter'] as const;
 export type OperatorRole = (typeof OPERATOR_ROLES)[number];
 
 export const ROLE_LABELS: Record<OperatorRole, string> = {
-  admin: 'Owner / Admin',
+  admin1: 'Admin 1 (Owner)',
+  admin2: 'Admin 2 (Office)',
   accountant: 'Accountant',
-  counter: 'Counter / Cashier',
+  counter: 'Cashier / Counter',
 };
 
 export const PROFILE_CLOUD_EMAILS: Record<OperatorRole, string> = {
-  admin: 'admin@umairautos.pk',
+  admin1: 'admin1@umairautos.pk',
+  admin2: 'admin2@umairautos.pk',
   accountant: 'accountant@umairautos.pk',
   counter: 'counter@umairautos.pk',
 };
 
-/** Legacy seeded emails kept for seamless compatibility with live Neon deployments. */
+/** Legacy seeded email alias kept for backward compatibility. */
 export const LEGACY_CLOUD_EMAIL_FALLBACKS: Record<string, string> = {
   'admin@umairautos.pk': 'admin1@umairautos.pk',
-  'counter@umairautos.pk': 'admin2@umairautos.pk',
 };
 
 export function normalizeOperatorRole(raw: unknown): OperatorRole {
-  if (raw === 'admin' || raw === 'admin_1' || raw === 'owner') return 'admin';
+  if (raw === 'admin1' || raw === 'admin_1' || raw === 'admin' || raw === 'owner') return 'admin1';
+  if (raw === 'admin2' || raw === 'admin_2' || raw === 'co_admin' || raw === 'partner') {
+    return 'admin2';
+  }
   if (raw === 'accountant') return 'accountant';
   if (
     raw === 'counter' ||
     raw === 'cashier' ||
     raw === 'billing_clerk' ||
-    raw === 'admin_2' ||
     raw === 'manager' ||
     raw === 'godam_keeper'
   ) {
@@ -67,12 +70,15 @@ export function resolveLoginEmail(usernameOrEmail: string): string {
   const clean = usernameOrEmail.trim().toLowerCase();
   if (clean.includes('@')) return clean;
   if (clean === 'admin' || clean === 'owner' || clean === 'admin1' || clean === 'admin_1') {
-    return PROFILE_CLOUD_EMAILS.admin;
+    return PROFILE_CLOUD_EMAILS.admin1;
+  }
+  if (clean === 'admin2' || clean === 'admin_2' || clean === 'coadmin' || clean === 'partner') {
+    return PROFILE_CLOUD_EMAILS.admin2;
   }
   if (clean === 'accountant' || clean === 'accounts' || clean === 'khata') {
     return PROFILE_CLOUD_EMAILS.accountant;
   }
-  if (clean === 'counter' || clean === 'cashier' || clean === 'admin2' || clean === 'admin_2') {
+  if (clean === 'counter' || clean === 'cashier') {
     return PROFILE_CLOUD_EMAILS.counter;
   }
   return clean;
@@ -292,16 +298,37 @@ export function sanitizeProfileVisibility(
 }
 
 export function isMainAdmin(role: OperatorRole): boolean {
-  return normalizeOperatorRole(role) === 'admin';
+  return normalizeOperatorRole(role) === 'admin1';
+}
+
+export function isAnyAdmin(role: OperatorRole): boolean {
+  const r = normalizeOperatorRole(role);
+  return r === 'admin1' || r === 'admin2';
+}
+
+export function canTransferStock(role: OperatorRole): boolean {
+  return isAnyAdmin(role);
+}
+
+export function canVoidDocuments(role: OperatorRole): boolean {
+  return isAnyAdmin(role);
 }
 
 export function canEditRecords(role: OperatorRole): boolean {
   const r = normalizeOperatorRole(role);
-  return r === 'admin' || r === 'accountant' || r === 'counter';
+  return r === 'admin1' || r === 'admin2' || r === 'accountant' || r === 'counter';
 }
 
 export function canApproveDevices(role: OperatorRole): boolean {
-  return normalizeOperatorRole(role) === 'admin';
+  return normalizeOperatorRole(role) === 'admin1';
+}
+
+export function canEnterPortalRole(actorRole: OperatorRole, targetPortalRole: OperatorRole): boolean {
+  const actor = normalizeOperatorRole(actorRole);
+  const target = normalizeOperatorRole(targetPortalRole);
+  if (actor === 'admin1') return true;
+  if (actor === 'admin2') return target !== 'admin1';
+  return actor === target;
 }
 
 export function canSeeModule(
@@ -310,7 +337,8 @@ export function canSeeModule(
   visibility?: Partial<Record<'accountant' | 'counter', ProfileVisibilityConfig>>
 ): boolean {
   const r = normalizeOperatorRole(role);
-  if (r === 'admin') return true;
+  if (r === 'admin1') return true;
+  if (r === 'admin2') return mod !== 'setup' && mod !== 'approvals';
   if (mod === 'approvals') return false;
   return visibility?.[r]?.modules?.[mod] ?? DEFAULT_PROFILE_VISIBILITY[r].modules[mod];
 }
@@ -320,7 +348,7 @@ export function canSeeProfit(
   visibility?: Partial<Record<'accountant' | 'counter', ProfileVisibilityConfig>>
 ): boolean {
   const r = normalizeOperatorRole(role);
-  if (r === 'admin') return true;
+  if (r === 'admin1' || r === 'admin2') return true;
   if (r === 'counter') return false; // Hard lock: Counter never sees cost/profit
   return visibility?.accountant?.viewProfitAndCost ?? true;
 }
@@ -329,28 +357,25 @@ export function isRouteAllowedForRole(role: OperatorRole, pathname: string): boo
   const r = normalizeOperatorRole(role);
   const clean = pathname.replace(/\/+$/, '') || '/';
   if (clean === '/login') return true;
-  if (r === 'admin') return true;
+  if (r === 'admin1') return true;
+  if (r === 'admin2') {
+    return !clean.startsWith('/admin1');
+  }
   if (r === 'counter') {
-    return ['/', '/bills', '/stock', '/cash'].includes(clean);
+    return ['/', '/counter', '/counter/bills', '/counter/stock', '/counter/cash'].includes(clean);
   }
   if (r === 'accountant') {
-    return [
-      '/accountant',
-      '/accountant/customers',
-      '/accountant/suppliers',
-      '/accountant/expenses',
-      '/accountant/reports',
-      '/bills',
-    ].includes(clean);
+    return clean.startsWith('/accountant');
   }
   return false;
 }
 
 export function defaultHomeForRole(role: OperatorRole): string {
   const r = normalizeOperatorRole(role);
-  if (r === 'admin') return '/admin';
-  if (r === 'accountant') return '/accountant/customers';
-  return '/';
+  if (r === 'admin1') return '/admin1';
+  if (r === 'admin2') return '/admin2';
+  if (r === 'accountant') return '/accountant/ledger';
+  return '/counter/bills';
 }
 
 export type DeviceStatus = 'active' | 'pending' | 'revoked';

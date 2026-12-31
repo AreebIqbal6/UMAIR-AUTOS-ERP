@@ -1,6 +1,6 @@
 {
-  "version": "2.1.3",
-  "minRequiredVersion": "2.1.3",
-  "releaseNotes": "Normalize legacy role strings and sanitize profileVisibility during IndexedDB rehydration (persist v8) to eliminate mobile ErrorBoundary crash on existing devices",
-  "updatedAt": "2026-12-31T16:38:55.818Z"
+  "version": "2.2.0",
+  "minRequiredVersion": "2.2.0",
+  "releaseNotes": "4-Role Portal RBAC (/admin1, /admin2, /accountant, /counter) with strict hierarchy, auto-provisioning of counter@umairautos.pk, 15s multi-location live sync with conflict recovery, row-level overpayment and double-sell race locks, and PostgreSQL 17 concurrency CI tests",
+  "updatedAt": "2026-12-31T16:49:39.366Z"
 }

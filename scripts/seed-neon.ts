@@ -76,10 +76,16 @@ async function seedOperatorAccounts(db: ErpDatabase): Promise<number> {
 
   const accounts = [
     {
-      email: PROFILE_CLOUD_EMAILS.admin,
-      name: 'Owner / Admin',
-      role: 'admin' as const,
-      password: process.env.SEED_ADMIN_PASSWORD ?? process.env.SEED_ADMIN1_PASSWORD ?? 'umair123',
+      email: PROFILE_CLOUD_EMAILS.admin1,
+      name: 'Admin 1 (Owner)',
+      role: 'admin1' as const,
+      password: process.env.SEED_ADMIN1_PASSWORD ?? process.env.SEED_ADMIN_PASSWORD ?? 'umair123',
+    },
+    {
+      email: PROFILE_CLOUD_EMAILS.admin2,
+      name: 'Admin 2 (Office)',
+      role: 'admin2' as const,
+      password: process.env.SEED_ADMIN2_PASSWORD ?? 'admin2123',
     },
     {
       email: PROFILE_CLOUD_EMAILS.accountant,
@@ -89,7 +95,7 @@ async function seedOperatorAccounts(db: ErpDatabase): Promise<number> {
     },
     {
       email: PROFILE_CLOUD_EMAILS.counter,
-      name: 'Counter / Cashier',
+      name: 'Cashier / Counter',
       role: 'counter' as const,
       password: process.env.SEED_COUNTER_PASSWORD ?? 'counter123',
     },

@@ -1,5 +1,8 @@
 import {
+  canEnterPortalRole,
   canSeeModule,
+  isAnyAdmin,
+  normalizeOperatorRole,
   type OperatorRole,
   type ProfileVisibilityConfig,
   ROLE_LABELS,
@@ -21,19 +24,25 @@ export interface ResolvedRoute {
   notFound?: boolean;
 }
 
-export type RoleBasePath = '/admin' | '/counter' | '/accountant';
+export type RoleBasePath = '/admin1' | '/admin2' | '/counter' | '/accountant';
 
 export function getRoleBasePath(role: OperatorRole): RoleBasePath {
-  if (role === 'admin') return '/admin';
-  if (role === 'accountant') return '/accountant';
+  const r = normalizeOperatorRole(role);
+  if (r === 'admin1') return '/admin1';
+  if (r === 'admin2') return '/admin2';
+  if (r === 'accountant') return '/accountant';
   return '/counter';
 }
 
 export function getDefaultRouteForRole(role: OperatorRole): ResolvedRoute {
-  if (role === 'admin') {
-    return { allowed: true, canonicalPath: '/admin', nav: 'dashboard' };
+  const r = normalizeOperatorRole(role);
+  if (r === 'admin1') {
+    return { allowed: true, canonicalPath: '/admin1', nav: 'dashboard' };
   }
-  if (role === 'accountant') {
+  if (r === 'admin2') {
+    return { allowed: true, canonicalPath: '/admin2', nav: 'dashboard' };
+  }
+  if (r === 'accountant') {
     return {
       allowed: true,
       canonicalPath: '/accountant/ledger',
@@ -54,10 +63,11 @@ export function buildRolePath(
   nav: MainNavId,
   sub?: { invoiceTab?: InvoiceSubTab; stockTab?: StockSubTab; ledgerTab?: LedgerSubTab }
 ): string {
-  const base = getRoleBasePath(role);
+  const r = normalizeOperatorRole(role);
+  const base = getRoleBasePath(r);
   switch (nav) {
     case 'dashboard':
-      return role === 'admin' ? '/admin' : getDefaultRouteForRole(role).canonicalPath;
+      return isAnyAdmin(r) ? base : getDefaultRouteForRole(r).canonicalPath;
     case 'invoices':
       if (sub?.invoiceTab === 'builder') return `${base}/bills/new`;
       if (sub?.invoiceTab === 'aging') return `${base}/bills/aging`;
@@ -74,11 +84,11 @@ export function buildRolePath(
     case 'cash':
       return `${base}/cash`;
     case 'approvals':
-      return '/admin/approvals';
+      return '/admin1/approvals';
     case 'reporting':
       return `${base}/reports`;
     case 'setup':
-      return '/admin/setup';
+      return '/admin1/setup';
   }
 }
 
@@ -87,8 +97,9 @@ function isSubTabAllowedForRole(
   nav: MainNavId,
   sub: { invoiceTab?: InvoiceSubTab; stockTab?: StockSubTab; ledgerTab?: LedgerSubTab }
 ): boolean {
-  if (role === 'admin') return true;
-  if (role === 'counter') {
+  const r = normalizeOperatorRole(role);
+  if (isAnyAdmin(r)) return true;
+  if (r === 'counter') {
     if (nav === 'stock' && (sub.stockTab === 'intake' || sub.stockTab === 'new-sku')) {
       return false;
     }
@@ -96,7 +107,7 @@ function isSubTabAllowedForRole(
       return false;
     }
   }
-  if (role === 'accountant') {
+  if (r === 'accountant') {
     if (nav === 'invoices' && sub.invoiceTab === 'builder') {
       return false;
     }
@@ -184,16 +195,18 @@ function parseModuleSegments(
 }
 
 const ROLE_PREFIXES: Record<string, OperatorRole> = {
-  admin: 'admin',
+  admin1: 'admin1',
+  admin2: 'admin2',
   counter: 'counter',
   accountant: 'accountant',
 };
 
 export function resolveRoleRoute(
   pathname: string,
-  role: OperatorRole,
+  roleRaw: OperatorRole,
   profileVisibility?: Partial<Record<'accountant' | 'counter', ProfileVisibilityConfig>>
 ): ResolvedRoute {
+  const role = normalizeOperatorRole(roleRaw);
   const clean = pathname.replace(/\/+$/, '').toLowerCase() || '/';
   const fallback = getDefaultRouteForRole(role);
 
@@ -201,11 +214,16 @@ export function resolveRoleRoute(
     return fallback;
   }
 
-  const segments = clean.split('/').filter(Boolean);
+  const rawSegments = clean.split('/').filter(Boolean);
+  // Support legacy /admin/* URLs seamlessly by mapping to /admin1 or /admin2
+  const segments =
+    rawSegments[0] === 'admin'
+      ? [isAnyAdmin(role) ? role : 'admin1', ...rawSegments.slice(1)]
+      : rawSegments;
   const explicitPrefixRole = ROLE_PREFIXES[segments[0]];
 
   if (explicitPrefixRole) {
-    if (explicitPrefixRole !== role) {
+    if (!canEnterPortalRole(role, explicitPrefixRole)) {
       return {
         ...fallback,
         allowed: false,
@@ -215,7 +233,12 @@ export function resolveRoleRoute(
 
     const rest = segments.slice(1);
     if (rest.length === 0) {
-      return fallback;
+      const portalDefault = getDefaultRouteForRole(explicitPrefixRole);
+      return {
+        ...portalDefault,
+        allowed: true,
+        canonicalPath: `/${explicitPrefixRole}`,
+      };
     }
 
     const parsed = parseModuleSegments(rest);
@@ -228,6 +251,7 @@ export function resolveRoleRoute(
       };
     }
 
+    // Never allow admin2 to bypass /admin1-only modules via another portal prefix
     const moduleAllowed = canSeeModule(role, parsed.nav, profileVisibility);
     const subAllowed = isSubTabAllowedForRole(role, parsed.nav, parsed);
     if (!moduleAllowed || !subAllowed) {
@@ -238,9 +262,14 @@ export function resolveRoleRoute(
       };
     }
 
+    const canonicalBase = buildRolePath(explicitPrefixRole, parsed.nav, parsed);
+    const canonicalPath =
+      parsed.nav === 'setup' || parsed.nav === 'approvals'
+        ? buildRolePath('admin1', parsed.nav, parsed)
+        : canonicalBase;
     return {
       allowed: true,
-      canonicalPath: buildRolePath(role, parsed.nav, parsed),
+      canonicalPath,
       nav: parsed.nav,
       invoiceTab: parsed.invoiceTab,
       stockTab: parsed.stockTab,
@@ -303,27 +332,39 @@ export interface SlashCommandDef {
 
 const SLASH_COMMANDS: SlashCommandDef[] = [
   {
-    id: 'cmd-home',
-    command: '/admin',
-    aliases: ['/home', '/dashboard', '/overview'],
-    title: 'Owner Overview & KPIs',
-    subtitle: 'Executive sales spline, godown summary, cash & bank cards',
-    badge: 'Owner',
+    id: 'cmd-admin1',
+    command: '/admin1',
+    aliases: ['/admin', '/home', '/dashboard', '/overview'],
+    title: 'Admin 1 Portal (Owner)',
+    subtitle: 'Full access including devices, permissions, settings & locks',
+    badge: 'Admin 1',
     badgeColor: 'text-[var(--brand-crimson)]',
     shortcut: 'Alt+1',
-    roles: ['admin'],
+    roles: ['admin1'],
+    requiredModule: 'dashboard',
+    action: { type: 'route', nav: 'dashboard' },
+  },
+  {
+    id: 'cmd-admin2',
+    command: '/admin2',
+    aliases: [],
+    title: 'Admin 2 Portal (Office)',
+    subtitle: 'Operations overview, billing, godowns, ledger & reports',
+    badge: 'Admin 2',
+    badgeColor: 'text-[var(--brand-crimson)]',
+    roles: ['admin1', 'admin2'],
     requiredModule: 'dashboard',
     action: { type: 'route', nav: 'dashboard' },
   },
   {
     id: 'cmd-counter-portal',
     command: '/counter',
-    aliases: [],
-    title: 'Counter Portal (Billing)',
-    subtitle: 'Open counter invoice desk',
-    badge: 'Counter',
+    aliases: ['/cashier'],
+    title: 'Cashier / Counter Portal',
+    subtitle: 'Open counter invoice desk (cash billing & stock lookup)',
+    badge: 'Cashier',
     badgeColor: 'text-[var(--brand-crimson)]',
-    roles: ['counter'],
+    roles: ['admin1', 'admin2', 'counter'],
     requiredModule: 'invoices',
     action: { type: 'route', nav: 'invoices', invoiceTab: 'desk' },
   },
@@ -335,20 +376,20 @@ const SLASH_COMMANDS: SlashCommandDef[] = [
     subtitle: 'Open cash flow, bank graph & khata hub',
     badge: 'Accounts',
     badgeColor: 'text-[var(--accent-emerald)]',
-    roles: ['accountant'],
+    roles: ['admin1', 'admin2', 'accountant'],
     requiredModule: 'ledgers',
     action: { type: 'route', nav: 'ledgers', ledgerTab: 'flow' },
   },
   {
     id: 'cmd-bills',
     command: '/bills',
-    aliases: ['/invoices', '/admin/bills', '/counter/bills', '/accountant/bills', '/desk'],
+    aliases: ['/invoices', '/admin1/bills', '/admin2/bills', '/counter/bills', '/accountant/bills', '/desk'],
     title: 'Bills & Invoice Desk',
     subtitle: 'Search bills, reprint A4/80mm receipts, void or record payments',
     badge: 'Bills',
     badgeColor: 'text-[var(--brand-crimson)]',
     shortcut: 'Alt+3',
-    roles: ['admin', 'counter', 'accountant'],
+    roles: ['admin1', 'admin2', 'counter', 'accountant'],
     requiredModule: 'invoices',
     requiredSub: { invoiceTab: 'desk' },
     action: { type: 'route', nav: 'invoices', invoiceTab: 'desk' },
@@ -356,13 +397,13 @@ const SLASH_COMMANDS: SlashCommandDef[] = [
   {
     id: 'cmd-new-bill',
     command: '/new-bill',
-    aliases: ['/bills/new', '/new-invoice', '/admin/bills/new', '/counter/bills/new'],
+    aliases: ['/bills/new', '/new-invoice', '/admin1/bills/new', '/admin2/bills/new', '/counter/bills/new'],
     title: 'New Bill / Invoice Builder',
     subtitle: 'Live receipt preview, open sell rate & Walking Customer (Cash)',
     badge: 'Action',
     badgeColor: 'text-[var(--brand-crimson)]',
     shortcut: 'Alt+N',
-    roles: ['admin', 'counter'],
+    roles: ['admin1', 'admin2', 'counter'],
     requiredModule: 'invoices',
     requiredSub: { invoiceTab: 'builder' },
     action: { type: 'route', nav: 'invoices', invoiceTab: 'builder' },
@@ -370,12 +411,12 @@ const SLASH_COMMANDS: SlashCommandDef[] = [
   {
     id: 'cmd-aging',
     command: '/aging',
-    aliases: ['/bills/aging', '/admin/bills/aging', '/accountant/bills/aging', '/ar'],
+    aliases: ['/bills/aging', '/admin1/bills/aging', '/admin2/bills/aging', '/accountant/bills/aging', '/ar'],
     title: 'Receivables Aging (AR)',
     subtitle: 'Current, 8–15d and 16d+ overdue party invoices',
     badge: 'Bills',
     badgeColor: 'text-[var(--accent-amber)]',
-    roles: ['admin', 'accountant'],
+    roles: ['admin1', 'admin2', 'accountant'],
     requiredModule: 'invoices',
     requiredSub: { invoiceTab: 'aging' },
     action: { type: 'route', nav: 'invoices', invoiceTab: 'aging' },
@@ -383,13 +424,13 @@ const SLASH_COMMANDS: SlashCommandDef[] = [
   {
     id: 'cmd-stock',
     command: '/stock',
-    aliases: ['/inventory', '/admin/stock', '/counter/stock'],
+    aliases: ['/inventory', '/admin1/stock', '/admin2/stock', '/counter/stock'],
     title: 'Stock & Rate Lookup',
     subtitle: 'Universal SKU search (KI-2625, 26*25) across all 7 godowns',
     badge: 'Stock',
     badgeColor: 'text-[var(--accent-blue)]',
     shortcut: 'Alt+4',
-    roles: ['admin', 'counter'],
+    roles: ['admin1', 'admin2', 'counter'],
     requiredModule: 'stock',
     requiredSub: { stockTab: 'stock' },
     action: { type: 'route', nav: 'stock', stockTab: 'stock' },
@@ -397,12 +438,12 @@ const SLASH_COMMANDS: SlashCommandDef[] = [
   {
     id: 'cmd-godowns',
     command: '/godowns',
-    aliases: ['/godams', '/warehouses', '/stock/godowns', '/admin/stock/godowns', '/counter/stock/godowns'],
+    aliases: ['/godams', '/warehouses', '/stock/godowns', '/admin1/stock/godowns', '/admin2/stock/godowns', '/counter/stock/godowns'],
     title: 'Karachi Godowns Map',
     subtitle: '1FA, 1FB, BSM, GSA–GSC, KRG bay capacity & brand breakdown',
     badge: 'Stock',
     badgeColor: 'text-[var(--accent-blue)]',
-    roles: ['admin', 'counter'],
+    roles: ['admin1', 'admin2', 'counter'],
     requiredModule: 'stock',
     requiredSub: { stockTab: 'godams' },
     action: { type: 'route', nav: 'stock', stockTab: 'godams' },
@@ -410,12 +451,12 @@ const SLASH_COMMANDS: SlashCommandDef[] = [
   {
     id: 'cmd-receive',
     command: '/receive',
-    aliases: ['/intake', '/batch', '/stock/receive', '/admin/stock/receive'],
+    aliases: ['/intake', '/batch', '/stock/receive', '/admin1/stock/receive', '/admin2/stock/receive'],
     title: 'Receive Stock Batch (GRN)',
     subtitle: 'Multi-line purchase batch invoice updating weighted avg cost',
-    badge: 'Owner',
+    badge: 'Admin',
     badgeColor: 'text-[var(--accent-blue)]',
-    roles: ['admin'],
+    roles: ['admin1', 'admin2'],
     requiredModule: 'stock',
     requiredSub: { stockTab: 'intake' },
     action: { type: 'route', nav: 'stock', stockTab: 'intake' },
@@ -423,12 +464,12 @@ const SLASH_COMMANDS: SlashCommandDef[] = [
   {
     id: 'cmd-new-sku',
     command: '/new-sku',
-    aliases: ['/stock/new', '/admin/stock/new', '/add-sku'],
+    aliases: ['/stock/new', '/admin1/stock/new', '/admin2/stock/new', '/add-sku'],
     title: 'Add New Product SKU',
     subtitle: 'Create radiator SKU with smart brand code & godown stock',
-    badge: 'Owner',
+    badge: 'Admin',
     badgeColor: 'text-[var(--accent-blue)]',
-    roles: ['admin'],
+    roles: ['admin1', 'admin2'],
     requiredModule: 'stock',
     requiredSub: { stockTab: 'new-sku' },
     action: { type: 'route', nav: 'stock', stockTab: 'new-sku' },
@@ -436,13 +477,13 @@ const SLASH_COMMANDS: SlashCommandDef[] = [
   {
     id: 'cmd-ledger',
     command: '/ledger',
-    aliases: ['/ledgers', '/cashflow', '/admin/ledger', '/accountant/ledger', '/bank'],
+    aliases: ['/ledgers', '/cashflow', '/admin1/ledger', '/admin2/ledger', '/accountant/ledger', '/bank'],
     title: 'Ledger, Cash Flow & Bank',
     subtitle: 'Opening balances, cash/bank graph & transaction statement',
     badge: 'Ledger',
     badgeColor: 'text-[var(--accent-emerald)]',
     shortcut: 'Alt+5',
-    roles: ['admin', 'accountant'],
+    roles: ['admin1', 'admin2', 'accountant'],
     requiredModule: 'ledgers',
     requiredSub: { ledgerTab: 'flow' },
     action: { type: 'route', nav: 'ledgers', ledgerTab: 'flow' },
@@ -450,12 +491,12 @@ const SLASH_COMMANDS: SlashCommandDef[] = [
   {
     id: 'cmd-customers',
     command: '/customers',
-    aliases: ['/khata', '/receivables', '/ledger/customers', '/admin/ledger/customers', '/accountant/ledger/customers'],
+    aliases: ['/khata', '/receivables', '/ledger/customers', '/admin1/ledger/customers', '/admin2/ledger/customers', '/accountant/ledger/customers'],
     title: 'Customer Khata (AR)',
     subtitle: 'Running party balances, settlements & WhatsApp statements',
     badge: 'Ledger',
     badgeColor: 'text-[var(--accent-emerald)]',
-    roles: ['admin', 'accountant'],
+    roles: ['admin1', 'admin2', 'accountant'],
     requiredModule: 'ledgers',
     requiredSub: { ledgerTab: 'receivables' },
     action: { type: 'route', nav: 'ledgers', ledgerTab: 'receivables' },
@@ -463,12 +504,12 @@ const SLASH_COMMANDS: SlashCommandDef[] = [
   {
     id: 'cmd-suppliers',
     command: '/suppliers',
-    aliases: ['/payables', '/ap', '/ledger/suppliers', '/admin/ledger/suppliers', '/accountant/ledger/suppliers'],
+    aliases: ['/payables', '/ap', '/ledger/suppliers', '/admin1/ledger/suppliers', '/admin2/ledger/suppliers', '/accountant/ledger/suppliers'],
     title: 'Supplier Khata (AP)',
     subtitle: 'Payable balances, vendor running statement & payouts',
     badge: 'Ledger',
     badgeColor: 'text-[var(--accent-emerald)]',
-    roles: ['admin', 'accountant'],
+    roles: ['admin1', 'admin2', 'accountant'],
     requiredModule: 'ledgers',
     requiredSub: { ledgerTab: 'payables' },
     action: { type: 'route', nav: 'ledgers', ledgerTab: 'payables' },
@@ -476,52 +517,52 @@ const SLASH_COMMANDS: SlashCommandDef[] = [
   {
     id: 'cmd-cash',
     command: '/cash',
-    aliases: ['/drawer', '/zreport', '/admin/cash', '/counter/cash', '/accountant/cash'],
+    aliases: ['/drawer', '/zreport', '/admin1/cash', '/admin2/cash', '/counter/cash', '/accountant/cash'],
     title: 'Cash Drawer & Z-Report',
     subtitle: 'Physical cash formula, expenses & shift closing count',
     badge: 'Cash',
     badgeColor: 'text-[var(--accent-emerald)]',
     shortcut: 'Alt+6',
-    roles: ['admin', 'counter', 'accountant'],
+    roles: ['admin1', 'admin2', 'counter', 'accountant'],
     requiredModule: 'cash',
     action: { type: 'route', nav: 'cash' },
   },
   {
     id: 'cmd-approvals',
     command: '/approvals',
-    aliases: ['/devices', '/audit', '/admin/approvals'],
+    aliases: ['/devices', '/audit', '/admin1/approvals'],
     title: 'Device Approvals & Permissions',
     subtitle: 'Approve/revoke counter PCs & manage module visibility',
-    badge: 'Owner',
+    badge: 'Admin 1',
     badgeColor: 'text-[var(--brand-crimson)]',
     shortcut: 'Alt+2',
-    roles: ['admin'],
+    roles: ['admin1'],
     requiredModule: 'approvals',
     action: { type: 'route', nav: 'approvals' },
   },
   {
     id: 'cmd-reports',
     command: '/reports',
-    aliases: ['/reporting', '/profit', '/pnl', '/admin/reports', '/accountant/reports'],
+    aliases: ['/reporting', '/profit', '/pnl', '/admin1/reports', '/admin2/reports', '/accountant/reports'],
     title: 'Profit & Sales Reports (PDF/Excel)',
     subtitle: 'Period averages, P&L statement & ExcelJS exports',
     badge: 'Reports',
     badgeColor: 'text-[var(--accent-blue)]',
     shortcut: 'Alt+7',
-    roles: ['admin', 'accountant'],
+    roles: ['admin1', 'admin2', 'accountant'],
     requiredModule: 'reporting',
     action: { type: 'route', nav: 'reporting' },
   },
   {
     id: 'cmd-setup',
     command: '/setup',
-    aliases: ['/settings', '/updates', '/version', '/backup', '/backups', '/admin/setup'],
+    aliases: ['/settings', '/updates', '/version', '/backup', '/backups', '/admin1/setup'],
     title: 'Shop Setup, Backups & Updates',
-    subtitle: 'Opening balances, USB backup, version check & auto-updates',
-    badge: 'Owner',
+    subtitle: 'Opening balances, fiscal lock, backups & auto-updates',
+    badge: 'Admin 1',
     badgeColor: 'text-[var(--brand-crimson)]',
     shortcut: 'Alt+8',
-    roles: ['admin'],
+    roles: ['admin1'],
     requiredModule: 'setup',
     action: { type: 'route', nav: 'setup' },
   },
@@ -531,10 +572,10 @@ const SLASH_COMMANDS: SlashCommandDef[] = [
     aliases: ['/move-stock'],
     title: 'Transfer Stock Between Godowns',
     subtitle: 'Move radiator cores with live source-warehouse stock check',
-    badge: 'Action',
+    badge: 'Admin',
     badgeColor: 'text-[var(--accent-blue)]',
     shortcut: 'Alt+T',
-    roles: ['admin', 'counter'],
+    roles: ['admin1', 'admin2'],
     requiredModule: 'stock',
     action: { type: 'modal', modal: 'transfer' },
   },
@@ -546,7 +587,7 @@ const SLASH_COMMANDS: SlashCommandDef[] = [
     subtitle: 'Quick 3-field party registration (Name, Phone, City)',
     badge: 'Action',
     badgeColor: 'text-[var(--accent-emerald)]',
-    roles: ['admin', 'counter', 'accountant'],
+    roles: ['admin1', 'admin2', 'counter', 'accountant'],
     action: { type: 'quick', quick: 'customer' },
   },
   {
@@ -557,7 +598,7 @@ const SLASH_COMMANDS: SlashCommandDef[] = [
     subtitle: 'Create vendor payable account',
     badge: 'Action',
     badgeColor: 'text-[var(--accent-emerald)]',
-    roles: ['admin', 'accountant'],
+    roles: ['admin1', 'admin2', 'accountant'],
     requiredModule: 'ledgers',
     action: { type: 'quick', quick: 'supplier' },
   },
@@ -567,9 +608,9 @@ const SLASH_COMMANDS: SlashCommandDef[] = [
     aliases: ['/new-godown', '/add-godam', '/godown'],
     title: 'Add New Warehouse / Godown',
     subtitle: 'Register an additional Karachi storage location',
-    badge: 'Owner',
+    badge: 'Admin',
     badgeColor: 'text-[var(--brand-crimson)]',
-    roles: ['admin'],
+    roles: ['admin1', 'admin2'],
     requiredModule: 'stock',
     action: { type: 'quick', quick: 'godam' },
   },
@@ -579,9 +620,9 @@ const SLASH_COMMANDS: SlashCommandDef[] = [
     aliases: ['/new-brand', '/brand'],
     title: 'Add New Brand',
     subtitle: 'Configure brand initial code, fin types & row limits',
-    badge: 'Owner',
+    badge: 'Admin',
     badgeColor: 'text-[var(--brand-crimson)]',
-    roles: ['admin'],
+    roles: ['admin1', 'admin2'],
     requiredModule: 'stock',
     action: { type: 'quick', quick: 'brand' },
   },
@@ -593,7 +634,7 @@ const SLASH_COMMANDS: SlashCommandDef[] = [
     subtitle: 'Deduct a shop voucher directly from Cash Drawer',
     badge: 'Action',
     badgeColor: 'text-[var(--brand-crimson)]',
-    roles: ['admin', 'counter', 'accountant'],
+    roles: ['admin1', 'admin2', 'counter', 'accountant'],
     requiredModule: 'cash',
     action: { type: 'quick', quick: 'expense' },
   },
@@ -606,7 +647,7 @@ const SLASH_COMMANDS: SlashCommandDef[] = [
     badge: 'Lookup',
     badgeColor: 'text-[var(--text-secondary)]',
     shortcut: 'B',
-    roles: ['admin', 'counter'],
+    roles: ['admin1', 'admin2', 'counter'],
     action: { type: 'modal', modal: 'brand-codes' },
   },
   {
@@ -617,7 +658,7 @@ const SLASH_COMMANDS: SlashCommandDef[] = [
     subtitle: 'Switch between Warm Cream & Obsidian Dark mode',
     badge: 'System',
     badgeColor: 'text-[var(--text-secondary)]',
-    roles: ['admin', 'counter', 'accountant'],
+    roles: ['admin1', 'admin2', 'counter', 'accountant'],
     action: { type: 'theme' },
   },
   {
@@ -628,16 +669,17 @@ const SLASH_COMMANDS: SlashCommandDef[] = [
     subtitle: 'End current session & return to /login',
     badge: 'Auth',
     badgeColor: 'text-[var(--brand-crimson)]',
-    roles: ['admin', 'counter', 'accountant'],
+    roles: ['admin1', 'admin2', 'counter', 'accountant'],
     action: { type: 'logout' },
   },
 ];
 
 function isCommandAllowedForRole(
   cmd: SlashCommandDef,
-  role: OperatorRole,
+  roleRaw: OperatorRole,
   profileVisibility?: Partial<Record<'accountant' | 'counter', ProfileVisibilityConfig>>
 ): boolean {
+  const role = normalizeOperatorRole(roleRaw);
   if (!cmd.roles.includes(role)) return false;
   if (cmd.requiredModule && !canSeeModule(role, cmd.requiredModule, profileVisibility)) {
     return false;
@@ -649,9 +691,10 @@ function isCommandAllowedForRole(
 }
 
 export function getSlashCommandsForRole(
-  role: OperatorRole,
+  roleRaw: OperatorRole,
   profileVisibility?: Partial<Record<'accountant' | 'counter', ProfileVisibilityConfig>>
 ): (SlashCommandDef & { displayPath?: string })[] {
+  const role = normalizeOperatorRole(roleRaw);
   return SLASH_COMMANDS.filter((cmd) => isCommandAllowedForRole(cmd, role, profileVisibility)).map(
     (cmd) => ({
       ...cmd,
@@ -669,16 +712,17 @@ export function getSlashCommandsForRole(
 
 export function findRestrictedSlashMatch(
   rawQuery: string,
-  role: OperatorRole,
+  roleRaw: OperatorRole,
   profileVisibility?: Partial<Record<'accountant' | 'counter', ProfileVisibilityConfig>>
 ): SlashCommandDef | null {
+  const role = normalizeOperatorRole(roleRaw);
   const q = rawQuery.trim().toLowerCase();
   if (!q.startsWith('/')) return null;
 
-  // Check explicit other-role portal prefix first (e.g. /admin, /counter, /accountant)
+  // Check explicit portal prefix hierarchy (/admin1, /admin2, /counter, /accountant)
   const firstSeg = q.slice(1).split('/')[0];
-  const prefixRole = ROLE_PREFIXES[firstSeg];
-  if (prefixRole && prefixRole !== role) {
+  const prefixRole = firstSeg === 'admin' ? 'admin1' : ROLE_PREFIXES[firstSeg];
+  if (prefixRole && !canEnterPortalRole(role, prefixRole)) {
     return {
       id: `restricted-portal-${prefixRole}`,
       command: `/${prefixRole}`,

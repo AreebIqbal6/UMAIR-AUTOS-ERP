@@ -46,11 +46,21 @@ export const LoginView: React.FC<LoginViewProps> = ({ isCloudMode, onSuccess }) 
     const clean = raw.trim().toLowerCase();
     if (
       clean === 'admin' ||
+      clean === 'admin1' ||
       clean === 'owner' ||
       clean === 'admin@umairautos.pk' ||
       clean === 'admin1@umairautos.pk'
     ) {
-      return 'admin';
+      return 'admin1';
+    }
+    if (
+      clean === 'admin2' ||
+      clean === 'admin_2' ||
+      clean === 'coadmin' ||
+      clean === 'partner' ||
+      clean === 'admin2@umairautos.pk'
+    ) {
+      return 'admin2';
     }
     if (
       clean === 'accountant' ||

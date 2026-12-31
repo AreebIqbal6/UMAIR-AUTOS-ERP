@@ -1,8 +1,13 @@
-import { sql } from 'drizzle-orm';
+import { betterAuth } from 'better-auth';
+import { drizzleAdapter } from 'better-auth/adapters/drizzle';
+import { eq, sql } from 'drizzle-orm';
 import type { ErpDatabase } from './index.js';
+import * as schema from './schema.js';
 
 let schemaReady = false;
 let inFlightPromise: Promise<void> | null = null;
+let accountsEnsured = false;
+let accountsPromise: Promise<void> | null = null;
 
 export function isSchemaReady(): boolean {
   return schemaReady;
@@ -11,6 +16,8 @@ export function isSchemaReady(): boolean {
 export function resetSchemaReadyForTest(): void {
   schemaReady = false;
   inFlightPromise = null;
+  accountsEnsured = false;
+  accountsPromise = null;
 }
 
 const ENSURE_STATEMENTS: string[] = [
@@ -487,4 +494,76 @@ export async function ensureErpSchema(db: ErpDatabase): Promise<void> {
   })();
 
   return inFlightPromise;
+}
+
+/**
+ * Normalizes legacy role names (`admin_1`, `admin`, `admin_2`, `cashier`) in the live `"user"`
+ * table to the 4 canonical roles (`admin1`, `admin2`, `accountant`, `counter`) and ensures the
+ * dedicated Cashier account (`counter@umairautos.pk`) exists. Safe & idempotent per cold start.
+ */
+export async function ensureOperatorAccounts(db: ErpDatabase): Promise<void> {
+  if (accountsEnsured) return;
+  if (accountsPromise) return accountsPromise;
+
+  accountsPromise = (async () => {
+    try {
+      await db.execute(
+        sql`UPDATE "user" SET "role" = 'admin1' WHERE "role" IN ('admin_1', 'admin', 'owner')`
+      );
+      await db.execute(
+        sql`UPDATE "user" SET "role" = 'admin2' WHERE "role" IN ('admin_2', 'co_admin', 'partner')`
+      );
+      await db.execute(
+        sql`UPDATE "user" SET "role" = 'counter' WHERE "role" IN ('cashier', 'billing_clerk')`
+      );
+      await db.execute(
+        sql`UPDATE "user" SET "role" = 'admin1' WHERE LOWER("email") = 'admin1@umairautos.pk' AND "role" <> 'admin1'`
+      );
+      await db.execute(
+        sql`UPDATE "user" SET "role" = 'admin2' WHERE LOWER("email") = 'admin2@umairautos.pk' AND "role" <> 'admin2'`
+      );
+      await db.execute(
+        sql`UPDATE "user" SET "role" = 'accountant' WHERE LOWER("email") = 'accountant@umairautos.pk' AND "role" <> 'accountant'`
+      );
+
+      const counterEmail = 'counter@umairautos.pk';
+      const existing = await db
+        .select({ id: schema.user.id })
+        .from(schema.user)
+        .where(eq(schema.user.email, counterEmail));
+
+      if (existing.length === 0) {
+        const internalAuth = betterAuth({
+          appName: 'Umair Autos ERP (Karachi)',
+          secret: process.env.BETTER_AUTH_SECRET || 'internal-seed-only-secret-32-chars',
+          database: drizzleAdapter(db, { provider: 'pg', schema }),
+          emailAndPassword: { enabled: true, disableSignUp: false },
+          user: {
+            additionalFields: {
+              role: { type: 'string', required: false, defaultValue: 'counter', input: false },
+            },
+          },
+        });
+        await internalAuth.api.signUpEmail({
+          body: {
+            email: counterEmail,
+            password: process.env.SEED_COUNTER_PASSWORD ?? 'counter123',
+            name: 'Cashier / Counter',
+          },
+        });
+      }
+
+      await db
+        .update(schema.user)
+        .set({ role: 'counter', name: 'Cashier / Counter' })
+        .where(eq(schema.user.email, counterEmail));
+
+      accountsEnsured = true;
+    } catch (err) {
+      accountsPromise = null;
+      throw err;
+    }
+  })();
+
+  return accountsPromise;
 }

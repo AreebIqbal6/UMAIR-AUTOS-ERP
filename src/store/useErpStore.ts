@@ -9,6 +9,8 @@ import {
   BrandMeta,
   BulkUpdatePricingSchema,
   canApproveDevices,
+  canTransferStock,
+  canVoidDocuments,
   CreateApprovalSchema,
   CreateBrandSchema,
   CreateInvoiceSchema,
@@ -25,6 +27,8 @@ import {
   GodamId,
   Invoice,
   InvoiceLine,
+  isAnyAdmin,
+  isMainAdmin,
   LedgerAdjustmentSchema,
   LedgerEntry,
   normalizeOperatorRole,
@@ -122,10 +126,12 @@ export type ActionResult =
     }
   | { ok: false; error: string };
 
-const ADMIN_ONLY_ERR = 'Only Owner / Admin has permission for this action.';
+const ADMIN_ONLY_ERR = 'Only Admin 1 (Owner) has permission for this action.';
+const OPS_ADMIN_ONLY_ERR = 'Only Admin 1 or Admin 2 has permission for this action.';
 
 const DEFAULT_PROFILE_PASSWORDS: Record<OperatorRole, string> = {
-  admin: 'umair123',
+  admin1: 'umair123',
+  admin2: 'admin2123',
   accountant: 'accounts123',
   counter: 'counter123',
 };
@@ -522,7 +528,7 @@ export const useErpStore = create<ErpState>()(
         registeredDevices: INITIAL_DEVICES,
         currentDeviceId: INITIAL_DEVICES[0].id,
         profileVisibility: DEFAULT_PROFILE_VISIBILITY,
-        localProfilePassHashes: { admin: '', accountant: '', counter: '' },
+        localProfilePassHashes: { admin1: '', admin2: '', accountant: '', counter: '' },
         authenticatedLocally: false,
         counterPrivacyHidden: true,
         openingCash: 185000,
@@ -561,8 +567,8 @@ export const useErpStore = create<ErpState>()(
         setCounterPrivacyHidden: (hidden) => set({ counterPrivacyHidden: hidden }),
 
         verifyAdminPassword: async (password) => {
-          const storedHash = get().localProfilePassHashes.admin;
-          if (!storedHash) return password === DEFAULT_PROFILE_PASSWORDS.admin;
+          const storedHash = get().localProfilePassHashes.admin1;
+          if (!storedHash) return password === DEFAULT_PROFILE_PASSWORDS.admin1;
           return (await hashProfilePassword(password)) === storedHash;
         },
 
@@ -571,8 +577,7 @@ export const useErpStore = create<ErpState>()(
           const storedHash = get().localProfilePassHashes[normalized];
           const ok = storedHash
             ? (await hashProfilePassword(password)) === storedHash
-            : password === DEFAULT_PROFILE_PASSWORDS[normalized] ||
-              (normalized === 'counter' && password === 'admin2123');
+            : password === DEFAULT_PROFILE_PASSWORDS[normalized];
           if (!ok) return { ok: false, error: 'Incorrect username/email or password.' };
           set({
             operatorRole: normalized,
@@ -598,7 +603,7 @@ export const useErpStore = create<ErpState>()(
         },
 
         changeProfilePassword: async (targetRole, adminPassword, newPassword) => {
-          if (get().operatorRole !== 'admin') return { ok: false, error: ADMIN_ONLY_ERR };
+          if (!isMainAdmin(get().operatorRole)) return { ok: false, error: ADMIN_ONLY_ERR };
           if (newPassword.trim().length < 6) {
             return { ok: false, error: 'New password must be at least 6 characters.' };
           }
@@ -618,7 +623,7 @@ export const useErpStore = create<ErpState>()(
         },
 
         updateProfileVisibility: (targetRole, config) => {
-          if (get().operatorRole !== 'admin') return { ok: false, error: ADMIN_ONLY_ERR };
+          if (!isMainAdmin(get().operatorRole)) return { ok: false, error: ADMIN_ONLY_ERR };
           const safeConfig: ProfileVisibilityConfig =
             targetRole === 'counter' ? { ...config, viewProfitAndCost: false } : config;
           set((s) => ({
@@ -638,7 +643,7 @@ export const useErpStore = create<ErpState>()(
         },
 
         updateShopSettings: (raw) => {
-          if (get().operatorRole !== 'admin') return { ok: false, error: ADMIN_ONLY_ERR };
+          if (!isMainAdmin(get().operatorRole)) return { ok: false, error: ADMIN_ONLY_ERR };
           const parsed = ShopSettingsSchema.safeParse(raw);
           if (!parsed.success) {
             return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid shop settings' };
@@ -659,7 +664,7 @@ export const useErpStore = create<ErpState>()(
         },
 
         upsertBankAccount: (raw) => {
-          if (get().operatorRole !== 'admin') return { ok: false, error: ADMIN_ONLY_ERR };
+          if (!isMainAdmin(get().operatorRole)) return { ok: false, error: ADMIN_ONLY_ERR };
           const parsed = BankAccountSchema.safeParse(raw);
           if (!parsed.success) {
             return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid bank account' };
@@ -693,7 +698,7 @@ export const useErpStore = create<ErpState>()(
         },
 
         deleteBankAccount: (id) => {
-          if (get().operatorRole !== 'admin') return { ok: false, error: ADMIN_ONLY_ERR };
+          if (!isMainAdmin(get().operatorRole)) return { ok: false, error: ADMIN_ONLY_ERR };
           const s = get();
           if (s.bankAccounts.length <= 1) {
             return { ok: false, error: 'At least one active bank account must remain.' };
@@ -746,7 +751,7 @@ export const useErpStore = create<ErpState>()(
             });
             return;
           }
-          const isAdminTerminal = s.operatorRole === 'admin';
+          const isAdminTerminal = isMainAdmin(s.operatorRole);
           const newDevice: RegisteredDevice = {
             id: currentFp.id,
             deviceName: s.deviceName,
@@ -901,7 +906,7 @@ export const useErpStore = create<ErpState>()(
         },
 
         addWarehouse: (raw) => {
-          if (get().operatorRole !== 'admin') return { ok: false, error: ADMIN_ONLY_ERR };
+          if (!isAnyAdmin(get().operatorRole)) return { ok: false, error: OPS_ADMIN_ONLY_ERR };
           const parsed = CreateWarehouseSchema.safeParse(raw);
           if (!parsed.success) {
             return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid warehouse' };
@@ -979,7 +984,7 @@ export const useErpStore = create<ErpState>()(
         },
 
         updateProductPricing: (raw) => {
-          if (get().operatorRole !== 'admin') return { ok: false, error: ADMIN_ONLY_ERR };
+          if (!isAnyAdmin(get().operatorRole)) return { ok: false, error: OPS_ADMIN_ONLY_ERR };
           const parsed = UpdateProductPricingSchema.safeParse(raw);
           if (!parsed.success) {
             return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid price details' };
@@ -1007,7 +1012,7 @@ export const useErpStore = create<ErpState>()(
         },
 
         updateProductDetails: (input) => {
-          if (get().operatorRole !== 'admin') return { ok: false, error: ADMIN_ONLY_ERR };
+          if (!isAnyAdmin(get().operatorRole)) return { ok: false, error: OPS_ADMIN_ONLY_ERR };
           const target = get().products.find((p) => p.id === input.productId);
           if (!target) return { ok: false, error: 'Product not found' };
           const name = input.name.trim();
@@ -1051,7 +1056,7 @@ export const useErpStore = create<ErpState>()(
         },
 
         archiveProduct: (productId, archived) => {
-          if (get().operatorRole !== 'admin') return { ok: false, error: ADMIN_ONLY_ERR };
+          if (!isAnyAdmin(get().operatorRole)) return { ok: false, error: OPS_ADMIN_ONLY_ERR };
           const target = get().products.find((p) => p.id === productId);
           if (!target) return { ok: false, error: 'Product not found' };
           const archivedAt = archived ? new Date().toISOString() : undefined;
@@ -1077,7 +1082,7 @@ export const useErpStore = create<ErpState>()(
         },
 
         bulkUpdateProductPricing: (rawUpdates) => {
-          if (get().operatorRole !== 'admin') return { ok: false, error: ADMIN_ONLY_ERR };
+          if (!isAnyAdmin(get().operatorRole)) return { ok: false, error: OPS_ADMIN_ONLY_ERR };
           const parsed = BulkUpdatePricingSchema.safeParse(rawUpdates);
           if (!parsed.success) {
             return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid bulk update' };
@@ -1136,7 +1141,7 @@ export const useErpStore = create<ErpState>()(
         },
 
         addProduct: (raw) => {
-          if (get().operatorRole !== 'admin') return { ok: false, error: ADMIN_ONLY_ERR };
+          if (!isAnyAdmin(get().operatorRole)) return { ok: false, error: OPS_ADMIN_ONLY_ERR };
           const parsed = CreateProductSchema.safeParse(raw);
           if (!parsed.success) {
             return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid product details' };
@@ -1204,7 +1209,7 @@ export const useErpStore = create<ErpState>()(
         },
 
         addStockIntake: (raw) => {
-          if (get().operatorRole !== 'admin') return { ok: false, error: ADMIN_ONLY_ERR };
+          if (!isAnyAdmin(get().operatorRole)) return { ok: false, error: OPS_ADMIN_ONLY_ERR };
           const parsed = StockIntakeSchema.safeParse(raw);
           if (!parsed.success) {
             return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid stock intake' };
@@ -1256,7 +1261,7 @@ export const useErpStore = create<ErpState>()(
         },
 
         receiveBatchInvoice: (raw) => {
-          if (get().operatorRole !== 'admin') return { ok: false, error: ADMIN_ONLY_ERR };
+          if (!isAnyAdmin(get().operatorRole)) return { ok: false, error: OPS_ADMIN_ONLY_ERR };
           const parsed = CreateReceivingBatchSchema.safeParse(raw);
           if (!parsed.success) {
             return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid receiving batch' };
@@ -1370,6 +1375,9 @@ export const useErpStore = create<ErpState>()(
         },
 
         transferStock: (raw) => {
+          if (!canTransferStock(get().operatorRole)) {
+            return { ok: false, error: OPS_ADMIN_ONLY_ERR };
+          }
           const parsed = TransferStockSchema.safeParse(raw);
           if (!parsed.success) {
             return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid transfer' };
@@ -1438,6 +1446,9 @@ export const useErpStore = create<ErpState>()(
         },
 
         voidTransfer: (transferId, reason) => {
+          if (!canTransferStock(get().operatorRole)) {
+            return { ok: false, error: OPS_ADMIN_ONLY_ERR };
+          }
           const cleanReason = reason.trim();
           if (cleanReason.length < 3) {
             return { ok: false, error: 'Enter a short reason for reversing this transfer.' };
@@ -1488,6 +1499,9 @@ export const useErpStore = create<ErpState>()(
         },
 
         processInvoiceReturn: (raw) => {
+          if (!canVoidDocuments(get().operatorRole)) {
+            return { ok: false, error: OPS_ADMIN_ONLY_ERR };
+          }
           const parsed = ProcessReturnSchema.safeParse(raw);
           if (!parsed.success) {
             return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid return request' };
@@ -1663,7 +1677,7 @@ export const useErpStore = create<ErpState>()(
             return { ok: false, error: formatLockedPeriodError(state.booksLockedUntil!) };
           }
           const todayIso = getKarachiTodayIso();
-          if (state.operatorRole !== 'admin' && date !== todayIso) {
+          if (!isAnyAdmin(state.operatorRole) && date !== todayIso) {
             return { ok: false, error: 'Invoice date is locked to today for non-admin users.' };
           }
           const customer = state.customers.find((c) => c.id === customerId);
@@ -1947,6 +1961,9 @@ export const useErpStore = create<ErpState>()(
           }
           const s = get();
           const inv = s.invoices.find((i) => i.id === invoiceId);
+          if (!canVoidDocuments(s.operatorRole)) {
+            return { ok: false, error: 'Only Admin 1 or Admin 2 can void invoices.' };
+          }
           if (!inv) return { ok: false, error: 'Bill not found.' };
           if (inv.status === 'void') return { ok: false, error: 'Bill is already voided.' };
           if (inv.status !== 'draft' && isDateLocked(inv.date, s.booksLockedUntil)) {
@@ -2341,7 +2358,7 @@ export const useErpStore = create<ErpState>()(
           const target = s.suppliers.find((sup) => sup.id === id && !sup.deletedAt);
           if (!target) return { ok: false, error: 'Supplier not found' };
           const bal = computeSupplierBalance(target, s.ledgerEntries);
-          if (bal.netPayable > 0 && s.operatorRole !== 'admin') {
+          if (bal.netPayable > 0 && !isAnyAdmin(s.operatorRole)) {
             return {
               ok: false,
               error: `Cannot delete ${target.vendorName} while balance payable is ${formatPkr(bal.netPayable)}.`,
@@ -2581,7 +2598,7 @@ export const useErpStore = create<ErpState>()(
         },
 
         updateOpeningBalances: (raw) => {
-          if (get().operatorRole !== 'admin') return { ok: false, error: ADMIN_ONLY_ERR };
+          if (!isMainAdmin(get().operatorRole)) return { ok: false, error: ADMIN_ONLY_ERR };
           const parsed = OpeningBalanceSchema.safeParse(raw);
           if (!parsed.success) {
             return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid balances' };
@@ -2610,7 +2627,7 @@ export const useErpStore = create<ErpState>()(
 
         setBooksLockedUntil: (date) => {
           const s = get();
-          if (s.operatorRole !== 'admin') return { ok: false, error: ADMIN_ONLY_ERR };
+          if (!isMainAdmin(s.operatorRole)) return { ok: false, error: ADMIN_ONLY_ERR };
           if (date !== null && !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
             return { ok: false, error: 'Enter a valid YYYY-MM-DD closing lock date.' };
           }
@@ -2639,7 +2656,7 @@ export const useErpStore = create<ErpState>()(
         },
 
         setOpeningStockForSku: (raw) => {
-          if (get().operatorRole !== 'admin') return { ok: false, error: ADMIN_ONLY_ERR };
+          if (!isMainAdmin(get().operatorRole)) return { ok: false, error: ADMIN_ONLY_ERR };
           const parsed = OpeningStockUpdateSchema.safeParse(raw);
           if (!parsed.success) {
             return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid opening stock' };
@@ -2823,7 +2840,7 @@ export const useErpStore = create<ErpState>()(
         },
 
         restoreFromBackup: (payload) => {
-          if (get().operatorRole !== 'admin') return { ok: false, error: ADMIN_ONLY_ERR };
+          if (!isMainAdmin(get().operatorRole)) return { ok: false, error: ADMIN_ONLY_ERR };
           set((s) => ({
             warehouses:
               payload.warehouses && payload.warehouses.length > 0 ? payload.warehouses : s.warehouses,
@@ -2918,7 +2935,7 @@ export const useErpStore = create<ErpState>()(
         },
 
         resetDemoData: () => {
-          if (get().operatorRole !== 'admin') return;
+          if (!isMainAdmin(get().operatorRole)) return;
           set({
             warehouses: INITIAL_WAREHOUSES,
             brands: INITIAL_BRANDS,
@@ -2950,7 +2967,7 @@ export const useErpStore = create<ErpState>()(
     },
     {
       name: ERP_VAULT_STORAGE_KEY,
-      version: 8,
+      version: 9,
       migrate: (persisted) => {
         const state = persisted as Record<string, unknown> | null;
         if (!state || typeof state !== 'object') return persisted;
@@ -3000,7 +3017,8 @@ export const useErpStore = create<ErpState>()(
             : INITIAL_DEVICES,
           profileVisibility: sanitizeProfileVisibility(state.profileVisibility),
           localProfilePassHashes: {
-            admin: '',
+            admin1: '',
+            admin2: '',
             accountant: '',
             counter: '',
           },

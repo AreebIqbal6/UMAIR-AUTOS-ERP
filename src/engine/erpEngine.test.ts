@@ -420,7 +420,7 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
     await clearSyncQueue();
 
     const store = useErpStore.getState();
-    store.setOperatorRole('admin');
+    store.setOperatorRole('admin1');
     const addRes = store.addProduct({
       sku: 'MX-COIL-99',
       brand: 'Maxim',
@@ -530,7 +530,7 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
 
   it('executes and cleanly rolls back owner approvals (decideApproval + undoApprovalDecision)', () => {
     const store = useErpStore.getState();
-    store.setOperatorRole('admin');
+    store.setOperatorRole('admin1');
     store.resetDemoData();
     expect(useErpStore.getState().approvals).toHaveLength(0);
     useErpStore.setState({
@@ -574,7 +574,7 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
     expect(avail.alternateGodams[0].godam).toBe('G3');
 
     const store = useErpStore.getState();
-    store.setOperatorRole('admin');
+    store.setOperatorRole('admin1');
     store.resetDemoData();
     store.setDeviceName('Godam Counter Tablet');
 
@@ -961,7 +961,7 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
 
   it('supports adding dynamic warehouses, receiving stock, transferring, and editing SKU pricing', () => {
     const store = useErpStore.getState();
-    store.setOperatorRole('admin');
+    store.setOperatorRole('admin1');
     store.resetDemoData();
 
     const addWhRes = store.addWarehouse({
@@ -1106,7 +1106,7 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
 
   it('enforces 3-profile RBAC (admin, accountant, counter) and Device Approval', async () => {
     const store = useErpStore.getState();
-    store.setOperatorRole('admin');
+    store.setOperatorRole('admin1');
     store.resetDemoData();
     const targetSku = useErpStore.getState().products[0];
     const origSell = targetSku.sellPrice;
@@ -1118,8 +1118,8 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
     expect(canApproveDevices('counter')).toBe(false);
     expect(canApproveDevices('accountant')).toBe(false);
     expect(isMainAdmin('counter')).toBe(false);
-    expect(isMainAdmin('admin')).toBe(true);
-    expect(canApproveDevices('admin')).toBe(true);
+    expect(isMainAdmin('admin1')).toBe(true);
+    expect(canApproveDevices('admin1')).toBe(true);
     expect(canSeeProfit('counter')).toBe(false);
 
     // Direct price edits blocked for counter
@@ -1142,7 +1142,7 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
       }).ok
     ).toBe(false); // Blocked for non-admin
 
-    useErpStore.getState().setOperatorRole('admin');
+    useErpStore.getState().setOperatorRole('admin1');
     expect(
       useErpStore.getState().updateProfileVisibility('accountant', {
         modules: {
@@ -1317,7 +1317,7 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
 
     // Non-admin cannot reset demo data or overwrite opening balances
     const store = useErpStore.getState();
-    store.setOperatorRole('admin');
+    store.setOperatorRole('admin1');
     store.resetDemoData();
     const initialCash = useErpStore.getState().openingCash;
     store.addBrand({ name: 'LockSentinelBrand', finTypes: ['ZigZag'], minRows: 2, maxRows: 8 });
@@ -1334,7 +1334,7 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
     useErpStore.getState().resetDemoData();
     expect(useErpStore.getState().openingCash).toBe(initialCash);
     expect(useErpStore.getState().brands).toContain('LockSentinelBrand');
-    useErpStore.getState().setOperatorRole('admin');
+    useErpStore.getState().setOperatorRole('admin1');
 
     // API routes fail closed when database is unconfigured (503) instead of bypassing auth
     const invRes = await erpApp.request('/api/erp/invoices', {
@@ -1379,7 +1379,7 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
 
   it('supports case-insensitive search (Core Max/XLI/26,5), tx-by-tx Cash Flow, running Khata Balance, Loan/Reversal, P&L periods, and Return price cross-check', () => {
     const store = useErpStore.getState();
-    store.setOperatorRole('admin');
+    store.setOperatorRole('admin1');
     store.resetDemoData();
     const state = useErpStore.getState();
 
@@ -1515,7 +1515,7 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
 
   it('enforces voice-note gaps: today-only date lock, named walk-in EOD pending, standalone Return with Cash/Ledger refund & max-sold cap, Scrap routing, and K2625 search', () => {
     const store = useErpStore.getState();
-    store.setOperatorRole('admin');
+    store.setOperatorRole('admin1');
     store.resetDemoData();
     const state = useErpStore.getState();
     const today = getKarachiTodayIso();
@@ -1595,7 +1595,7 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
     expect(namedWalkInEod.ok).toBe(true);
 
     // 4. Standalone Return (no invoiceId) with max-sold-price cap + Cash vs Ledger refund + Scrap + Profit deduction
-    useErpStore.getState().setOperatorRole('admin');
+    useErpStore.getState().setOperatorRole('admin1');
     const sBefore = useErpStore.getState();
     const cashBefore = computeCashDrawerSummary(
       sBefore.openingCash,
@@ -1902,7 +1902,7 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
     expect(drawer.bankBalance).toBe(latestBankBal);
 
     // 4. Device Delete & Passwordless Admin Approval
-    useErpStore.getState().setOperatorRole('admin');
+    useErpStore.getState().setOperatorRole('admin1');
     const reqDev = useErpStore.getState().requestNewDeviceAccess({
       deviceName: 'Test Counter PC',
       requestedRole: 'counter',
@@ -1989,7 +1989,7 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
   it('supports Supplier Khata lifecycle, direct invoiceId payment settlement, and finType auto-named SKUs', () => {
     const store = useErpStore.getState();
     store.resetDemoData();
-    store.setOperatorRole('admin');
+    store.setOperatorRole('admin1');
 
     // 1. Add Supplier -> Receive Batch bills supplier -> Statement -> Supplier Payment reduces payable
     const supRes = store.addSupplier({
@@ -2149,14 +2149,15 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
     expect(isRouteAllowedForRole('counter', '/admin')).toBe(false);
     expect(isRouteAllowedForRole('counter', '/accountant/customers')).toBe(false);
     expect(isRouteAllowedForRole('accountant', '/accountant/expenses')).toBe(true);
-    expect(isRouteAllowedForRole('accountant', '/admin')).toBe(false);
-    expect(defaultHomeForRole('counter')).toBe('/');
-    expect(defaultHomeForRole('accountant')).toBe('/accountant/customers');
-    expect(defaultHomeForRole('admin')).toBe('/admin');
+    expect(isRouteAllowedForRole('accountant', '/admin1')).toBe(false);
+    expect(defaultHomeForRole('counter')).toBe('/counter/bills');
+    expect(defaultHomeForRole('accountant')).toBe('/accountant/ledger');
+    expect(defaultHomeForRole('admin1')).toBe('/admin1');
+    expect(defaultHomeForRole('admin2')).toBe('/admin2');
     expect(canSeeProfit('counter')).toBe(false);
 
     const store = useErpStore.getState();
-    store.setOperatorRole('admin');
+    store.setOperatorRole('admin1');
     store.resetDemoData();
     const s0 = useErpStore.getState();
 
@@ -2340,13 +2341,14 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
     ).toBe(false);
   });
 
-  it('enforces strict role-prefixed URL routing across /admin, /counter, and /accountant', () => {
-    expect(resolveRoleRoute('/admin', 'admin').canonicalPath).toBe('/admin');
-    expect(resolveRoleRoute('/admin/bills/new', 'admin').allowed).toBe(true);
-    expect(resolveRoleRoute('/admin/stock/receive', 'admin').stockTab).toBe('intake');
-    expect(resolveRoleRoute('/admin/ledger/suppliers', 'admin').ledgerTab).toBe('payables');
-    expect(resolveRoleRoute('/admin/approvals', 'admin').nav).toBe('approvals');
-    expect(resolveRoleRoute('/admin/setup', 'admin').nav).toBe('setup');
+  it('enforces strict role-prefixed URL routing across /admin1, /admin2, /counter, and /accountant', () => {
+    expect(resolveRoleRoute('/admin', 'admin1').canonicalPath).toBe('/admin1');
+    expect(resolveRoleRoute('/admin1', 'admin1').canonicalPath).toBe('/admin1');
+    expect(resolveRoleRoute('/admin/bills/new', 'admin1').allowed).toBe(true);
+    expect(resolveRoleRoute('/admin/stock/receive', 'admin1').stockTab).toBe('intake');
+    expect(resolveRoleRoute('/admin/ledger/suppliers', 'admin1').ledgerTab).toBe('payables');
+    expect(resolveRoleRoute('/admin/approvals', 'admin1').nav).toBe('approvals');
+    expect(resolveRoleRoute('/admin/setup', 'admin1').nav).toBe('setup');
 
     // Counter denied from admin, accountant, receive batch, and aging
     for (const denied of ['/admin', '/admin/setup', '/accountant/ledger', '/counter/stock/receive', '/counter/bills/aging']) {
@@ -2368,16 +2370,17 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
   });
 
   it('filters global / slash commands strictly by role and detects restricted attempts', () => {
-    const adminCmds = getSlashCommandsForRole('admin').map((c) => c.command);
+    const adminCmds = getSlashCommandsForRole('admin1').map((c) => c.command);
     const counterCmds = getSlashCommandsForRole('counter').map((c) => c.command);
     const accountantCmds = getSlashCommandsForRole('accountant').map((c) => c.command);
 
-    expect(adminCmds).toContain('/admin');
+    expect(adminCmds).toContain('/admin1');
+    expect(adminCmds).toContain('/admin2');
     expect(adminCmds).toContain('/receive');
     expect(adminCmds).toContain('/approvals');
     expect(adminCmds).toContain('/setup');
 
-    for (const forbidden of ['/admin', '/approvals', '/setup', '/reports', '/ledger', '/receive', '/new-sku', '/add-brand', '/add-godown']) {
+    for (const forbidden of ['/admin1', '/admin2', '/approvals', '/setup', '/reports', '/ledger', '/receive', '/transfer', '/new-sku', '/add-brand', '/add-godown']) {
       expect(counterCmds).not.toContain(forbidden);
     }
     expect(findRestrictedSlashMatch('/admin', 'counter')).not.toBeNull();

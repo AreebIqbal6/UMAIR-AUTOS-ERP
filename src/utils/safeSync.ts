@@ -57,10 +57,17 @@ function withQueueLock<T>(fn: () => Promise<T>): Promise<T> {
   return next;
 }
 
+export type SyncConflict = {
+  id: string;
+  summary: string;
+  reason: string;
+};
+
 export type SyncFlushResult = {
   flushed: number;
   remaining: number;
   status: 'synced' | 'offline' | 'local-only';
+  droppedConflicts?: SyncConflict[];
 };
 
 let activeFlushPromise: Promise<SyncFlushResult> | null = null;
@@ -160,11 +167,7 @@ export const KIND_ENDPOINT_MAP: Record<OfflineSyncMutation['kind'], string> = {
   PROFILE_PERMISSIONS: '/api/erp/permissions',
 };
 
-async function performFlush(): Promise<{
-  flushed: number;
-  remaining: number;
-  status: 'synced' | 'offline' | 'local-only';
-}> {
+async function performFlush(): Promise<SyncFlushResult> {
   const snapshot = await getPendingSyncQueue();
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
     return { flushed: 0, remaining: snapshot.length, status: 'offline' };
@@ -179,7 +182,8 @@ async function performFlush(): Promise<{
   }
 
   let flushed = 0;
-  const succeededIds = new Set<string>();
+  const completedIds = new Set<string>();
+  const droppedConflicts: SyncConflict[] = [];
   const failureUpdates = new Map<string, { retryCount: number; lastError: string }>();
 
   for (const item of snapshot) {
@@ -189,13 +193,24 @@ async function performFlush(): Promise<{
       const res = await postErpMutation(endpoint, item.payload, item.id);
       if (res.ok) {
         flushed++;
-        succeededIds.add(item.id);
+        completedIds.add(item.id);
         continue;
       }
-      // 4xx conflicts/validation failures other than 401/429 are retained with lastError
+      // Drop deterministic 4xx conflicts/rejections (400/403/404/409) so stale queued mutations
+      // never freeze cloud sync or drift balances across Admin 1 / Admin 2 / Accountant / Cashier.
+      if (res.status === 400 || res.status === 403 || res.status === 404 || res.status === 409) {
+        completedIds.add(item.id);
+        droppedConflicts.push({
+          id: item.id,
+          summary: item.summary,
+          reason: res.error || `Rejected by server (HTTP ${res.status})`,
+        });
+        continue;
+      }
+      // Transient 401/429/5xx are retained for retry
       failureUpdates.set(item.id, {
         retryCount: (item.retryCount ?? 0) + 1,
-        lastError: `HTTP ${res.status}`,
+        lastError: res.error || `HTTP ${res.status}`,
       });
     } catch (err) {
       failureUpdates.set(item.id, {
@@ -209,7 +224,7 @@ async function performFlush(): Promise<{
   const remainingCount = await withQueueLock(async () => {
     const latest = await getPendingSyncQueue();
     const updated = latest
-      .filter((item) => !succeededIds.has(item.id))
+      .filter((item) => !completedIds.has(item.id))
       .map((item) => {
         const fail = failureUpdates.get(item.id);
         return fail ? { ...item, ...fail } : item;
@@ -218,14 +233,10 @@ async function performFlush(): Promise<{
     return updated.length;
   });
 
-  return { flushed, remaining: remainingCount, status: 'synced' };
+  return { flushed, remaining: remainingCount, status: 'synced', droppedConflicts };
 }
 
-export async function flushSyncQueue(): Promise<{
-  flushed: number;
-  remaining: number;
-  status: 'synced' | 'offline' | 'local-only';
-}> {
+export async function flushSyncQueue(): Promise<SyncFlushResult> {
   if (activeFlushPromise) return activeFlushPromise;
   activeFlushPromise = performFlush().finally(() => {
     activeFlushPromise = null;

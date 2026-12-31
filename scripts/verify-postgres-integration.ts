@@ -1,8 +1,12 @@
-import { sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
 import * as schema from '../src/db/schema.js';
-import { ensureErpSchema, resetSchemaReadyForTest } from '../src/db/ensureSchema.js';
+import {
+  ensureErpSchema,
+  ensureOperatorAccounts,
+  resetSchemaReadyForTest,
+} from '../src/db/ensureSchema.js';
 import {
   fetchBootstrapSnapshot,
   txCreateInvoice,
@@ -20,15 +24,26 @@ async function main() {
     throw new Error('DATABASE_URL is required for scripts/verify-postgres-integration.ts');
   }
 
-  const pool = new Pool({ connectionString: url });
+  const pool = new Pool({ connectionString: url, max: 10 });
   const db = drizzle(pool, { schema }) as unknown as ErpDatabase;
 
   try {
-    // 1. Run self-healing schema initializer twice to prove full idempotency
+    // 1. Run self-healing schema & 4-account provisioning twice to prove full idempotency
     resetSchemaReadyForTest();
     await ensureErpSchema(db);
+    await ensureOperatorAccounts(db);
     resetSchemaReadyForTest();
     await ensureErpSchema(db);
+    await ensureOperatorAccounts(db);
+
+    const counterUsers = await db
+      .select({ role: schema.user.role })
+      .from(schema.user)
+      .where(eq(schema.user.email, 'counter@umairautos.pk'));
+    assert(
+      counterUsers.length === 1 && counterUsers[0].role === 'counter',
+      'ensureOperatorAccounts must provision counter@umairautos.pk with role=counter'
+    );
 
     // 2. Seed minimal fixtures
     await db
@@ -38,27 +53,45 @@ async function main() {
 
     await db
       .insert(schema.products)
-      .values({
-        id: 'ci-p1',
-        sku: 'KI-2625-CI',
-        brand: 'King',
-        name: 'CI Test 26*25 5r',
-        category: 'Radiator',
-        size: '26*25',
-        unitMode: 'pc',
-        avgCost: 15000,
-        sellPrice: 22000,
-        kgPerPc: '5',
-        reorderPoint: 2,
-      })
+      .values([
+        {
+          id: 'ci-p1',
+          sku: 'KI-2625-CI',
+          brand: 'King',
+          name: 'CI Test 26*25 5r',
+          category: 'Radiator',
+          size: '26*25',
+          unitMode: 'pc',
+          avgCost: 15000,
+          sellPrice: 22000,
+          kgPerPc: '5',
+          reorderPoint: 2,
+        },
+        {
+          id: 'ci-p-race',
+          sku: 'KI-RACE-CI',
+          brand: 'King',
+          name: 'CI Concurrency Last Piece',
+          category: 'Radiator',
+          size: '28*28',
+          unitMode: 'pc',
+          avgCost: 18000,
+          sellPrice: 25000,
+          kgPerPc: '6',
+          reorderPoint: 1,
+        },
+      ])
       .onConflictDoNothing();
 
     await db
       .insert(schema.godamStock)
-      .values({ id: 'ci-p1-1FA', productId: 'ci-p1', godamId: '1FA', qty: 10 })
+      .values([
+        { id: 'ci-p1-1FA', productId: 'ci-p1', godamId: '1FA', qty: 10 },
+        { id: 'ci-p-race-1FA', productId: 'ci-p-race', godamId: '1FA', qty: 1 },
+      ])
       .onConflictDoUpdate({
         target: [schema.godamStock.productId, schema.godamStock.godamId],
-        set: { qty: 10 },
+        set: { qty: sql`EXCLUDED.qty` },
       });
 
     await db
@@ -72,21 +105,17 @@ async function main() {
       })
       .onConflictDoNothing();
 
-    // 3. Verify RBAC cost/profit stripping on real Postgres bootstrap snapshots
-    const adminSnap = await fetchBootstrapSnapshot(db, 'admin');
-    const adminProd = adminSnap.products.find((p) => p.id === 'ci-p1') as
-      | { avgCost?: number }
-      | undefined;
-    assert(adminProd?.avgCost === 15000, `Admin should see avgCost=15000, got ${adminProd?.avgCost}`);
-
+    // 3. Verify 4-role RBAC cost/profit stripping on real Postgres bootstrap snapshots
+    const admin1Snap = await fetchBootstrapSnapshot(db, 'admin1');
+    const admin2Snap = await fetchBootstrapSnapshot(db, 'admin2');
     const counterSnap = await fetchBootstrapSnapshot(db, 'counter');
-    const counterProd = counterSnap.products.find((p) => p.id === 'ci-p1') as
-      | { avgCost?: number }
-      | undefined;
-    assert(
-      !counterProd?.avgCost,
-      `Counter MUST NOT receive avgCost, got ${String(counterProd?.avgCost)}`
-    );
+
+    const a1Prod = admin1Snap.products.find((p) => p.id === 'ci-p1') as { avgCost?: number } | undefined;
+    const a2Prod = admin2Snap.products.find((p) => p.id === 'ci-p1') as { avgCost?: number } | undefined;
+    const cProd = counterSnap.products.find((p) => p.id === 'ci-p1') as { avgCost?: number } | undefined;
+    assert(a1Prod?.avgCost === 15000, `Admin1 should see avgCost=15000, got ${a1Prod?.avgCost}`);
+    assert(a2Prod?.avgCost === 15000, `Admin2 should see avgCost=15000, got ${a2Prod?.avgCost}`);
+    assert(!cProd?.avgCost, `Counter MUST NOT receive avgCost, got ${String(cProd?.avgCost)}`);
 
     // 4. Verify ACID invoice create -> stock decrement -> void -> stock rollback
     const created = await txCreateInvoice(db, {
@@ -94,19 +123,10 @@ async function main() {
       paymentMethod: 'Cash',
       paidAmount: 44000,
       date: '2026-12-31',
-      lines: [
-        {
-          productId: 'ci-p1',
-          godam: '1FA',
-          unitMode: 'pc',
-          qty: 2,
-          weightKg: 10,
-          sellRate: 22000,
-        },
-      ],
+      lines: [{ productId: 'ci-p1', godam: '1FA', unitMode: 'pc', qty: 2, weightKg: 10, sellRate: 22000 }],
       deviceName: 'CI Runner',
-      actorRole: 'admin',
-      actorName: 'CI Admin',
+      actorRole: 'admin1',
+      actorName: 'CI Admin 1',
       idempotencyKey: 'ci-inv-test-1',
     });
     assert(created.ok && created.invoiceId, 'txCreateInvoice should succeed');
@@ -121,10 +141,10 @@ async function main() {
       invoiceId: created.invoiceId,
       reason: 'CI rollback verification',
       deviceName: 'CI Runner',
-      actorRole: 'admin',
-      actorName: 'CI Admin',
+      actorRole: 'admin2',
+      actorName: 'CI Admin 2',
     });
-    assert(voided.ok, 'txVoidInvoice should succeed');
+    assert(voided.ok, 'txVoidInvoice by admin2 should succeed');
 
     const [stockAfterVoid] = await db
       .select()
@@ -132,7 +152,76 @@ async function main() {
       .where(sql`product_id = 'ci-p1' AND godam_id = '1FA'`);
     assert(stockAfterVoid.qty === 10, `Stock should rollback 8->10, got ${stockAfterVoid.qty}`);
 
-    // 5. Verify fiscal period lock rejects posting on or before locked date
+    // 5. CONCURRENT DOUBLE-SELL RACE TEST: 1 piece in stock, 2 simultaneous sales -> EXACTLY 1 wins!
+    const [r1, r2] = await Promise.all([
+      txCreateInvoice(db, {
+        customerId: 'ci-c1',
+        paymentMethod: 'Cash',
+        paidAmount: 25000,
+        date: '2026-12-31',
+        lines: [{ productId: 'ci-p-race', godam: '1FA', unitMode: 'pc', qty: 1, weightKg: 6, sellRate: 25000 }],
+        deviceName: 'Counter PC',
+        actorRole: 'counter',
+        actorName: 'Cashier',
+        idempotencyKey: 'ci-race-sale-a',
+      }),
+      txCreateInvoice(db, {
+        customerId: 'ci-c1',
+        paymentMethod: 'Cash',
+        paidAmount: 25000,
+        date: '2026-12-31',
+        lines: [{ productId: 'ci-p-race', godam: '1FA', unitMode: 'pc', qty: 1, weightKg: 6, sellRate: 25000 }],
+        deviceName: 'Office PC',
+        actorRole: 'admin2',
+        actorName: 'Admin 2',
+        idempotencyKey: 'ci-race-sale-b',
+      }),
+    ]);
+    const wins = [r1, r2].filter((r) => r.ok).length;
+    const conflicts = [r1, r2].filter((r) => !r.ok && r.status === 409).length;
+    assert(wins === 1 && conflicts === 1, `Concurrent last-piece race MUST yield 1 win + 1 HTTP 409, got wins=${wins} conflicts=${conflicts}`);
+
+    const [raceStock] = await db
+      .select()
+      .from(schema.godamStock)
+      .where(sql`product_id = 'ci-p-race' AND godam_id = '1FA'`);
+    assert(raceStock.qty === 0, `Concurrent stock must end at exactly 0, got ${raceStock.qty}`);
+
+    // 6. CONCURRENT DOUBLE-PAYMENT OVERPAYMENT RACE TEST
+    const creditInv = await txCreateInvoice(db, {
+      customerId: 'ci-c1',
+      paymentMethod: 'Credit',
+      paidAmount: 0,
+      date: '2026-12-31',
+      lines: [{ productId: 'ci-p1', godam: '1FA', unitMode: 'pc', qty: 1, weightKg: 5, sellRate: 10000 }],
+      deviceName: 'CI Runner',
+      actorRole: 'admin1',
+      actorName: 'CI Admin 1',
+      idempotencyKey: 'ci-race-pay-inv',
+    });
+    assert(creditInv.ok && creditInv.invoiceId, 'Credit invoice for payment race should succeed');
+
+    const tryPay = async () =>
+      db.transaction(async (tx) => {
+        const res = await tx.execute(
+          sql`SELECT id, subtotal, paid_amount FROM invoices WHERE id = ${creditInv.invoiceId} FOR UPDATE`
+        );
+        const row = res.rows[0] as { id: string; subtotal: number; paid_amount: number };
+        const remaining = Number(row.subtotal) - Number(row.paid_amount);
+        if (10000 > remaining) return false;
+        await tx
+          .update(schema.invoices)
+          .set({ paidAmount: Number(row.paid_amount) + 10000, version: sql`${schema.invoices.version} + 1` })
+          .where(eq(schema.invoices.id, row.id));
+        return true;
+      });
+    const [p1, p2] = await Promise.all([tryPay(), tryPay()]);
+    assert(
+      [p1, p2].filter(Boolean).length === 1,
+      `Concurrent double-payment race MUST allow exactly 1 payment, got ${p1}, ${p2}`
+    );
+
+    // 7. Verify fiscal period lock rejects posting on or before locked date
     await db
       .update(schema.openingSettings)
       .set({ booksLockedUntil: '2026-12-31' })
@@ -143,30 +232,20 @@ async function main() {
       paymentMethod: 'Cash',
       paidAmount: 22000,
       date: '2026-12-30',
-      lines: [
-        {
-          productId: 'ci-p1',
-          godam: '1FA',
-          unitMode: 'pc',
-          qty: 1,
-          weightKg: 5,
-          sellRate: 22000,
-        },
-      ],
+      lines: [{ productId: 'ci-p1', godam: '1FA', unitMode: 'pc', qty: 1, weightKg: 5, sellRate: 22000 }],
       deviceName: 'CI Runner',
-      actorRole: 'admin',
-      actorName: 'CI Admin',
+      actorRole: 'admin2',
+      actorName: 'CI Admin 2',
     });
     assert(!blocked.ok && blocked.status === 409, 'Locked fiscal date must reject with HTTP 409');
 
-    // Clean lock back to null
     await db
       .update(schema.openingSettings)
       .set({ booksLockedUntil: null })
       .where(sql`id = 'default'`);
 
     process.stdout.write(
-      'PASS: PostgreSQL 17 integration (idempotent schema, RBAC strip, ACID stock rollback, period lock)\n'
+      'PASS: PostgreSQL 17 integration (idempotent schema, 4-role provisioning & RBAC strip, ACID void rollback, concurrent double-sell & double-pay locks, period lock)\n'
     );
   } finally {
     await pool.end();

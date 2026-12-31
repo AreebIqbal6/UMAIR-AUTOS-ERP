@@ -4,7 +4,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { cors } from 'hono/cors';
 import { eq, sql } from 'drizzle-orm';
 import type { z } from 'zod';
-import { ensureErpSchema, isSchemaReady } from '../db/ensureSchema.js';
+import { ensureErpSchema, ensureOperatorAccounts, isSchemaReady } from '../db/ensureSchema.js';
 import { type ErpDatabase, getDb, isDatabaseConfigured } from '../db/index.js';
 import { getAuth } from '../db/auth.js';
 import {
@@ -28,6 +28,7 @@ import {
   warehouses,
 } from '../db/schema.js';
 import { computeCashDrawerSummary, computeCustomerBalance } from '../engine/ledger.js';
+import { formatLockedPeriodError, isDateLocked } from '../engine/doubleEntry.js';
 import { generateSmartSku, getBrandInitialCode } from '../data/inventoryCatalog.js';
 import {
   BankAccountSchema,
@@ -187,6 +188,18 @@ export function createErpApp() {
         const started = Date.now();
         try {
           await ensureErpSchema(db);
+          await ensureOperatorAccounts(db).catch((err) => {
+            logStructuredEvent({
+              ts: new Date().toISOString(),
+              level: 'warn',
+              reqId: getRequestId(c),
+              method: 'GET',
+              path: '/api/health',
+              status: 200,
+              durationMs: Date.now() - started,
+              error: `Account ensure skipped: ${err instanceof Error ? err.message : 'unknown'}`,
+            });
+          });
           schemaReady = isSchemaReady();
           dbLatencyMs = Date.now() - started;
         } catch (err) {
@@ -228,6 +241,11 @@ export function createErpApp() {
   // Better Auth handler (tightened login rate limit: 15 req / 60s)
   app.use('/auth/*', rateLimit(15, 60_000));
   app.all('/auth/*', async (c) => {
+    const db = getDb();
+    if (db) {
+      await ensureErpSchema(db).catch(() => {});
+      await ensureOperatorAccounts(db).catch(() => {});
+    }
     const auth = getAuth();
     if (!auth) {
       return c.json(
@@ -267,7 +285,7 @@ export function createErpApp() {
     return c.json({ ok: true, data: snapshot });
   });
 
-  erp.post('/invoices', requireRoles('admin', 'accountant', 'counter'), async (c) => {
+  erp.post('/invoices', requireRoles('admin1', 'admin2', 'counter'), async (c) => {
     const parsed = await parseBody(c.req.raw, CreateInvoiceSchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
     const db = c.get('db');
@@ -288,7 +306,7 @@ export function createErpApp() {
     return c.json(result, 201);
   });
 
-  erp.post('/invoices/post', requireRoles('admin', 'accountant', 'counter'), async (c) => {
+  erp.post('/invoices/post', requireRoles('admin1', 'admin2', 'counter'), async (c) => {
     const raw = (await c.req.json().catch(() => null)) as { invoiceId?: string } | null;
     if (!raw?.invoiceId) {
       return c.json({ ok: false, error: 'Invoice ID is required' }, 400);
@@ -304,7 +322,7 @@ export function createErpApp() {
     return c.json(result, 200);
   });
 
-  erp.post('/invoices/void', requireRoles('admin', 'accountant', 'counter'), async (c) => {
+  erp.post('/invoices/void', requireRoles('admin1', 'admin2'), async (c) => {
     const raw = (await c.req.json().catch(() => null)) as { invoiceId?: string; reason?: unknown } | null;
     const parsed = VoidDocumentSchema.safeParse({ reason: raw?.reason });
     if (!raw?.invoiceId || !parsed.success) {
@@ -322,7 +340,7 @@ export function createErpApp() {
     return c.json(result, 200);
   });
 
-  erp.post('/intake', requireRoles('admin'), async (c) => {
+  erp.post('/intake', requireRoles('admin1', 'admin2'), async (c) => {
     const parsed = await parseBody(c.req.raw, StockIntakeSchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
     const db = c.get('db');
@@ -338,7 +356,7 @@ export function createErpApp() {
     return c.json(result, 200);
   });
 
-  erp.post('/transfer', requireRoles('admin', 'accountant', 'counter'), async (c) => {
+  erp.post('/transfer', requireRoles('admin1', 'admin2'), async (c) => {
     const parsed = await parseBody(c.req.raw, TransferStockSchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
     const db = c.get('db');
@@ -354,7 +372,7 @@ export function createErpApp() {
     return c.json(result, 200);
   });
 
-  erp.post('/transfers/void', requireRoles('admin', 'counter'), async (c) => {
+  erp.post('/transfers/void', requireRoles('admin1', 'admin2'), async (c) => {
     const raw = (await c.req.json().catch(() => null)) as { transferId?: string; reason?: unknown } | null;
     const parsed = VoidDocumentSchema.safeParse({ reason: raw?.reason });
     if (!raw?.transferId || !parsed.success) {
@@ -372,7 +390,7 @@ export function createErpApp() {
     return c.json(result, 200);
   });
 
-  erp.post('/payments', requireRoles('admin', 'accountant', 'counter'), async (c) => {
+  erp.post('/payments', requireRoles('admin1', 'admin2', 'accountant', 'counter'), async (c) => {
     const parsed = await parseBody(c.req.raw, PaymentEntrySchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
     const db = c.get('db');
@@ -386,8 +404,36 @@ export function createErpApp() {
     const actor = c.get('actor');
     const idemKey = c.req.header('idempotency-key') || null;
     const baseMethod: 'Cash' | 'Bank' = parsed.data.method === 'Cash' ? 'Cash' : 'Bank';
+    if (actor.role === 'counter' && baseMethod !== 'Cash') {
+      return c.json({ ok: false, error: 'Cashier can record Cash receipts only.' }, 403);
+    }
 
     const result = await db.transaction(async (tx) => {
+      // Lock customer row first so simultaneous Office + Counter payments serialize cleanly
+      await tx.execute(sql`SELECT id FROM customers WHERE id = ${customer.id} FOR UPDATE`);
+
+      if (idemKey) {
+        const dup = await tx
+          .select({ id: ledgerEntries.id })
+          .from(ledgerEntries)
+          .where(eq(ledgerEntries.idempotencyKey, idemKey));
+        if (dup[0]) {
+          return { ok: true as const, id: dup[0].id, deduplicated: true };
+        }
+      }
+
+      const [openRow] = await tx
+        .select({ booksLockedUntil: openingSettings.booksLockedUntil })
+        .from(openingSettings)
+        .where(eq(openingSettings.id, 'default'));
+      if (isDateLocked(parsed.data.date, openRow?.booksLockedUntil)) {
+        return {
+          ok: false as const,
+          status: 409 as const,
+          error: formatLockedPeriodError(openRow!.booksLockedUntil!),
+        };
+      }
+
       if (parsed.data.invoiceId) {
         const invRes = await tx.execute(
           sql`SELECT id, subtotal, paid_amount, status FROM invoices WHERE id = ${parsed.data.invoiceId} FOR UPDATE`
@@ -402,13 +448,16 @@ export function createErpApp() {
         if (parsed.data.amount > remaining) {
           return {
             ok: false as const,
-            status: 400 as const,
+            status: 409 as const,
             error: `Overpayment blocked: Rs ${parsed.data.amount.toLocaleString()} exceeds due Rs ${remaining.toLocaleString()}.`,
           };
         }
         await tx
           .update(invoices)
-          .set({ paidAmount: Number(inv.paid_amount) + parsed.data.amount })
+          .set({
+            paidAmount: Number(inv.paid_amount) + parsed.data.amount,
+            version: sql`${invoices.version} + 1`,
+          })
           .where(eq(invoices.id, inv.id));
       } else if (parsed.data.entryType === 'Payment') {
         const custLedger = await tx
@@ -441,7 +490,7 @@ export function createErpApp() {
         if (parsed.data.amount > bal.netReceivable) {
           return {
             ok: false as const,
-            status: 400 as const,
+            status: 409 as const,
             error: `Overpayment blocked: Rs ${parsed.data.amount.toLocaleString()} exceeds balance due Rs ${bal.netReceivable.toLocaleString()}.`,
           };
         }
@@ -487,18 +536,40 @@ export function createErpApp() {
     return c.json(result, 201);
   });
 
-  erp.post('/expenses', requireRoles('admin', 'accountant'), async (c) => {
+  erp.post('/expenses', requireRoles('admin1', 'admin2', 'accountant', 'counter'), async (c) => {
     const parsed = await parseBody(c.req.raw, ExpenseEntrySchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
     const db = c.get('db');
     const actor = c.get('actor');
     const isCash = parsed.data.method === 'Cash';
+    if (actor.role === 'counter' && !isCash) {
+      return c.json({ ok: false, error: 'Cashier can record Cash expenses only.' }, 403);
+    }
     if (!isCash && !parsed.data.bankAccountId) {
       return c.json({ ok: false, error: 'Select a bank/wallet account for non-cash expenses.' }, 400);
     }
+    const idemKey = c.req.header('idempotency-key') || null;
 
-    const expenseId = await db.transaction(async (tx) => {
+    const result = await db.transaction(async (tx) => {
       await tx.execute(sql`SELECT pg_advisory_xact_lock(7042104)`);
+      if (idemKey) {
+        const dup = await tx
+          .select({ id: expenses.id })
+          .from(expenses)
+          .where(eq(expenses.idempotencyKey, idemKey));
+        if (dup[0]) return { ok: true as const, id: dup[0].id, deduplicated: true };
+      }
+      const [openRow] = await tx
+        .select({ booksLockedUntil: openingSettings.booksLockedUntil })
+        .from(openingSettings)
+        .where(eq(openingSettings.id, 'default'));
+      if (isDateLocked(parsed.data.date, openRow?.booksLockedUntil)) {
+        return {
+          ok: false as const,
+          status: 409 as const,
+          error: formatLockedPeriodError(openRow!.booksLockedUntil!),
+        };
+      }
       const maxRes = await tx.execute(
         sql`SELECT COALESCE(MAX(NULLIF(regexp_replace(id, '[^0-9]', '', 'g'), '')::int), 0) AS max_num FROM expenses WHERE id LIKE 'EXP-%'`
       );
@@ -513,7 +584,7 @@ export function createErpApp() {
         paymentLabel: isCash ? 'Cash' : parsed.data.method === 'Bank' ? 'Bank Transfer' : parsed.data.method,
         bankAccountId: isCash ? null : (parsed.data.bankAccountId ?? null),
         status: 'posted',
-        idempotencyKey: c.req.header('idempotency-key') || null,
+        idempotencyKey: idemKey,
         deviceName: actor.deviceName,
       });
       await emitOwnerAlert(tx, {
@@ -527,13 +598,14 @@ export function createErpApp() {
         refId: id,
         idempotencyKey: `exp:${id}`,
       });
-      return id;
+      return { ok: true as const, id };
     });
 
-    return c.json({ ok: true, id: expenseId }, 201);
+    if (!result.ok) return c.json({ ok: false, error: result.error }, result.status);
+    return c.json(result, 201);
   });
 
-  erp.post('/expenses/void', requireRoles('admin', 'accountant'), async (c) => {
+  erp.post('/expenses/void', requireRoles('admin1', 'admin2', 'accountant'), async (c) => {
     const raw = (await c.req.json().catch(() => null)) as { expenseId?: string; reason?: unknown } | null;
     const parsed = VoidDocumentSchema.safeParse({ reason: raw?.reason });
     if (!raw?.expenseId || !parsed.success) {
@@ -551,7 +623,7 @@ export function createErpApp() {
     return c.json(result, 200);
   });
 
-  erp.post('/shifts', requireRoles('admin', 'accountant', 'counter'), async (c) => {
+  erp.post('/shifts', requireRoles('admin1', 'admin2', 'accountant', 'counter'), async (c) => {
     const parsed = await parseBody(c.req.raw, ShiftClosingSchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
     const db = c.get('db');
@@ -631,7 +703,7 @@ export function createErpApp() {
     return c.json({ ok: true, id: shiftId }, 201);
   });
 
-  erp.post('/opening-stock', requireRoles('admin'), async (c) => {
+  erp.post('/opening-stock', requireRoles('admin1'), async (c) => {
     const parsed = await parseBody(c.req.raw, OpeningStockUpdateSchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
     const db = c.get('db');
@@ -677,7 +749,7 @@ export function createErpApp() {
     return c.json({ ok: true }, 200);
   });
 
-  erp.post('/warehouses', requireRoles('admin'), async (c) => {
+  erp.post('/warehouses', requireRoles('admin1', 'admin2'), async (c) => {
     const parsed = await parseBody(c.req.raw, CreateWarehouseSchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
     const db = c.get('db');
@@ -723,7 +795,7 @@ export function createErpApp() {
     return c.json({ ok: true, id: code }, 201);
   });
 
-  erp.post('/brands', requireRoles('admin'), async (c) => {
+  erp.post('/brands', requireRoles('admin1', 'admin2'), async (c) => {
     const parsed = await parseBody(c.req.raw, CreateBrandSchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
     const db = c.get('db');
@@ -759,7 +831,7 @@ export function createErpApp() {
     return c.json({ ok: true, id, name: parsed.data.name, code }, 201);
   });
 
-  erp.post('/brands/extract-image', requireRoles('admin'), async (c) => {
+  erp.post('/brands/extract-image', requireRoles('admin1', 'admin2'), async (c) => {
     const body = (await c.req.json().catch(() => null)) as {
       imageBase64?: string;
       mimeType?: string;
@@ -830,10 +902,14 @@ export function createErpApp() {
     }
   });
 
-  erp.post('/customers', requireRoles('admin', 'accountant', 'counter'), async (c) => {
+  erp.post('/customers', requireRoles('admin1', 'admin2', 'accountant', 'counter'), async (c) => {
     const parsed = await parseBody(c.req.raw, CreateCustomerSchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
     const db = c.get('db');
+    const actor = c.get('actor');
+    if (actor.role === 'counter' && (parsed.data.openingReceivable ?? 0) > 0) {
+      return c.json({ ok: false, error: 'Only Admin 1 / Admin 2 / Accountant can set opening balances.' }, 403);
+    }
 
     const customerId = parsed.data.id || sanitizeIdempotencyId('c', c.req.header('idempotency-key'));
     await db
@@ -850,7 +926,7 @@ export function createErpApp() {
     return c.json({ ok: true, id: customerId }, 201);
   });
 
-  erp.post('/products', requireRoles('admin'), async (c) => {
+  erp.post('/products', requireRoles('admin1', 'admin2'), async (c) => {
     const parsed = await parseBody(c.req.raw, CreateProductSchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
     const db = c.get('db');
@@ -908,7 +984,7 @@ export function createErpApp() {
     return c.json({ ok: true, id: productId, sku: finalSku }, 201);
   });
 
-  erp.post('/products/update', requireRoles('admin'), async (c) => {
+  erp.post('/products/update', requireRoles('admin1', 'admin2'), async (c) => {
     const raw = (await c.req.json().catch(() => null)) as {
       productId?: string;
       name?: string;
@@ -937,7 +1013,7 @@ export function createErpApp() {
     return c.json({ ok: true, id: raw.productId });
   });
 
-  erp.post('/products/archive', requireRoles('admin'), async (c) => {
+  erp.post('/products/archive', requireRoles('admin1', 'admin2'), async (c) => {
     const raw = (await c.req.json().catch(() => null)) as {
       productId?: string;
       archived?: boolean;
@@ -953,7 +1029,7 @@ export function createErpApp() {
     return c.json({ ok: true, id: raw.productId });
   });
 
-  erp.post('/pricing', requireRoles('admin'), async (c) => {
+  erp.post('/pricing', requireRoles('admin1', 'admin2'), async (c) => {
     const parsed = await parseBody(c.req.raw, BulkUpdatePricingSchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
     const db = c.get('db');
@@ -972,7 +1048,7 @@ export function createErpApp() {
 
   erp.post(
     '/receiving-batches',
-    requireRoles('admin'),
+    requireRoles('admin1', 'admin2'),
     async (c) => {
       const parsed = await parseBody(c.req.raw, CreateReceivingBatchSchema);
       if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
@@ -1085,13 +1161,13 @@ export function createErpApp() {
     return c.json({ ok: true, status: decision }, 200);
   };
 
-  erp.post('/approvals/:id/decide', requireRoles('admin'), async (c) => {
+  erp.post('/approvals/:id/decide', requireRoles('admin1', 'admin2'), async (c) => {
     const parsed = await parseBody(c.req.raw, DecideApprovalSchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
     return handleApprovalDecision(c, c.req.param('id') ?? '', parsed.data.decision);
   });
 
-  erp.post('/approvals/decide', requireRoles('admin'), async (c) => {
+  erp.post('/approvals/decide', requireRoles('admin1', 'admin2'), async (c) => {
     const raw = (await c.req.json().catch(() => null)) as { id?: string; decision?: unknown } | null;
     const parsed = DecideApprovalSchema.safeParse({ decision: raw?.decision });
     if (!raw?.id || !parsed.success) {
@@ -1100,7 +1176,7 @@ export function createErpApp() {
     return handleApprovalDecision(c, raw.id, parsed.data.decision);
   });
 
-  erp.post('/alerts/:id/read', requireRoles('admin'), async (c) => {
+  erp.post('/alerts/:id/read', requireRoles('admin1', 'admin2'), async (c) => {
     const db = c.get('db');
     const alertId = c.req.param('id') ?? '';
     if (!alertId) return c.json({ ok: false, error: 'Missing alert ID' }, 400);
@@ -1108,7 +1184,7 @@ export function createErpApp() {
     return c.json({ ok: true });
   });
 
-  erp.get('/backup/export', requireRoles('admin'), async (c) => {
+  erp.get('/backup/export', requireRoles('admin1'), async (c) => {
     const db = c.get('db');
     const snapshot = await fetchBootstrapSnapshot(db, c.get('actor').role);
     return c.json({
@@ -1119,7 +1195,7 @@ export function createErpApp() {
     });
   });
 
-  erp.post('/ledger-adjustments', requireRoles('admin', 'accountant'), async (c) => {
+  erp.post('/ledger-adjustments', requireRoles('admin1', 'admin2', 'accountant'), async (c) => {
     const parsed = await parseBody(c.req.raw, LedgerAdjustmentSchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
     const db = c.get('db');
@@ -1135,7 +1211,7 @@ export function createErpApp() {
     return c.json(result, 201);
   });
 
-  erp.post('/returns', requireRoles('admin', 'accountant', 'counter'), async (c) => {
+  erp.post('/returns', requireRoles('admin1', 'admin2'), async (c) => {
     const parsed = await parseBody(c.req.raw, ProcessReturnSchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
     const db = c.get('db');
@@ -1160,7 +1236,7 @@ export function createErpApp() {
     return c.json(result, 201);
   });
 
-  erp.get('/devices', requireRoles('admin'), async (c) => {
+  erp.get('/devices', requireRoles('admin1'), async (c) => {
     const db = c.get('db');
     const rows = await db.select().from(deviceTerminals);
     return c.json({
@@ -1228,13 +1304,13 @@ export function createErpApp() {
     return c.json({ ok: true, status: nextStatus });
   };
 
-  erp.post('/devices/:id/decide', requireRoles('admin'), async (c) => {
+  erp.post('/devices/:id/decide', requireRoles('admin1'), async (c) => {
     const parsed = await parseBody(c.req.raw, DecideDeviceSchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
     return handleDeviceDecision(c, c.req.param('id') ?? '', parsed.data.status);
   });
 
-  erp.post('/devices/decide', requireRoles('admin'), async (c) => {
+  erp.post('/devices/decide', requireRoles('admin1'), async (c) => {
     const raw = (await c.req.json().catch(() => null)) as { deviceId?: string; status?: unknown } | null;
     const parsed = DecideDeviceSchema.safeParse({ status: raw?.status });
     if (!raw?.deviceId || !parsed.success) {
@@ -1270,11 +1346,11 @@ export function createErpApp() {
     return c.json({ ok: true, deletedId: deviceId });
   };
 
-  erp.delete('/devices/:id', requireRoles('admin'), async (c) => {
+  erp.delete('/devices/:id', requireRoles('admin1'), async (c) => {
     return handleDeleteDevice(c, c.req.param('id') ?? '');
   });
 
-  erp.post('/devices/delete', requireRoles('admin'), async (c) => {
+  erp.post('/devices/delete', requireRoles('admin1'), async (c) => {
     const raw = (await c.req.json().catch(() => null)) as { deviceId?: string } | null;
     if (!raw?.deviceId) return c.json({ ok: false, error: 'Missing deviceId' }, 400);
     return handleDeleteDevice(c, raw.deviceId);
@@ -1308,10 +1384,10 @@ export function createErpApp() {
     return c.json({ ok: true });
   };
 
-  erp.patch('/permissions', requireRoles('admin'), handlePermissionsUpdate);
-  erp.post('/permissions', requireRoles('admin'), handlePermissionsUpdate);
+  erp.patch('/permissions', requireRoles('admin1'), handlePermissionsUpdate);
+  erp.post('/permissions', requireRoles('admin1'), handlePermissionsUpdate);
 
-  erp.post('/opening-balances', requireRoles('admin'), async (c) => {
+  erp.post('/opening-balances', requireRoles('admin1'), async (c) => {
     const parsed = await parseBody(c.req.raw, OpeningBalanceSchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
     const db = c.get('db');
@@ -1353,7 +1429,7 @@ export function createErpApp() {
     return c.json({ ok: true }, 200);
   });
 
-  erp.post('/suppliers', requireRoles('admin', 'accountant'), async (c) => {
+  erp.post('/suppliers', requireRoles('admin1', 'admin2', 'accountant'), async (c) => {
     const parsed = await parseBody(c.req.raw, CreateSupplierSchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
     const db = c.get('db');
@@ -1405,7 +1481,7 @@ export function createErpApp() {
     return c.json({ ok: true, id: supId }, 201);
   });
 
-  erp.post('/suppliers/update', requireRoles('admin', 'accountant'), async (c) => {
+  erp.post('/suppliers/update', requireRoles('admin1', 'admin2', 'accountant'), async (c) => {
     const parsed = await parseBody(c.req.raw, UpdateSupplierSchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
     const db = c.get('db');
@@ -1421,14 +1497,14 @@ export function createErpApp() {
     return c.json({ ok: true, id: parsed.data.id });
   });
 
-  erp.post('/suppliers/delete', requireRoles('admin', 'accountant'), async (c) => {
+  erp.post('/suppliers/delete', requireRoles('admin1', 'admin2', 'accountant'), async (c) => {
     const raw = (await c.req.json().catch(() => null)) as { id?: string } | null;
     if (!raw?.id) return c.json({ ok: false, error: 'Supplier ID required' }, 400);
     await c.get('db').update(suppliers).set({ deletedAt: new Date() }).where(eq(suppliers.id, raw.id));
     return c.json({ ok: true, id: raw.id });
   });
 
-  erp.post('/settings', requireRoles('admin'), async (c) => {
+  erp.post('/settings', requireRoles('admin1'), async (c) => {
     const parsed = await parseBody(c.req.raw, ShopSettingsSchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
     const db = c.get('db');
@@ -1449,7 +1525,7 @@ export function createErpApp() {
     return c.json({ ok: true });
   });
 
-  erp.post('/bank-accounts', requireRoles('admin'), async (c) => {
+  erp.post('/bank-accounts', requireRoles('admin1'), async (c) => {
     const parsed = await parseBody(c.req.raw, BankAccountSchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
     const db = c.get('db');
@@ -1461,25 +1537,26 @@ export function createErpApp() {
     return c.json({ ok: true, id });
   });
 
-  erp.post('/bank-accounts/delete', requireRoles('admin'), async (c) => {
+  erp.post('/bank-accounts/delete', requireRoles('admin1'), async (c) => {
     const raw = (await c.req.json().catch(() => null)) as { id?: string } | null;
     if (!raw?.id) return c.json({ ok: false, error: 'Account ID required' }, 400);
     await c.get('db').delete(bankAccounts).where(eq(bankAccounts.id, raw.id));
     return c.json({ ok: true });
   });
 
-  erp.get('/audit', requireRoles('admin'), async (c) => {
+  erp.get('/audit', requireRoles('admin1', 'admin2'), async (c) => {
     const rows = await c.get('db').select().from(auditLogs).limit(200);
     return c.json({ ok: true, logs: rows });
   });
 
-  erp.post('/supplier-payments', requireRoles('admin', 'accountant'), async (c) => {
+  erp.post('/supplier-payments', requireRoles('admin1', 'admin2', 'accountant'), async (c) => {
     const parsed = await parseBody(c.req.raw, SupplierPaymentSchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
     const db = c.get('db');
     const actor = c.get('actor');
     const d = parsed.data;
     const baseMethod: 'Cash' | 'Bank' = d.method === 'Cash' ? 'Cash' : 'Bank';
+    const idemKey = c.req.header('idempotency-key') || null;
     const result = await db.transaction(async (tx) => {
       const supRes = await tx.execute(
         sql`SELECT id, vendor_name, total_billed, total_paid FROM suppliers WHERE id = ${d.supplierId} FOR UPDATE`
@@ -1488,15 +1565,33 @@ export function createErpApp() {
         | { id: string; vendor_name: string; total_billed: number; total_paid: number }
         | undefined;
       if (!sup) return { ok: false as const, status: 404 as const, error: 'Supplier not found' };
+      if (idemKey) {
+        const dup = await tx
+          .select({ id: ledgerEntries.id })
+          .from(ledgerEntries)
+          .where(eq(ledgerEntries.idempotencyKey, idemKey));
+        if (dup[0]) return { ok: true as const, id: dup[0].id, deduplicated: true };
+      }
+      const [openRow] = await tx
+        .select({ booksLockedUntil: openingSettings.booksLockedUntil })
+        .from(openingSettings)
+        .where(eq(openingSettings.id, 'default'));
+      if (isDateLocked(d.date, openRow?.booksLockedUntil)) {
+        return {
+          ok: false as const,
+          status: 409 as const,
+          error: formatLockedPeriodError(openRow!.booksLockedUntil!),
+        };
+      }
       const payable = Math.max(0, Number(sup.total_billed) - Number(sup.total_paid));
       if (d.amount > payable) {
         return {
           ok: false as const,
-          status: 400 as const,
+          status: 409 as const,
           error: `Overpayment blocked: Rs ${d.amount.toLocaleString()} exceeds payable Rs ${payable.toLocaleString()}.`,
         };
       }
-      const ledId = sanitizeIdempotencyId('SPY', c.req.header('idempotency-key'));
+      const ledId = sanitizeIdempotencyId('SPY', idemKey ?? undefined);
       await tx
         .update(suppliers)
         .set({ totalPaid: Number(sup.total_paid) + d.amount })
@@ -1515,6 +1610,7 @@ export function createErpApp() {
           debit: d.amount,
           credit: 0,
           note: d.note || `Supplier payment via ${d.method}`,
+          idempotencyKey: idemKey,
           deviceName: actor.deviceName,
         })
         .onConflictDoNothing();
