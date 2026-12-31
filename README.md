@@ -25,18 +25,6 @@
 
 ---
 
-## Shop Profile & Supported Product Catalog
-
-| Field | Official Umair Autos Detail |
-| :--- | :--- |
-| **Business Name** | **UMAIR AUTOS** — Wholesale Radiator Dealer *(Owned by Maxim Thermal)* |
-| **Karachi Address** | Madina Plaza, Shop # G-11, M.A. Jinnah Road, Near Saeed Manzil, Karachi |
-| **Direct Contacts** | **S.M. Waleed:** `0333-3018956` (WhatsApp), `0316-2586848` &middot; **M. Umair:** `0334-3978359` (WhatsApp) |
-| **Email** | `sheikh_umair1993@hotmail.com` |
-| **Brands Covered** | **Alpha**, **Ravi**, **King**, **Allwin**, **Super Tech**, **Fuji**, **Landhi Classic**, **Road**, **Core Max** &amp; **Aluminium Radiators/Cores** |
-
----
-
 ## Core Modules & Operational Highlights
 
 | Screen | What It Handles for Umair Autos |
