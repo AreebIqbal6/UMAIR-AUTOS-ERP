@@ -45,9 +45,19 @@ function normalizeRemoteVersion(raw: unknown): string | null {
   return SEMVER_PATTERN.test(trimmed) ? trimmed : null;
 }
 
+const MIN_REQUIRED_CACHE_KEY = 'umair_autos_min_required_version';
+
 export async function fetchRemoteVersionInfo(baseUrl = ''): Promise<RemoteVersionInfo> {
   let highestLatest = CURRENT_APP_VERSION;
   let highestRequired = CURRENT_APP_VERSION;
+  try {
+    const cached = localStorage.getItem(MIN_REQUIRED_CACHE_KEY);
+    if (cached && compareVersions(cached, highestRequired) > 0) {
+      highestRequired = cached;
+    }
+  } catch {
+    // ignore storage errors
+  }
   let releaseNotes = '';
   let updatedAt = '';
   let downloadUrl: string | undefined;
@@ -89,6 +99,12 @@ export async function fetchRemoteVersionInfo(baseUrl = ''): Promise<RemoteVersio
     }
   } catch {
     // offline or transient failure — never break counter billing
+  }
+
+  try {
+    localStorage.setItem(MIN_REQUIRED_CACHE_KEY, highestRequired);
+  } catch {
+    // ignore storage errors
   }
 
   return {

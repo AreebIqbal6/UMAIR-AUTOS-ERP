@@ -20,6 +20,7 @@ import {
   type UpdateDownloadProgress,
 } from '../utils/updater';
 import { CURRENT_APP_VERSION } from '../utils/versionEnforcer';
+import { getLanPrinterConfig, saveLanPrinterConfig } from '../utils/thermalPrint';
 import { canEditRecords, GodamId, ROLE_LABELS } from '../schemas/erpSchemas';
 import { useErpStore } from '../store/useErpStore';
 import { fetchApiHealth } from '../lib/apiClient';
@@ -78,6 +79,8 @@ export const SetupOpeningView: React.FC<{
   const [pendingUpdate, setPendingUpdate] = useState<AvailableAppUpdate | null>(null);
   const [installingUpdate, setInstallingUpdate] = useState(false);
   const [updateProgress, setUpdateProgress] = useState<UpdateDownloadProgress | null>(null);
+  const [printerIp, setPrinterIp] = useState(() => getLanPrinterConfig().ip);
+  const [printerPort, setPrinterPort] = useState(() => String(getLanPrinterConfig().port));
 
   const handleCheckUpdates = async () => {
     setCheckingUpdate(true);
@@ -639,6 +642,52 @@ export const SetupOpeningView: React.FC<{
               )}
             </div>
           )}
+        </div>
+
+        {/* 80mm LAN Thermal Printer (Desktop App) */}
+        <div className="p-4 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] space-y-2.5">
+          <div>
+            <div className="text-[13px] font-bold text-[var(--text-primary)]">
+              80mm LAN Thermal Printer (Desktop App)
+            </div>
+            <div className="text-[11px] text-[var(--text-muted)]">
+              Private local-network IPv4 only (e.g. 192.168.1.100, port 9100). Used for 1-click direct receipt printing in the Windows app.
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="text"
+              aria-label="Thermal printer IP address"
+              value={printerIp}
+              onChange={(e) => setPrinterIp(e.target.value)}
+              placeholder="192.168.1.100"
+              className="px-3 py-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12px] font-mono w-44"
+            />
+            <input
+              type="number"
+              min={1}
+              max={65535}
+              aria-label="Thermal printer TCP port"
+              value={printerPort}
+              onChange={(e) => setPrinterPort(e.target.value)}
+              placeholder="9100"
+              className="px-3 py-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12px] font-mono w-24 tabular-nums"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                const res = saveLanPrinterConfig({ ip: printerIp, port: Number(printerPort) || 9100 });
+                if (res.ok) {
+                  onShowToast(`Saved LAN printer ${res.config.ip}:${res.config.port}`);
+                } else {
+                  onShowToast(res.error);
+                }
+              }}
+              className="px-3.5 py-1.5 rounded-full bg-[var(--brand-navy)] text-white text-[11.5px] font-semibold cursor-pointer btn-press"
+            >
+              Save Printer
+            </button>
+          </div>
         </div>
 
         {canEdit && (

@@ -1,3 +1,5 @@
+import { saveBlobAsFile } from './saveFile';
+
 const FORMULA_PREFIX_RE = /^[=+\-@\t\r]/;
 
 /**
@@ -33,15 +35,5 @@ export function escapeCsvField(val: unknown): string {
  * so Safari/iOS WebKit does not abort reading the blob mid-click.
  */
 export function triggerBlobDownload(blob: Blob, filename: string): void {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  a.style.display = 'none';
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  window.setTimeout(() => {
-    URL.revokeObjectURL(url);
-  }, 1500);
+  void saveBlobAsFile(blob, filename);
 }

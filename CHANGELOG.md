@@ -1,5 +1,8 @@
 # Changelog — Umair Autos ERP
 
+## [2.0.3] - 2026-12-31
+- Added native Windows Save As dialogs for PDF/Excel/JSON exports, fail-safe 1s OTA reload timeout + cache bypass escape hatch, hardened 80mm LAN thermal printer IPC UI, and accessible inline Void Bill confirmation.
+
 ## [2.0.2] - 2026-12-31
 - Added strict role-prefixed portals (/admin, /counter, /accountant, /login), global RBAC / slash command palette for every module & action, removed role-switch dropdown, and fixed live Neon short-username login.
 

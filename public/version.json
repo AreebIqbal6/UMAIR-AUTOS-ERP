@@ -1,6 +1,6 @@
 {
-  "version": "2.0.2",
-  "minRequiredVersion": "2.0.2",
-  "releaseNotes": "Added strict role-prefixed portals (/admin, /counter, /accountant, /login), global RBAC / slash command palette for every module & action, removed role-switch dropdown, and fixed live Neon short-username login.",
-  "updatedAt": "2026-12-31T07:24:51.943Z"
+  "version": "2.0.3",
+  "minRequiredVersion": "2.0.3",
+  "releaseNotes": "Added native Windows Save As dialogs for PDF/Excel/JSON exports, fail-safe 1s OTA reload timeout + cache bypass escape hatch, hardened 80mm LAN thermal printer IPC UI, and accessible inline Void Bill confirmation.",
+  "updatedAt": "2026-12-31T07:37:08.916Z"
 }

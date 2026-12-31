@@ -111,6 +111,10 @@ export const InvoiceDeskTab: React.FC<InvoiceDeskTabProps> = ({
   const [retIsLeak, setRetIsLeak] = useState(true);
   const [retReason, setRetReason] = useState('');
 
+  // Inline Void Bill confirmation state (replaces native window.prompt)
+  const [voidingInvoiceId, setVoidingInvoiceId] = useState<string | null>(null);
+  const [voidReason, setVoidReason] = useState('');
+
   const todayIso = getKarachiTodayIso();
   const yesterdayIso = addDaysToIso(todayIso, -1);
   const totalFilteredPcs = filteredDeskInvoices.reduce(
@@ -676,6 +680,59 @@ export const InvoiceDeskTab: React.FC<InvoiceDeskTabProps> = ({
               </form>
             )}
 
+            {/* Inline Void Bill Confirmation (replaces native window.prompt) */}
+            {voidingInvoiceId === selectedInvoice.id && onVoidInvoice && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const clean = voidReason.trim();
+                  if (!clean) {
+                    onShowToast('Enter a short reason before voiding this bill.');
+                    return;
+                  }
+                  const res = onVoidInvoice(selectedInvoice.id, clean);
+                  onShowToast(
+                    res.ok ? (res.message ?? 'Invoice voided') : (res.error ?? 'Could not void invoice')
+                  );
+                  if (res.ok) {
+                    setVoidingInvoiceId(null);
+                    setVoidReason('');
+                  }
+                }}
+                className="p-3.5 rounded-2xl bg-[var(--accent-coral-soft)]/50 border border-[var(--accent-coral)]/40 flex flex-wrap items-center gap-2 text-[12px]"
+              >
+                <span className="font-bold text-[var(--accent-coral)]">
+                  Void {selectedInvoice.id}:
+                </span>
+                <input
+                  autoFocus
+                  type="text"
+                  required
+                  value={voidReason}
+                  onChange={(e) => setVoidReason(e.target.value)}
+                  placeholder="Reason (stock & khata will be rolled back)..."
+                  aria-label="Void bill reason"
+                  className="flex-1 min-w-[200px] px-3 py-1.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)]"
+                />
+                <button
+                  type="submit"
+                  className="px-3.5 py-1.5 rounded-full bg-[var(--accent-coral)] text-white font-semibold cursor-pointer btn-press"
+                >
+                  Confirm Void
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setVoidingInvoiceId(null);
+                    setVoidReason('');
+                  }}
+                  className="px-2.5 py-1.5 text-[11px] font-medium text-[var(--text-muted)] cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </form>
+            )}
+
             {/* Bottom Actions */}
             <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-[var(--border-subtle)] no-print">
               <div className="flex flex-wrap items-center gap-2">
@@ -732,12 +789,10 @@ export const InvoiceDeskTab: React.FC<InvoiceDeskTabProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      const reason = window.prompt(
-                        `Reason for voiding ${selectedInvoice.id}? Stock and khata will be rolled back.`
+                      setVoidingInvoiceId((cur) =>
+                        cur === selectedInvoice.id ? null : selectedInvoice.id
                       );
-                      if (!reason || !reason.trim()) return;
-                      const res = onVoidInvoice(selectedInvoice.id, reason.trim());
-                      onShowToast(res.ok ? (res.message ?? 'Invoice voided') : (res.error ?? 'Could not void invoice'));
+                      setVoidReason('');
                     }}
                     className="inline-flex items-center gap-1 px-3 py-2 rounded-full border border-[var(--accent-coral)]/40 text-[11.5px] font-semibold text-[var(--accent-coral)] hover:bg-[var(--accent-coral-soft)] cursor-pointer"
                   >

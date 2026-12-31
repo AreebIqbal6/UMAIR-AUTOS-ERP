@@ -103,6 +103,11 @@ import {
   getSlashCommandsForRole,
   resolveRoleRoute,
 } from '../utils/rbacRoutes';
+import {
+  buildEscPosReceiptLines,
+  isPrivateLanIpv4,
+  saveLanPrinterConfig,
+} from '../utils/thermalPrint';
 import { compareVersions, CURRENT_APP_VERSION, isVersionOutdated } from '../utils/versionEnforcer';
 import { useErpStore } from '../store/useErpStore';
 import { formatPkr, formatRowsLabel, pluralize } from '../utils/format';
@@ -2385,5 +2390,26 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
     expect(findRestrictedSlashMatch('/admin', 'accountant')).not.toBeNull();
     expect(findRestrictedSlashMatch('/receive', 'accountant')).not.toBeNull();
     expect(findRestrictedSlashMatch('/suppliers', 'accountant')).toBeNull();
+  });
+
+  it('validates private LAN printer IPs (SSRF protection) and builds leak-free 80mm receipt lines', () => {
+    expect(isPrivateLanIpv4('192.168.1.100')).toBe(true);
+    expect(isPrivateLanIpv4('127.0.0.1')).toBe(true);
+    expect(isPrivateLanIpv4('10.0.0.5')).toBe(true);
+    expect(isPrivateLanIpv4('172.16.0.10')).toBe(true);
+    expect(isPrivateLanIpv4('8.8.8.8')).toBe(false);
+    expect(isPrivateLanIpv4('169.254.169.254')).toBe(false);
+    expect(saveLanPrinterConfig({ ip: '8.8.8.8', port: 9100 }).ok).toBe(false);
+    expect(saveLanPrinterConfig({ ip: '192.168.1.50', port: 9100 }).ok).toBe(true);
+
+    const sampleInvoice = useErpStore.getState().invoices[0];
+    const shop = useErpStore.getState().shopSettings;
+    const lines = buildEscPosReceiptLines(sampleInvoice, shop);
+    const joined = lines.join('\n');
+    expect(joined).toContain(shop.shopName.toUpperCase());
+    expect(joined).toContain('Total Pieces');
+    expect(joined).toContain('GRAND TOTAL');
+    expect(joined.toLowerCase()).not.toContain('avg cost');
+    expect(joined.toLowerCase()).not.toContain('profit');
   });
 });

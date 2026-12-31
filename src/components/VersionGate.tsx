@@ -3,6 +3,7 @@ import { ArrowsClockwise, DownloadSimple, X } from '@phosphor-icons/react';
 import {
   type AvailableAppUpdate,
   checkForAppUpdate,
+  executeDirectHardReload,
   hasAttemptedAutoReloadFor,
   isTauriDesktop,
   triggerSafeWebHardReload,
@@ -186,6 +187,16 @@ export const VersionGate: React.FC = () => {
             <DownloadSimple size={16} weight="bold" />
             <span>{installing ? phaseLabel : `Install v${update.availableVersion} & Restart`}</span>
           </button>
+
+          {update.mode === 'web' && (
+            <button
+              type="button"
+              onClick={executeDirectHardReload}
+              className="text-[11.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] underline cursor-pointer"
+            >
+              Force Hard Reset &amp; Bypass Cache
+            </button>
+          )}
         </div>
       </div>
     );

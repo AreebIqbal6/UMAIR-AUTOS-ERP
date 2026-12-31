@@ -19,6 +19,8 @@ import { useErpStore } from '../store/useErpStore';
 import { amountToWordsPkr } from '../utils/currency';
 import { saveInvoiceBackupBundle } from '../utils/autoBackup';
 import { isEditableTarget } from '../utils/keyboard';
+import { printInvoiceToLanPrinter } from '../utils/thermalPrint';
+import { isTauriDesktop } from '../utils/updater';
 
 interface ReceiptModalProps {
   invoice: Invoice | null;
@@ -79,8 +81,10 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
   onShowToast,
 }) => {
   const warehouses = useErpStore((s) => s.warehouses);
+  const shopSettings = useErpStore((s) => s.shopSettings);
   const sheetRef = useRef<HTMLDivElement>(null);
   const [downloading, setDownloading] = useState(false);
+  const [lanPrinting, setLanPrinting] = useState(false);
   const [layoutMode, setLayoutMode] = useState<'a4' | 'parchi'>('a4');
 
   const chunks = useMemo(() => {
@@ -254,6 +258,22 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
             <FloppyDisk size={13} />
             <span>SQL Backup</span>
           </button>
+          {isTauriDesktop() && (
+            <button
+              type="button"
+              disabled={lanPrinting}
+              onClick={async () => {
+                setLanPrinting(true);
+                const res = await printInvoiceToLanPrinter(invoice, shopSettings);
+                setLanPrinting(false);
+                onShowToast(res.ok ? res.message : res.error);
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-primary)] text-[11.5px] font-semibold cursor-pointer btn-press disabled:opacity-60"
+            >
+              <Printer size={13} />
+              <span>{lanPrinting ? 'Printing...' : '80mm LAN Print'}</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => window.print()}

@@ -62,16 +62,33 @@ export function markAutoReloadAttemptedFor(version: string): void {
   }
 }
 
+export function executeDirectHardReload(): void {
+  if (typeof window === 'undefined') return;
+  const url = new URL(window.location.href);
+  url.searchParams.set('erp_v', Date.now().toString());
+  window.location.href = url.toString();
+  window.setTimeout(() => {
+    window.location.reload();
+  }, 400);
+}
+
 export async function triggerSafeWebHardReload(targetVersion?: string): Promise<void> {
   if (targetVersion) {
     markAutoReloadAttemptedFor(targetVersion);
   }
+  // 1,000ms fail-safe reload so hung Service Worker / CacheStorage APIs never freeze the screen.
+  const safetyTimer =
+    typeof window !== 'undefined'
+      ? window.setTimeout(() => executeDirectHardReload(), 1000)
+      : undefined;
+
   try {
     if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
       const regs = await navigator.serviceWorker.getRegistrations();
       for (const r of regs) {
         if (r.waiting) r.waiting.postMessage({ type: 'SKIP_WAITING' });
         await r.update().catch(() => {});
+        await r.unregister().catch(() => {});
       }
     }
     if (typeof window !== 'undefined' && 'caches' in window) {
@@ -80,12 +97,9 @@ export async function triggerSafeWebHardReload(targetVersion?: string): Promise<
     }
   } catch {
     // continue reload even if cache cleanup is unavailable
-  }
-
-  if (typeof window !== 'undefined') {
-    const url = new URL(window.location.href);
-    url.searchParams.set('erp_v', Date.now().toString());
-    window.location.href = url.toString();
+  } finally {
+    if (safetyTimer !== undefined) window.clearTimeout(safetyTimer);
+    executeDirectHardReload();
   }
 }
 

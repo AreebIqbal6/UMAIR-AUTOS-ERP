@@ -1,4 +1,5 @@
 import { toPng } from 'html-to-image';
+import { saveBlobAsFile } from './saveFile';
 import { jsPDF } from 'jspdf';
 import type {
   Customer,
@@ -304,14 +305,7 @@ export function buildReceivingBatchPdfBytes(
 export function exportReceivingBatchPdf(batch: ReceivingBatch, warehouseName?: string): void {
   const bytes = buildReceivingBatchPdfBytes(batch, warehouseName);
   const blob = new Blob([bytes.buffer as ArrayBuffer], { type: 'application/pdf' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `Umair-Autos-${batch.id}.pdf`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  void saveBlobAsFile(blob, `Umair-Autos-${batch.id}.pdf`);
 }
 
 /**
@@ -463,14 +457,7 @@ export async function exportProfitReportPdf(input: {
   const logoDataUrl = await loadUmairLogoDataUrl();
   const bytes = buildProfitReportPdfBytes({ ...input, logoDataUrl });
   const blob = new Blob([bytes.buffer as ArrayBuffer], { type: 'application/pdf' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `Umair-Autos-Profit-Report-${new Date().toISOString().slice(0, 10)}.pdf`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  void saveBlobAsFile(blob, `Umair-Autos-Profit-Report-${new Date().toISOString().slice(0, 10)}.pdf`);
 }
 
 /**
@@ -569,14 +556,7 @@ async function shareOrWhatsAppLedgerPdf(opts: {
 
 function downloadPdfBytes(bytes: Uint8Array, fileName: string): void {
   const blob = new Blob([bytes.buffer as ArrayBuffer], { type: 'application/pdf' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = fileName;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  void saveBlobAsFile(blob, fileName);
 }
 
 export async function exportPartyLedgerPdf(input: {
@@ -777,12 +757,5 @@ export async function exportCashFlowPdf(input: {
   const logoDataUrl = await loadUmairLogoDataUrl();
   const bytes = buildCashFlowPdfBytes({ ...input, logoDataUrl });
   const blob = new Blob([bytes.buffer as ArrayBuffer], { type: 'application/pdf' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `Umair-Autos-Cash-Flow-${new Date().toISOString().slice(0, 10)}.pdf`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  void saveBlobAsFile(blob, `Umair-Autos-Cash-Flow-${new Date().toISOString().slice(0, 10)}.pdf`);
 }
