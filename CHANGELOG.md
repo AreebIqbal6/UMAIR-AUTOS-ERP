@@ -31,6 +31,9 @@ All notable releases of **Umair Autos ERP** (Web, PWA, and Windows Desktop Insta
 ## [1.0.0] - 2026-12-01
 - Initial Umair Autos wholesale radiator dealer ERP release covering 7 Karachi warehouses (`1FA`, `1FB`, `BSM`, `GSA–GSC`, `KRG`), weighted average costing, party khata, cash drawer Z-Reports, and offline IndexedDB backup vault.
 
+## [2.2.1] - 2026-12-31
+- Restrict bill/return/expense/transfer voiding and backdating strictly to Admin 1, and unify all 4 role passwords to umair123
+
 ## [2.2.0] - 2026-12-31
 - 4-Role Portal RBAC (/admin1, /admin2, /accountant, /counter) with strict hierarchy, auto-provisioning of counter@umairautos.pk, 15s multi-location live sync with conflict recovery, row-level overpayment and double-sell race locks, and PostgreSQL 17 concurrency CI tests
 

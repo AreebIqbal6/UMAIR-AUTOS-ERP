@@ -74,30 +74,31 @@ async function seedOperatorAccounts(db: ErpDatabase): Promise<number> {
     },
   });
 
+  const defaultPass = process.env.SEED_DEFAULT_PASSWORD ?? 'umair123';
   const accounts = [
     {
       email: PROFILE_CLOUD_EMAILS.admin1,
       name: 'Admin 1 (Owner)',
       role: 'admin1' as const,
-      password: process.env.SEED_ADMIN1_PASSWORD ?? process.env.SEED_ADMIN_PASSWORD ?? 'umair123',
+      password: process.env.SEED_ADMIN1_PASSWORD ?? process.env.SEED_ADMIN_PASSWORD ?? defaultPass,
     },
     {
       email: PROFILE_CLOUD_EMAILS.admin2,
       name: 'Admin 2 (Office)',
       role: 'admin2' as const,
-      password: process.env.SEED_ADMIN2_PASSWORD ?? 'admin2123',
+      password: process.env.SEED_ADMIN2_PASSWORD ?? defaultPass,
     },
     {
       email: PROFILE_CLOUD_EMAILS.accountant,
       name: 'Accountant',
       role: 'accountant' as const,
-      password: process.env.SEED_ACCOUNTANT_PASSWORD ?? 'accounts123',
+      password: process.env.SEED_ACCOUNTANT_PASSWORD ?? defaultPass,
     },
     {
       email: PROFILE_CLOUD_EMAILS.counter,
       name: 'Cashier / Counter',
       role: 'counter' as const,
-      password: process.env.SEED_COUNTER_PASSWORD ?? 'counter123',
+      password: process.env.SEED_COUNTER_PASSWORD ?? defaultPass,
     },
   ];
 

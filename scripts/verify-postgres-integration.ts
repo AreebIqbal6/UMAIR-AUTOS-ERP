@@ -141,10 +141,25 @@ async function main() {
       invoiceId: created.invoiceId,
       reason: 'CI rollback verification',
       deviceName: 'CI Runner',
+      actorRole: 'admin1',
+      actorName: 'CI Admin 1',
+    });
+    assert(voided.ok, 'txVoidInvoice by admin1 should succeed');
+
+    const backdatedByAdmin2 = await txCreateInvoice(db, {
+      customerId: 'ci-c1',
+      paymentMethod: 'Cash',
+      paidAmount: 22000,
+      date: '2026-12-20',
+      lines: [{ productId: 'ci-p1', godam: '1FA', unitMode: 'pc', qty: 1, weightKg: 5, sellRate: 22000 }],
+      deviceName: 'Office PC',
       actorRole: 'admin2',
       actorName: 'CI Admin 2',
     });
-    assert(voided.ok, 'txVoidInvoice by admin2 should succeed');
+    assert(
+      !backdatedByAdmin2.ok && backdatedByAdmin2.status === 400,
+      'Backdated invoice by admin2 MUST be rejected (Admin 1 only)'
+    );
 
     const [stockAfterVoid] = await db
       .select()
@@ -234,8 +249,8 @@ async function main() {
       date: '2026-12-30',
       lines: [{ productId: 'ci-p1', godam: '1FA', unitMode: 'pc', qty: 1, weightKg: 5, sellRate: 22000 }],
       deviceName: 'CI Runner',
-      actorRole: 'admin2',
-      actorName: 'CI Admin 2',
+      actorRole: 'admin1',
+      actorName: 'CI Admin 1',
     });
     assert(!blocked.ok && blocked.status === 409, 'Locked fiscal date must reject with HTTP 409');
 

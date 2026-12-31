@@ -1,6 +1,6 @@
 {
-  "version": "2.2.0",
-  "minRequiredVersion": "2.2.0",
-  "releaseNotes": "4-Role Portal RBAC (/admin1, /admin2, /accountant, /counter) with strict hierarchy, auto-provisioning of counter@umairautos.pk, 15s multi-location live sync with conflict recovery, row-level overpayment and double-sell race locks, and PostgreSQL 17 concurrency CI tests",
-  "updatedAt": "2026-12-31T16:49:39.366Z"
+  "version": "2.2.1",
+  "minRequiredVersion": "2.2.1",
+  "releaseNotes": "Restrict bill/return/expense/transfer voiding and backdating strictly to Admin 1, and unify all 4 role passwords to umair123",
+  "updatedAt": "2026-12-31T16:53:02.224Z"
 }

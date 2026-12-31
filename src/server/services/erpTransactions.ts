@@ -38,7 +38,7 @@ import {
   DocumentStatus,
   GodamId,
   InvoiceLine,
-  isAnyAdmin,
+  isMainAdmin,
   LedgerEntry,
   normalizeOperatorRole,
   OperatorRole,
@@ -465,11 +465,11 @@ export async function txCreateInvoice(
         : input.paymentMethod === 'Cash'
           ? 'Cash'
           : 'Bank';
-    if (!isAnyAdmin(input.actorRole) && input.date !== getKarachiTodayIso()) {
+    if (!isMainAdmin(input.actorRole) && input.date !== getKarachiTodayIso()) {
       return {
         ok: false as const,
         status: 400 as const,
-        error: 'Invoice date is locked to today. Only Admin 1 / Admin 2 can change invoice date.',
+        error: 'Invoice date is locked to today. Only Admin 1 can change invoice date.',
       };
     }
     if ((input.status ?? 'posted') !== 'draft') {

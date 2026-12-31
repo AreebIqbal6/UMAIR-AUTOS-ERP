@@ -322,7 +322,7 @@ export function createErpApp() {
     return c.json(result, 200);
   });
 
-  erp.post('/invoices/void', requireRoles('admin1', 'admin2'), async (c) => {
+  erp.post('/invoices/void', requireRoles('admin1'), async (c) => {
     const raw = (await c.req.json().catch(() => null)) as { invoiceId?: string; reason?: unknown } | null;
     const parsed = VoidDocumentSchema.safeParse({ reason: raw?.reason });
     if (!raw?.invoiceId || !parsed.success) {
@@ -372,7 +372,7 @@ export function createErpApp() {
     return c.json(result, 200);
   });
 
-  erp.post('/transfers/void', requireRoles('admin1', 'admin2'), async (c) => {
+  erp.post('/transfers/void', requireRoles('admin1'), async (c) => {
     const raw = (await c.req.json().catch(() => null)) as { transferId?: string; reason?: unknown } | null;
     const parsed = VoidDocumentSchema.safeParse({ reason: raw?.reason });
     if (!raw?.transferId || !parsed.success) {
@@ -605,7 +605,7 @@ export function createErpApp() {
     return c.json(result, 201);
   });
 
-  erp.post('/expenses/void', requireRoles('admin1', 'admin2', 'accountant'), async (c) => {
+  erp.post('/expenses/void', requireRoles('admin1'), async (c) => {
     const raw = (await c.req.json().catch(() => null)) as { expenseId?: string; reason?: unknown } | null;
     const parsed = VoidDocumentSchema.safeParse({ reason: raw?.reason });
     if (!raw?.expenseId || !parsed.success) {
@@ -1211,7 +1211,7 @@ export function createErpApp() {
     return c.json(result, 201);
   });
 
-  erp.post('/returns', requireRoles('admin1', 'admin2'), async (c) => {
+  erp.post('/returns', requireRoles('admin1'), async (c) => {
     const parsed = await parseBody(c.req.raw, ProcessReturnSchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
     const db = c.get('db');

@@ -131,9 +131,9 @@ const OPS_ADMIN_ONLY_ERR = 'Only Admin 1 or Admin 2 has permission for this acti
 
 const DEFAULT_PROFILE_PASSWORDS: Record<OperatorRole, string> = {
   admin1: 'umair123',
-  admin2: 'admin2123',
-  accountant: 'accounts123',
-  counter: 'counter123',
+  admin2: 'umair123',
+  accountant: 'umair123',
+  counter: 'umair123',
 };
 
 const currentFp = getOrCreateDeviceFingerprint();
@@ -1446,8 +1446,8 @@ export const useErpStore = create<ErpState>()(
         },
 
         voidTransfer: (transferId, reason) => {
-          if (!canTransferStock(get().operatorRole)) {
-            return { ok: false, error: OPS_ADMIN_ONLY_ERR };
+          if (!isMainAdmin(get().operatorRole)) {
+            return { ok: false, error: ADMIN_ONLY_ERR };
           }
           const cleanReason = reason.trim();
           if (cleanReason.length < 3) {
@@ -1500,7 +1500,7 @@ export const useErpStore = create<ErpState>()(
 
         processInvoiceReturn: (raw) => {
           if (!canVoidDocuments(get().operatorRole)) {
-            return { ok: false, error: OPS_ADMIN_ONLY_ERR };
+            return { ok: false, error: ADMIN_ONLY_ERR };
           }
           const parsed = ProcessReturnSchema.safeParse(raw);
           if (!parsed.success) {
@@ -1677,8 +1677,8 @@ export const useErpStore = create<ErpState>()(
             return { ok: false, error: formatLockedPeriodError(state.booksLockedUntil!) };
           }
           const todayIso = getKarachiTodayIso();
-          if (!isAnyAdmin(state.operatorRole) && date !== todayIso) {
-            return { ok: false, error: 'Invoice date is locked to today for non-admin users.' };
+          if (!isMainAdmin(state.operatorRole) && date !== todayIso) {
+            return { ok: false, error: 'Invoice date is locked to today. Only Admin 1 can change invoice date.' };
           }
           const customer = state.customers.find((c) => c.id === customerId);
           if (!customer) return { ok: false, error: 'Customer not found' };
@@ -1962,7 +1962,7 @@ export const useErpStore = create<ErpState>()(
           const s = get();
           const inv = s.invoices.find((i) => i.id === invoiceId);
           if (!canVoidDocuments(s.operatorRole)) {
-            return { ok: false, error: 'Only Admin 1 or Admin 2 can void invoices.' };
+            return { ok: false, error: ADMIN_ONLY_ERR };
           }
           if (!inv) return { ok: false, error: 'Bill not found.' };
           if (inv.status === 'void') return { ok: false, error: 'Bill is already voided.' };
@@ -2517,6 +2517,9 @@ export const useErpStore = create<ErpState>()(
             return { ok: false, error: 'Enter a reason before voiding this expense.' };
           }
           const s = get();
+          if (!isMainAdmin(s.operatorRole)) {
+            return { ok: false, error: ADMIN_ONLY_ERR };
+          }
           const target = s.expenses.find((e) => e.id === expenseId);
           if (!target) return { ok: false, error: 'Expense not found.' };
           if (target.status === 'void') return { ok: false, error: 'Already voided.' };

@@ -1,6 +1,7 @@
 import { betterAuth } from 'better-auth';
+import { hashPassword, verifyPassword } from 'better-auth/crypto';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import type { ErpDatabase } from './index.js';
 import * as schema from './schema.js';
 
@@ -526,37 +527,76 @@ export async function ensureOperatorAccounts(db: ErpDatabase): Promise<void> {
         sql`UPDATE "user" SET "role" = 'accountant' WHERE LOWER("email") = 'accountant@umairautos.pk' AND "role" <> 'accountant'`
       );
 
-      const counterEmail = 'counter@umairautos.pk';
-      const existing = await db
-        .select({ id: schema.user.id })
-        .from(schema.user)
-        .where(eq(schema.user.email, counterEmail));
+      const defaultPassword = process.env.SEED_DEFAULT_PASSWORD ?? 'umair123';
+      const targetAccounts = [
+        { email: 'admin1@umairautos.pk', name: 'Admin 1 (Owner)', role: 'admin1' },
+        { email: 'admin2@umairautos.pk', name: 'Admin 2 (Office)', role: 'admin2' },
+        { email: 'accountant@umairautos.pk', name: 'Accountant', role: 'accountant' },
+        { email: 'counter@umairautos.pk', name: 'Cashier / Counter', role: 'counter' },
+      ];
 
-      if (existing.length === 0) {
-        const internalAuth = betterAuth({
-          appName: 'Umair Autos ERP (Karachi)',
-          secret: process.env.BETTER_AUTH_SECRET || 'internal-seed-only-secret-32-chars',
-          database: drizzleAdapter(db, { provider: 'pg', schema }),
-          emailAndPassword: { enabled: true, disableSignUp: false },
-          user: {
-            additionalFields: {
-              role: { type: 'string', required: false, defaultValue: 'counter', input: false },
+      const internalAuth = betterAuth({
+        appName: 'Umair Autos ERP (Karachi)',
+        secret: process.env.BETTER_AUTH_SECRET || 'internal-seed-only-secret-32-chars',
+        database: drizzleAdapter(db, { provider: 'pg', schema }),
+        emailAndPassword: { enabled: true, disableSignUp: false },
+        user: {
+          additionalFields: {
+            role: { type: 'string', required: false, defaultValue: 'counter', input: false },
+          },
+        },
+      });
+
+      const targetHash = await hashPassword(defaultPassword);
+
+      for (const acc of targetAccounts) {
+        let [existingUser] = await db
+          .select({ id: schema.user.id })
+          .from(schema.user)
+          .where(eq(schema.user.email, acc.email));
+
+        if (!existingUser) {
+          await internalAuth.api.signUpEmail({
+            body: {
+              email: acc.email,
+              password: defaultPassword,
+              name: acc.name,
             },
-          },
-        });
-        await internalAuth.api.signUpEmail({
-          body: {
-            email: counterEmail,
-            password: process.env.SEED_COUNTER_PASSWORD ?? 'counter123',
-            name: 'Cashier / Counter',
-          },
-        });
-      }
+          });
+          [existingUser] = await db
+            .select({ id: schema.user.id })
+            .from(schema.user)
+            .where(eq(schema.user.email, acc.email));
+        }
 
-      await db
-        .update(schema.user)
-        .set({ role: 'counter', name: 'Cashier / Counter' })
-        .where(eq(schema.user.email, counterEmail));
+        await db
+          .update(schema.user)
+          .set({ role: acc.role, name: acc.name })
+          .where(eq(schema.user.email, acc.email));
+
+        if (existingUser) {
+          const [cred] = await db
+            .select({ id: schema.account.id, password: schema.account.password })
+            .from(schema.account)
+            .where(
+              and(
+                eq(schema.account.userId, existingUser.id),
+                eq(schema.account.providerId, 'credential')
+              )
+            );
+          if (cred) {
+            const matches = cred.password
+              ? await verifyPassword({ hash: cred.password, password: defaultPassword }).catch(() => false)
+              : false;
+            if (!matches) {
+              await db
+                .update(schema.account)
+                .set({ password: targetHash })
+                .where(eq(schema.account.id, cred.id));
+            }
+          }
+        }
+      }
 
       accountsEnsured = true;
     } catch (err) {

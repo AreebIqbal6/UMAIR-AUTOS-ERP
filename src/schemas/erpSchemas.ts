@@ -311,7 +311,7 @@ export function canTransferStock(role: OperatorRole): boolean {
 }
 
 export function canVoidDocuments(role: OperatorRole): boolean {
-  return isAnyAdmin(role);
+  return isMainAdmin(role);
 }
 
 export function canEditRecords(role: OperatorRole): boolean {
