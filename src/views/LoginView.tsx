@@ -121,7 +121,10 @@ export const LoginView: React.FC<LoginViewProps> = ({ isCloudMode, onSuccess }) 
 
   return (
     <div className="min-h-screen flex items-center justify-center p-4 bg-[var(--bg-canvas)] text-[var(--text-primary)]">
-      <div className="w-full max-w-sm cadra-card p-6 sm:p-7 space-y-5">
+      <div
+        className="w-full max-w-sm cadra-card p-6 sm:p-7 space-y-5 shadow-[var(--shadow-dock)]"
+        style={{ borderTop: '4px solid var(--brand-crimson)' }}
+      >
         <div className="text-center space-y-2">
           <img
             src="/brand/umair-autos-logo.png"

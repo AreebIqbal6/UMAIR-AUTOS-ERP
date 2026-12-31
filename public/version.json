@@ -1,6 +1,6 @@
 {
-  "version": "2.0.0",
-  "minRequiredVersion": "2.0.0",
-  "releaseNotes": "Umair Autos ERP v2.0.0: Full role-based Counter/Accountant/Admin rebuild, exact rupee reconciliation, installable Windows desktop app, and signed OTA auto-updates.",
-  "updatedAt": "2026-12-30T18:51:36.966Z"
+  "version": "2.0.1",
+  "minRequiredVersion": "2.0.1",
+  "releaseNotes": "Restored signature Charcoal & Gold UI on top of v2.0.0 accounting fixes, clean login, Tauri desktop app, and signed OTA auto-updates.",
+  "updatedAt": "2026-12-31T06:55:57.837Z"
 }

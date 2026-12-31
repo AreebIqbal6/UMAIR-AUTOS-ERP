@@ -4,7 +4,7 @@ import { GodamId } from '../schemas/erpSchemas';
 import { getBrandInitialCode } from '../data/inventoryCatalog';
 import { matchesProductQuery, pickBestGodam } from '../engine/inventory';
 import { useErpStore } from '../store/useErpStore';
-import { ProductSearchCombobox } from './ProductSearchCombobox';
+import { MainNavId } from './TopNav';
 
 export type ModalType = null | 'search' | 'transfer' | 'brand-codes';
 
@@ -12,7 +12,7 @@ interface AppModalsProps {
   modal: ModalType;
   transferProductId?: string;
   onClose: () => void;
-  onNavigate: (path: string) => void;
+  onNavigate: (nav: MainNavId) => void;
   onQuickInvoice: () => void;
   onOpenInvoice?: (invoiceId: string) => void;
   onOpenPartyLedger?: (partyId: string) => void;
@@ -84,73 +84,73 @@ export const AppModals: React.FC<AppModalsProps> = ({
       },
       {
         id: 'act-approvals',
-        title: 'Approvals & Audit Log',
-        subtitle: 'Review pending requests and chronological activity history',
-        badge: 'Audit',
+        title: 'Admin Approvals Queue',
+        subtitle: 'Review cashier rate changes, discounts, vouchers & transfers',
+        badge: 'Approvals',
         badgeColor: 'text-[var(--accent-blue)]',
         shortcut: 'Alt+2',
         onExecute: () => {
-          onNavigate('/admin/audit');
+          onNavigate('approvals');
           onClose();
         },
       },
       {
         id: 'act-desk',
-        title: 'Recent Bills & Settlements',
-        subtitle: 'Search bills, reprint A4/80mm/58mm receipts, record payments',
+        title: 'Invoice Desk & Khata Aging',
+        subtitle: 'Live receipt preview, settlements & A4 / 80mm thermal bills',
         badge: 'Bills',
         badgeColor: 'text-[var(--brand-crimson)]',
         shortcut: 'Alt+3',
         onExecute: () => {
-          onNavigate('/bills');
+          onNavigate('invoices');
           onClose();
         },
       },
       {
         id: 'act-stock',
-        title: `${warehouses.length} Warehouses & Stock Lookup`,
-        subtitle: 'Universal SKU search (KI-2625) and stock transfers',
+        title: `${warehouses.length} Warehouses & Stock Valuation`,
+        subtitle: 'Universal SKU search (KI-2625), bulk rates & batch receiving',
         badge: 'Stock',
         badgeColor: 'text-[var(--accent-blue)]',
         shortcut: 'Alt+4',
         onExecute: () => {
-          onNavigate('/stock');
+          onNavigate('stock');
           onClose();
         },
       },
       {
         id: 'act-ledgers',
-        title: 'Customer Khata & Aging (AR)',
-        subtitle: 'Aging buckets, party statements and settlements',
-        badge: 'Khata',
+        title: 'Cash Flow, Bank Graph & Party Ledgers',
+        subtitle: 'Graphical cash inflow/outflow, bank balance & customer khata',
+        badge: 'Ledger',
         badgeColor: 'text-[var(--accent-emerald)]',
         shortcut: 'Alt+5',
         onExecute: () => {
-          onNavigate('/accountant/customers');
+          onNavigate('ledgers');
           onClose();
         },
       },
       {
         id: 'act-cash',
-        title: 'Daily Cash Drawer',
-        subtitle: 'Expected cash formula and physical shift count',
+        title: 'Cash Register & Daily Expenses',
+        subtitle: 'Physical drawer cash balance, cash expenses & shift Z-report',
         badge: 'Cash',
         badgeColor: 'text-[var(--accent-emerald)]',
         shortcut: 'Alt+6',
         onExecute: () => {
-          onNavigate('/cash');
+          onNavigate('cash');
           onClose();
         },
       },
       {
         id: 'act-reporting',
-        title: 'Reports & Exports (PDF & Excel)',
-        subtitle: 'Profit Report PDF, Excel workbook & brand rate list',
+        title: 'Profit & Loss Reports (PDF & Excel)',
+        subtitle: 'Download Profit Report PDF, Excel workbook & forecasting',
         badge: 'Reports',
         badgeColor: 'text-[var(--accent-blue)]',
         shortcut: 'Alt+7',
         onExecute: () => {
-          onNavigate('/accountant/reports');
+          onNavigate('reporting');
           onClose();
         },
       },
@@ -168,7 +168,7 @@ export const AppModals: React.FC<AppModalsProps> = ({
             badge: 'Stock',
             badgeColor: 'text-[var(--accent-blue)]',
             onExecute: () => {
-              onNavigate('/stock');
+              onNavigate('stock');
               onClose();
             },
           })
@@ -186,7 +186,7 @@ export const AppModals: React.FC<AppModalsProps> = ({
             badgeColor: 'text-[var(--accent-emerald)]',
             onExecute: () => {
               if (onOpenPartyLedger) onOpenPartyLedger(c.id);
-              else onNavigate('/accountant/customers');
+              else onNavigate('ledgers');
               onClose();
             },
           })
@@ -204,7 +204,7 @@ export const AppModals: React.FC<AppModalsProps> = ({
             badgeColor: 'text-[var(--brand-crimson)]',
             onExecute: () => {
               if (onOpenInvoice) onOpenInvoice(inv.id);
-              else onNavigate('/bills');
+              else onNavigate('invoices');
               onClose();
             },
           })
@@ -384,25 +384,28 @@ export const AppModals: React.FC<AppModalsProps> = ({
             </div>
 
             <div className="space-y-3 text-[12.5px]">
-              <div className="block">
+              <label className="block">
                 <span className="block text-[11.5px] font-medium text-[var(--text-secondary)] mb-1">
                   Product
                 </span>
-                <ProductSearchCombobox
-                  products={products.filter((p) => !p.archivedAt)}
-                  warehouses={warehouses}
-                  brandConfigs={brandConfigs}
+                <select
+                  autoFocus
                   value={productId}
-                  onSelect={(nextProd) => {
-                    setSelectedProdOverride(nextProd.id);
-                    const stocked = pickBestGodam(nextProd, warehouses);
-                    setFromGodamOverride(stocked);
-                    const nextTo =
-                      warehouses.find((w) => w.id !== stocked)?.id || warehouses[0]?.id || 'GSA';
-                    setToGodamOverride(nextTo);
+                  onChange={(e) => {
+                    const nextId = e.target.value;
+                    setSelectedProdOverride(nextId);
+                    const nextProd = products.find((p) => p.id === nextId);
+                    setFromGodamOverride(pickBestGodam(nextProd, warehouses));
                   }}
-                />
-              </div>
+                  className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+                >
+                  {products.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.brand} · {p.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
 
               <div className="grid grid-cols-2 gap-3">
                 <label className="block">

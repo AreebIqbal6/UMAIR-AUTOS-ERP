@@ -1,5 +1,8 @@
 # Changelog — Umair Autos ERP
 
+## [2.0.1] - 2026-12-31
+- Restored signature Charcoal & Gold UI on top of v2.0.0 accounting fixes, clean login, Tauri desktop app, and signed OTA auto-updates.
+
 All notable releases of **Umair Autos ERP** (Web, PWA, and Windows Desktop Installer) are documented here.
 
 ## [2.0.0] - 2026-12-30
