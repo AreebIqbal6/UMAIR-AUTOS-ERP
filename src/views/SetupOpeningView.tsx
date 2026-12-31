@@ -20,7 +20,7 @@ import {
   type UpdateDownloadProgress,
 } from '../utils/updater';
 import { CURRENT_APP_VERSION } from '../utils/versionEnforcer';
-import { canEditRecords, GodamId, OPERATOR_ROLES, OperatorRole, ROLE_LABELS } from '../schemas/erpSchemas';
+import { canEditRecords, GodamId, ROLE_LABELS } from '../schemas/erpSchemas';
 import { useErpStore } from '../store/useErpStore';
 import { fetchApiHealth } from '../lib/apiClient';
 import { DatePickerInput } from '../components/DatePickerInput';
@@ -56,7 +56,6 @@ export const SetupOpeningView: React.FC<{
     deviceName,
     pendingSyncCount,
     lastBackupAt,
-    setOperatorRole,
     setDeviceName,
     refreshSyncCount,
     runSyncFlush,
@@ -239,29 +238,15 @@ export const SetupOpeningView: React.FC<{
             <span>Operator Role &amp; Registered Terminal Name</span>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            <div>
-              <select
-                aria-label="Operator Role"
-                disabled={cloudRoleLocked}
-                value={operatorRole}
-                onChange={(e) => {
-                  const next = e.target.value as OperatorRole;
-                  setOperatorRole(next);
-                  onShowToast(`Active operator role switched to ${ROLE_LABELS[next]}`);
-                }}
-                className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[12.5px] font-medium disabled:opacity-65 disabled:cursor-not-allowed"
-              >
-                {OPERATOR_ROLES.map((r) => (
-                  <option key={r} value={r}>
-                    {ROLE_LABELS[r]}
-                  </option>
-                ))}
-              </select>
-              {cloudRoleLocked && (
-                <div className="text-[10.5px] text-[var(--accent-emerald)] mt-1">
-                  Role locked to verified cloud sign-in session
-                </div>
-              )}
+            <div className="px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[12px]">
+              <div className="font-semibold text-[var(--text-primary)]">
+                Active Session: {ROLE_LABELS[operatorRole]}
+              </div>
+              <div className="text-[10.5px] text-[var(--text-muted)] mt-0.5">
+                {cloudRoleLocked
+                  ? 'Role locked to verified cloud sign-in session. Sign out to switch roles.'
+                  : 'Sign out and sign in at /login to switch roles.'}
+              </div>
             </div>
 
             <div className="flex gap-1.5">

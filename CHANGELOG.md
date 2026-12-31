@@ -1,5 +1,8 @@
 # Changelog — Umair Autos ERP
 
+## [2.0.2] - 2026-12-31
+- Added strict role-prefixed portals (/admin, /counter, /accountant, /login), global RBAC / slash command palette for every module & action, removed role-switch dropdown, and fixed live Neon short-username login.
+
 ## [2.0.1] - 2026-12-31
 - Restored signature Charcoal & Gold UI on top of v2.0.0 accounting fixes, clean login, Tauri desktop app, and signed OTA auto-updates.
 

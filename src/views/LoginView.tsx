@@ -1,7 +1,12 @@
 import React, { useState } from 'react';
 import { Eye, EyeSlash, Lock } from '@phosphor-icons/react';
 import { resolveApiUrl } from '../lib/apiClient';
-import { normalizeOperatorRole, OperatorRole, resolveLoginEmail } from '../schemas/erpSchemas';
+import {
+  LEGACY_CLOUD_EMAIL_FALLBACKS,
+  normalizeOperatorRole,
+  OperatorRole,
+  resolveLoginEmail,
+} from '../schemas/erpSchemas';
 import { useErpStore } from '../store/useErpStore';
 import { getRuntimeLabel } from '../utils/updater';
 import { CURRENT_APP_VERSION } from '../utils/versionEnforcer';
@@ -77,12 +82,21 @@ export const LoginView: React.FC<LoginViewProps> = ({ isCloudMode, onSuccess }) 
 
       if (isCloudMode) {
         const email = resolveLoginEmail(trimmed);
-        const res = await fetch(resolveApiUrl('/api/auth/sign-in/email'), {
+        let res = await fetch(resolveApiUrl('/api/auth/sign-in/email'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           credentials: 'include',
           body: JSON.stringify({ email, password, rememberMe }),
         });
+        const fallbackEmail = LEGACY_CLOUD_EMAIL_FALLBACKS[email];
+        if (res.status === 401 && fallbackEmail) {
+          res = await fetch(resolveApiUrl('/api/auth/sign-in/email'), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'include',
+            body: JSON.stringify({ email: fallbackEmail, password, rememberMe }),
+          });
+        }
         if (!res.ok) {
           const data = (await res.json().catch(() => null)) as { message?: string } | null;
           setError(data?.message || 'Invalid username/email or password.');

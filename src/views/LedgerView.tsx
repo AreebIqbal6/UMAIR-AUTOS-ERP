@@ -39,10 +39,11 @@ import { getKarachiTodayIso } from '../utils/date';
 
 export const LedgerView: React.FC<{
   initialPartyId?: string;
+  initialTab?: 'flow' | 'receivables' | 'payables';
   onOpenQuickModal?: (modal: QuickCreateType) => void;
   onOpenInvoice?: (invoiceId: string) => void;
   onShowToast: (msg: string) => void;
-}> = ({ initialPartyId = 'ALL', onOpenQuickModal, onOpenInvoice, onShowToast }) => {
+}> = ({ initialPartyId = 'ALL', initialTab, onOpenQuickModal, onOpenInvoice, onShowToast }) => {
   const {
     warehouses,
     brandConfigs,
@@ -64,7 +65,7 @@ export const LedgerView: React.FC<{
   } = useErpStore();
 
   const [ledgerTab, setLedgerTab] = useState<'flow' | 'receivables' | 'payables'>(
-    initialPartyId !== 'ALL' ? 'receivables' : 'flow'
+    initialTab ?? (initialPartyId !== 'ALL' ? 'receivables' : 'flow')
   );
   const [selectedPartyId, setSelectedPartyId] = useState<string>(initialPartyId);
   const [selectedSupplierId, setSelectedSupplierId] = useState<string>('ALL');

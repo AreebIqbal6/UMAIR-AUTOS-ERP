@@ -38,7 +38,6 @@ import { ReceivingBatchModal } from '../components/ReceivingBatchModal';
 import { SlidingTabs } from '../components/SlidingTabs';
 import { BulkRateEditorModal } from './inventory/BulkRateEditorModal';
 import { getKarachiTodayIso } from '../utils/date';
-import { isEditableTarget } from '../utils/keyboard';
 
 interface InventoryViewProps {
   initialSubTab?: 'stock' | 'godams' | 'intake' | 'new-sku';
@@ -105,18 +104,11 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && document.activeElement === searchInputRef.current) {
         searchInputRef.current?.blur();
-        return;
-      }
-      if (isEditableTarget(e.target) || e.altKey || e.ctrlKey || e.metaKey) return;
-      if (e.key === '/' && effectiveSubTab === 'stock') {
-        e.preventDefault();
-        e.stopPropagation();
-        window.requestAnimationFrame(() => searchInputRef.current?.focus());
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [effectiveSubTab]);
+  }, []);
   const [brandFilter, setBrandFilter] = useState('All');
   const [categoryFilter, setCategoryFilter] = useState<ProductCategory | 'All'>('All');
   const [sizeFilter, setSizeFilter] = useState('');

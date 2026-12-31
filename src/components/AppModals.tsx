@@ -1,21 +1,39 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { MagnifyingGlass, Tag, X } from '@phosphor-icons/react';
-import { GodamId } from '../schemas/erpSchemas';
+import { Lock, MagnifyingGlass, Tag, X } from '@phosphor-icons/react';
+import { canSeeModule, GodamId, ROLE_LABELS } from '../schemas/erpSchemas';
 import { getBrandInitialCode } from '../data/inventoryCatalog';
 import { matchesProductQuery, pickBestGodam } from '../engine/inventory';
 import { useErpStore } from '../store/useErpStore';
+import {
+  findRestrictedSlashMatch,
+  getSlashCommandsForRole,
+  type InvoiceSubTab,
+  type LedgerSubTab,
+  type StockSubTab,
+} from '../utils/rbacRoutes';
+import { ProductSearchCombobox } from './ProductSearchCombobox';
 import { MainNavId } from './TopNav';
+import { type QuickCreateType } from './QuickCreateModals';
 
 export type ModalType = null | 'search' | 'transfer' | 'brand-codes';
 
 interface AppModalsProps {
   modal: ModalType;
+  initialSearchQuery?: string;
   transferProductId?: string;
   onClose: () => void;
-  onNavigate: (nav: MainNavId) => void;
+  onNavigate: (
+    nav: MainNavId,
+    sub?: { invoiceTab?: InvoiceSubTab; stockTab?: StockSubTab; ledgerTab?: LedgerSubTab }
+  ) => void;
   onQuickInvoice: () => void;
   onOpenInvoice?: (invoiceId: string) => void;
   onOpenPartyLedger?: (partyId: string) => void;
+  onOpenQuickModal?: (quick: QuickCreateType) => void;
+  onOpenTransfer?: () => void;
+  onOpenBrandCodes?: () => void;
+  onToggleTheme?: () => void;
+  onSignOut?: () => void;
   onShowToast: (msg: string) => void;
 }
 
@@ -23,6 +41,7 @@ interface CommandItem {
   id: string;
   title: string;
   subtitle: string;
+  command?: string;
   badge: string;
   badgeColor: string;
   shortcut?: string;
@@ -31,18 +50,33 @@ interface CommandItem {
 
 export const AppModals: React.FC<AppModalsProps> = ({
   modal,
+  initialSearchQuery = '',
   transferProductId,
   onClose,
   onNavigate,
   onQuickInvoice,
   onOpenInvoice,
   onOpenPartyLedger,
+  onOpenQuickModal,
+  onOpenTransfer,
+  onOpenBrandCodes,
+  onToggleTheme,
+  onSignOut,
   onShowToast,
 }) => {
-  const { warehouses, brands, brandConfigs, products, customers, invoices, transferStock } =
-    useErpStore();
+  const {
+    warehouses,
+    brands,
+    brandConfigs,
+    products,
+    customers,
+    invoices,
+    operatorRole,
+    profileVisibility,
+    transferStock,
+  } = useErpStore();
   const [brandCodeFilter, setBrandCodeFilter] = useState('');
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(initialSearchQuery);
   const [activeIdx, setActiveIdx] = useState(0);
   const [selectedProdOverride, setSelectedProdOverride] = useState<string>('');
   const productId = selectedProdOverride || transferProductId || products[0]?.id || '';
@@ -61,168 +95,207 @@ export const AppModals: React.FC<AppModalsProps> = ({
 
   useEffect(() => {
     if (modal !== 'search') return;
-    const t = window.setTimeout(() => searchInputRef.current?.focus(), 15);
+    const t = window.setTimeout(() => {
+      const el = searchInputRef.current;
+      if (el) {
+        el.focus();
+        const len = el.value.length;
+        el.setSelectionRange(len, len);
+      }
+    }, 15);
     return () => window.clearTimeout(t);
   }, [modal]);
 
+  const permittedSlashCommands = useMemo(
+    () => getSlashCommandsForRole(operatorRole, profileVisibility),
+    [operatorRole, profileVisibility]
+  );
+
+  const restrictedMatch = useMemo(
+    () => findRestrictedSlashMatch(query, operatorRole, profileVisibility),
+    [query, operatorRole, profileVisibility]
+  );
+
   const commandResults = useMemo<CommandItem[]>(() => {
-    const qLower = query.trim().toLowerCase();
+    const qRaw = query.trim();
+    const qLower = qRaw.toLowerCase();
+    const isSlashMode = qLower.startsWith('/');
+    const slashFilter = isSlashMode ? qLower.slice(1) : qLower;
     const out: CommandItem[] = [];
 
-    const quickActions: CommandItem[] = [
-      {
-        id: 'act-new-inv',
-        title: 'Create New Invoice (Dual pc/kg)',
-        subtitle: 'Jump straight into Builder — press Ctrl+Enter to post',
-        badge: 'Action',
-        badgeColor: 'text-[var(--brand-crimson)]',
-        shortcut: 'Alt+N',
-        onExecute: () => {
+    const executeSlash = (cmd: (typeof permittedSlashCommands)[number]) => {
+      const act = cmd.action;
+      onClose();
+      if (act.type === 'route') {
+        if (act.nav === 'invoices' && act.invoiceTab === 'builder') {
           onQuickInvoice();
-          onClose();
-        },
-      },
-      {
-        id: 'act-approvals',
-        title: 'Admin Approvals Queue',
-        subtitle: 'Review cashier rate changes, discounts, vouchers & transfers',
-        badge: 'Approvals',
-        badgeColor: 'text-[var(--accent-blue)]',
-        shortcut: 'Alt+2',
-        onExecute: () => {
-          onNavigate('approvals');
-          onClose();
-        },
-      },
-      {
-        id: 'act-desk',
-        title: 'Invoice Desk & Khata Aging',
-        subtitle: 'Live receipt preview, settlements & A4 / 80mm thermal bills',
-        badge: 'Bills',
-        badgeColor: 'text-[var(--brand-crimson)]',
-        shortcut: 'Alt+3',
-        onExecute: () => {
-          onNavigate('invoices');
-          onClose();
-        },
-      },
-      {
-        id: 'act-stock',
-        title: `${warehouses.length} Warehouses & Stock Valuation`,
-        subtitle: 'Universal SKU search (KI-2625), bulk rates & batch receiving',
-        badge: 'Stock',
-        badgeColor: 'text-[var(--accent-blue)]',
-        shortcut: 'Alt+4',
-        onExecute: () => {
-          onNavigate('stock');
-          onClose();
-        },
-      },
-      {
-        id: 'act-ledgers',
-        title: 'Cash Flow, Bank Graph & Party Ledgers',
-        subtitle: 'Graphical cash inflow/outflow, bank balance & customer khata',
-        badge: 'Ledger',
-        badgeColor: 'text-[var(--accent-emerald)]',
-        shortcut: 'Alt+5',
-        onExecute: () => {
-          onNavigate('ledgers');
-          onClose();
-        },
-      },
-      {
-        id: 'act-cash',
-        title: 'Cash Register & Daily Expenses',
-        subtitle: 'Physical drawer cash balance, cash expenses & shift Z-report',
-        badge: 'Cash',
-        badgeColor: 'text-[var(--accent-emerald)]',
-        shortcut: 'Alt+6',
-        onExecute: () => {
+        } else {
+          onNavigate(act.nav, {
+            invoiceTab: act.invoiceTab,
+            stockTab: act.stockTab,
+            ledgerTab: act.ledgerTab,
+          });
+        }
+      } else if (act.type === 'modal') {
+        if (act.modal === 'transfer') onOpenTransfer?.();
+        else onOpenBrandCodes?.();
+      } else if (act.type === 'quick') {
+        if (act.quick === 'expense') {
           onNavigate('cash');
-          onClose();
-        },
-      },
-      {
-        id: 'act-reporting',
-        title: 'Profit & Loss Reports (PDF & Excel)',
-        subtitle: 'Download Profit Report PDF, Excel workbook & forecasting',
-        badge: 'Reports',
-        badgeColor: 'text-[var(--accent-blue)]',
-        shortcut: 'Alt+7',
-        onExecute: () => {
-          onNavigate('reporting');
-          onClose();
-        },
-      },
-    ];
+        } else {
+          const mapped = act.quick === 'godam' ? 'warehouse' : act.quick;
+          onOpenQuickModal?.(mapped);
+        }
+      } else if (act.type === 'theme') {
+        onToggleTheme?.();
+      } else if (act.type === 'logout') {
+        onSignOut?.();
+      }
+    };
 
-    if (qLower) {
-      products
-        .filter((p) => matchesProductQuery(p, query, warehouses, brandConfigs))
-        .slice(0, 8)
-        .forEach((p) =>
-          out.push({
-            id: `prd-${p.id}`,
-            title: `${p.brand} · ${p.name}`,
-            subtitle: `${p.sku} · ${p.category} · Sell Rs ${p.sellPrice.toLocaleString()}`,
-            badge: 'Stock',
-            badgeColor: 'text-[var(--accent-blue)]',
-            onExecute: () => {
-              onNavigate('stock');
-              onClose();
-            },
-          })
-        );
+    const matchingSlash = permittedSlashCommands
+      .map((cmd) => {
+        if (!qLower || qLower === '/') return { cmd, score: 1 };
+        const cmdLower = cmd.command.toLowerCase();
+        const aliasesLower = cmd.aliases.map((a) => a.toLowerCase());
+        const pathLower = (cmd.displayPath ?? '').toLowerCase();
+        const haystack = [
+          cmdLower,
+          ...aliasesLower,
+          cmd.title.toLowerCase(),
+          cmd.subtitle.toLowerCase(),
+          pathLower,
+          cmd.badge.toLowerCase(),
+        ].join(' ');
+        if (cmdLower === qLower) return { cmd, score: 100 };
+        if (aliasesLower.includes(qLower)) return { cmd, score: 90 };
+        if (cmdLower.startsWith(qLower)) return { cmd, score: 80 };
+        if (aliasesLower.some((a) => a.startsWith(qLower))) return { cmd, score: 70 };
+        if (pathLower && pathLower.includes(qLower)) return { cmd, score: 50 };
+        if (
+          haystack.includes(qLower) ||
+          (slashFilter.length > 0 && haystack.includes(slashFilter))
+        ) {
+          return { cmd, score: 10 };
+        }
+        return null;
+      })
+      .filter((x): x is { cmd: (typeof permittedSlashCommands)[number]; score: number } => x !== null)
+      .sort((a, b) => b.score - a.score)
+      .map((x) => x.cmd);
 
-      customers
-        .filter((c) => `${c.name} ${c.city} ${c.phone ?? ''}`.toLowerCase().includes(qLower))
-        .slice(0, 5)
-        .forEach((c) =>
-          out.push({
-            id: `cust-${c.id}`,
-            title: c.name,
-            subtitle: `${c.city}${c.phone ? ` · ${c.phone}` : ''}`,
-            badge: 'Ledger',
-            badgeColor: 'text-[var(--accent-emerald)]',
-            onExecute: () => {
-              if (onOpenPartyLedger) onOpenPartyLedger(c.id);
-              else onNavigate('ledgers');
-              onClose();
-            },
-          })
-        );
-
-      invoices
-        .filter((inv) => `${inv.id} ${inv.customerName} ${inv.date}`.toLowerCase().includes(qLower))
-        .slice(0, 5)
-        .forEach((inv) =>
-          out.push({
-            id: `inv-${inv.id}`,
-            title: `${inv.id} · ${inv.customerName}`,
-            subtitle: `${inv.date} · Rs ${inv.subtotal.toLocaleString()}`,
-            badge: 'Invoice',
-            badgeColor: 'text-[var(--brand-crimson)]',
-            onExecute: () => {
-              if (onOpenInvoice) onOpenInvoice(inv.id);
-              else onNavigate('invoices');
-              onClose();
-            },
-          })
-        );
+    if (isSlashMode) {
+      matchingSlash.forEach((cmd) => {
+        out.push({
+          id: cmd.id,
+          command: cmd.command,
+          title: cmd.title,
+          subtitle: cmd.displayPath ? `${cmd.displayPath} · ${cmd.subtitle}` : cmd.subtitle,
+          badge: cmd.badge,
+          badgeColor: cmd.badgeColor,
+          shortcut: cmd.shortcut,
+          onExecute: () => executeSlash(cmd),
+        });
+      });
+      return out;
     }
 
-    quickActions
-      .filter(
-        (a) =>
-          !qLower ||
-          a.title.toLowerCase().includes(qLower) ||
-          a.subtitle.toLowerCase().includes(qLower) ||
-          a.badge.toLowerCase().includes(qLower)
-      )
-      .forEach((a) => out.push(a));
+    if (qLower) {
+      if (canSeeModule(operatorRole, 'stock', profileVisibility)) {
+        products
+          .filter((p) => matchesProductQuery(p, query, warehouses, brandConfigs))
+          .slice(0, 8)
+          .forEach((p) =>
+            out.push({
+              id: `prd-${p.id}`,
+              title: `${p.brand} · ${p.name}`,
+              subtitle: `${p.sku} · ${p.category} · Sell Rs ${p.sellPrice.toLocaleString()}`,
+              badge: 'Stock',
+              badgeColor: 'text-[var(--accent-blue)]',
+              onExecute: () => {
+                onNavigate('stock', { stockTab: 'stock' });
+                onClose();
+              },
+            })
+          );
+      }
+
+      if (canSeeModule(operatorRole, 'ledgers', profileVisibility)) {
+        customers
+          .filter((c) => `${c.name} ${c.city} ${c.phone ?? ''}`.toLowerCase().includes(qLower))
+          .slice(0, 5)
+          .forEach((c) =>
+            out.push({
+              id: `cust-${c.id}`,
+              title: c.name,
+              subtitle: `${c.city}${c.phone ? ` · ${c.phone}` : ''}`,
+              badge: 'Ledger',
+              badgeColor: 'text-[var(--accent-emerald)]',
+              onExecute: () => {
+                if (onOpenPartyLedger) onOpenPartyLedger(c.id);
+                else onNavigate('ledgers', { ledgerTab: 'receivables' });
+                onClose();
+              },
+            })
+          );
+      }
+
+      if (canSeeModule(operatorRole, 'invoices', profileVisibility)) {
+        invoices
+          .filter((inv) => `${inv.id} ${inv.customerName} ${inv.date}`.toLowerCase().includes(qLower))
+          .slice(0, 5)
+          .forEach((inv) =>
+            out.push({
+              id: `inv-${inv.id}`,
+              title: `${inv.id} · ${inv.customerName}`,
+              subtitle: `${inv.date} · Rs ${inv.subtotal.toLocaleString()}`,
+              badge: 'Invoice',
+              badgeColor: 'text-[var(--brand-crimson)]',
+              onExecute: () => {
+                if (onOpenInvoice) onOpenInvoice(inv.id);
+                else onNavigate('invoices', { invoiceTab: 'desk' });
+                onClose();
+              },
+            })
+          );
+      }
+    }
+
+    matchingSlash.forEach((cmd) => {
+      out.push({
+        id: cmd.id,
+        command: cmd.command,
+        title: cmd.title,
+        subtitle: cmd.displayPath ? `${cmd.displayPath} · ${cmd.subtitle}` : cmd.subtitle,
+        badge: cmd.badge,
+        badgeColor: cmd.badgeColor,
+        shortcut: cmd.shortcut,
+        onExecute: () => executeSlash(cmd),
+      });
+    });
 
     return out;
-  }, [query, products, customers, invoices, warehouses, brandConfigs, onQuickInvoice, onNavigate, onOpenInvoice, onOpenPartyLedger, onClose]);
+  }, [
+    query,
+    permittedSlashCommands,
+    operatorRole,
+    profileVisibility,
+    products,
+    customers,
+    invoices,
+    warehouses,
+    brandConfigs,
+    onQuickInvoice,
+    onNavigate,
+    onOpenInvoice,
+    onOpenPartyLedger,
+    onOpenQuickModal,
+    onOpenTransfer,
+    onOpenBrandCodes,
+    onToggleTheme,
+    onSignOut,
+    onClose,
+  ]);
 
   const clampedIdx =
     commandResults.length === 0 ? 0 : Math.min(activeIdx, commandResults.length - 1);
@@ -244,7 +317,11 @@ export const AppModals: React.FC<AppModalsProps> = ({
           setActiveIdx((i) => (i - 1 + commandResults.length) % commandResults.length);
         } else if (e.key === 'Enter') {
           e.preventDefault();
-          commandResults[clampedIdx]?.onExecute();
+          e.stopPropagation();
+          const chosen = commandResults[clampedIdx];
+          if (chosen) {
+            window.setTimeout(() => chosen.onExecute(), 0);
+          }
         }
       }
     };
@@ -276,9 +353,12 @@ export const AppModals: React.FC<AppModalsProps> = ({
                   setQuery(e.target.value);
                   setActiveIdx(0);
                 }}
-                placeholder="Type Brand, Size, Invoice #, Party, or Action (↑↓ + Enter)..."
+                placeholder="Type / for slash commands (e.g. /bills, /cash, /suppliers) or search..."
                 className="flex-1 bg-transparent text-[13.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] border-none outline-none"
               />
+              <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[10px] font-semibold text-[var(--text-secondary)]">
+                {ROLE_LABELS[operatorRole]}
+              </span>
               <kbd className="hidden sm:inline-block px-1.5 py-0.5 rounded bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[10px] font-mono text-[var(--text-muted)]">
                 Esc
               </kbd>
@@ -291,6 +371,20 @@ export const AppModals: React.FC<AppModalsProps> = ({
                 <X size={16} />
               </button>
             </div>
+
+            {restrictedMatch && (
+              <div
+                role="alert"
+                className="mt-3 px-3.5 py-2.5 rounded-xl bg-[var(--accent-coral-soft)] border border-[var(--accent-coral)]/40 text-[12px] text-[var(--accent-coral)] flex items-center gap-2"
+              >
+                <Lock size={15} weight="bold" className="shrink-0" />
+                <span>
+                  <strong>Access Restricted:</strong> <code>{restrictedMatch.command}</code> (
+                  {restrictedMatch.title}) requires{' '}
+                  {restrictedMatch.roles.map((r) => ROLE_LABELS[r]).join(' or ')} sign-in.
+                </span>
+              </div>
+            )}
 
             <div className="mt-3 space-y-1 max-h-80 overflow-y-auto pr-1">
               {commandResults.map((item, idx) => {
@@ -308,9 +402,22 @@ export const AppModals: React.FC<AppModalsProps> = ({
                     }`}
                   >
                     <div className="min-w-0">
-                      <div className="text-[12.5px] font-semibold truncate">{item.title}</div>
+                      <div className="text-[12.5px] font-semibold truncate flex items-center gap-2">
+                        {item.command && (
+                          <code
+                            className={`text-[11px] font-mono px-1.5 py-0.5 rounded ${
+                              isSelected
+                                ? 'bg-white/15 text-amber-200'
+                                : 'bg-[var(--bg-surface-subtle)] text-[var(--brand-crimson)]'
+                            }`}
+                          >
+                            {item.command}
+                          </code>
+                        )}
+                        <span className="truncate">{item.title}</span>
+                      </div>
                       <div
-                        className={`text-[11px] truncate ${
+                        className={`text-[11px] truncate mt-0.5 ${
                           isSelected ? 'text-slate-300' : 'text-[var(--text-muted)]'
                         }`}
                       >
@@ -341,9 +448,9 @@ export const AppModals: React.FC<AppModalsProps> = ({
                 );
               })}
 
-              {commandResults.length === 0 && (
+              {commandResults.length === 0 && !restrictedMatch && (
                 <div className="py-6 text-center text-[12px] text-[var(--text-muted)]">
-                  No matching SKUs, customers, invoices, or commands.
+                  No matching permitted slash commands, SKUs, parties, or invoices.
                 </div>
               )}
             </div>
@@ -384,28 +491,22 @@ export const AppModals: React.FC<AppModalsProps> = ({
             </div>
 
             <div className="space-y-3 text-[12.5px]">
-              <label className="block">
+              <div className="block">
                 <span className="block text-[11.5px] font-medium text-[var(--text-secondary)] mb-1">
                   Product
                 </span>
-                <select
-                  autoFocus
+                <ProductSearchCombobox
+                  products={products}
+                  warehouses={warehouses}
+                  brandConfigs={brandConfigs}
                   value={productId}
-                  onChange={(e) => {
-                    const nextId = e.target.value;
-                    setSelectedProdOverride(nextId);
-                    const nextProd = products.find((p) => p.id === nextId);
+                  onSelect={(nextProd) => {
+                    setSelectedProdOverride(nextProd.id);
                     setFromGodamOverride(pickBestGodam(nextProd, warehouses));
                   }}
-                  className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
-                >
-                  {products.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.brand} · {p.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                  placeholder="Search SKU, brand or size (e.g. KI-2625, 26*25)..."
+                />
+              </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <label className="block">

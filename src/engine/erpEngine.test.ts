@@ -98,6 +98,11 @@ import {
 import { buildSingleInvoiceExcelBytes } from '../utils/exportExcel';
 import fs from 'node:fs';
 import path from 'node:path';
+import {
+  findRestrictedSlashMatch,
+  getSlashCommandsForRole,
+  resolveRoleRoute,
+} from '../utils/rbacRoutes';
 import { compareVersions, CURRENT_APP_VERSION, isVersionOutdated } from '../utils/versionEnforcer';
 import { useErpStore } from '../store/useErpStore';
 import { formatPkr, formatRowsLabel, pluralize } from '../utils/format';
@@ -2328,5 +2333,57 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
         origin: 'https://evil.example.com',
       }).ok
     ).toBe(false);
+  });
+
+  it('enforces strict role-prefixed URL routing across /admin, /counter, and /accountant', () => {
+    expect(resolveRoleRoute('/admin', 'admin').canonicalPath).toBe('/admin');
+    expect(resolveRoleRoute('/admin/bills/new', 'admin').allowed).toBe(true);
+    expect(resolveRoleRoute('/admin/stock/receive', 'admin').stockTab).toBe('intake');
+    expect(resolveRoleRoute('/admin/ledger/suppliers', 'admin').ledgerTab).toBe('payables');
+    expect(resolveRoleRoute('/admin/approvals', 'admin').nav).toBe('approvals');
+    expect(resolveRoleRoute('/admin/setup', 'admin').nav).toBe('setup');
+
+    // Counter denied from admin, accountant, receive batch, and aging
+    for (const denied of ['/admin', '/admin/setup', '/accountant/ledger', '/counter/stock/receive', '/counter/bills/aging']) {
+      const r = resolveRoleRoute(denied, 'counter');
+      expect(r.allowed).toBe(false);
+      expect(r.canonicalPath).toBe('/counter/bills');
+    }
+    expect(resolveRoleRoute('/counter/cash', 'counter').allowed).toBe(true);
+    expect(resolveRoleRoute('/counter/stock/godowns', 'counter').stockTab).toBe('godams');
+
+    // Accountant denied from admin, counter bill builder, stock, and approvals
+    for (const denied of ['/admin', '/counter/bills/new', '/accountant/stock', '/accountant/approvals']) {
+      const r = resolveRoleRoute(denied, 'accountant');
+      expect(r.allowed).toBe(false);
+      expect(r.canonicalPath).toBe('/accountant/ledger');
+    }
+    expect(resolveRoleRoute('/accountant/ledger/suppliers', 'accountant').ledgerTab).toBe('payables');
+    expect(resolveRoleRoute('/accountant/reports', 'accountant').allowed).toBe(true);
+  });
+
+  it('filters global / slash commands strictly by role and detects restricted attempts', () => {
+    const adminCmds = getSlashCommandsForRole('admin').map((c) => c.command);
+    const counterCmds = getSlashCommandsForRole('counter').map((c) => c.command);
+    const accountantCmds = getSlashCommandsForRole('accountant').map((c) => c.command);
+
+    expect(adminCmds).toContain('/admin');
+    expect(adminCmds).toContain('/receive');
+    expect(adminCmds).toContain('/approvals');
+    expect(adminCmds).toContain('/setup');
+
+    for (const forbidden of ['/admin', '/approvals', '/setup', '/reports', '/ledger', '/receive', '/new-sku', '/add-brand', '/add-godown']) {
+      expect(counterCmds).not.toContain(forbidden);
+    }
+    expect(findRestrictedSlashMatch('/admin', 'counter')).not.toBeNull();
+    expect(findRestrictedSlashMatch('/setup', 'counter')).not.toBeNull();
+    expect(findRestrictedSlashMatch('/cash', 'counter')).toBeNull();
+
+    for (const forbidden of ['/admin', '/approvals', '/setup', '/stock', '/receive', '/transfer']) {
+      expect(accountantCmds).not.toContain(forbidden);
+    }
+    expect(findRestrictedSlashMatch('/admin', 'accountant')).not.toBeNull();
+    expect(findRestrictedSlashMatch('/receive', 'accountant')).not.toBeNull();
+    expect(findRestrictedSlashMatch('/suppliers', 'accountant')).toBeNull();
   });
 });

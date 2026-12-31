@@ -41,6 +41,12 @@ export const PROFILE_CLOUD_EMAILS: Record<OperatorRole, string> = {
   counter: 'counter@umairautos.pk',
 };
 
+/** Legacy seeded emails kept for seamless compatibility with live Neon deployments. */
+export const LEGACY_CLOUD_EMAIL_FALLBACKS: Record<string, string> = {
+  'admin@umairautos.pk': 'admin1@umairautos.pk',
+  'counter@umairautos.pk': 'admin2@umairautos.pk',
+};
+
 export function normalizeOperatorRole(raw: unknown): OperatorRole {
   if (raw === 'admin' || raw === 'admin_1' || raw === 'owner') return 'admin';
   if (raw === 'accountant') return 'accountant';

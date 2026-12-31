@@ -25,6 +25,14 @@ import { AppModals, ModalType } from './components/AppModals';
 import { QuickCreateModals, QuickCreateType } from './components/QuickCreateModals';
 import { LoginView } from './views/LoginView';
 import { isEditableTarget } from './utils/keyboard';
+import {
+  buildRolePath,
+  getDefaultRouteForRole,
+  type InvoiceSubTab,
+  type LedgerSubTab,
+  resolveRoleRoute,
+  type StockSubTab,
+} from './utils/rbacRoutes';
 
 const DashboardView = lazy(() =>
   import('./views/DashboardView').then((m) => ({ default: m.DashboardView }))
@@ -53,23 +61,6 @@ const SetupOpeningView = lazy(() =>
 const NotFoundView = lazy(() =>
   import('./views/NotFoundView').then((m) => ({ default: m.NotFoundView }))
 );
-
-const NAV_PATHS: Record<MainNavId, string> = {
-  dashboard: '/',
-  approvals: '/approvals',
-  invoices: '/invoices',
-  stock: '/stock',
-  ledgers: '/ledgers',
-  cash: '/cash',
-  reporting: '/reporting',
-  setup: '/setup',
-};
-
-function resolveNavFromPath(pathname: string): MainNavId | '404' {
-  const clean = pathname.replace(/\/+$/, '') || '/';
-  const entry = (Object.entries(NAV_PATHS) as [MainNavId, string][]).find(([, p]) => p === clean);
-  return entry ? entry[0] : '404';
-}
 
 export function App() {
   const {
@@ -188,17 +179,16 @@ export function App() {
     }
   });
 
-  const [routeState, setRouteState] = useState<MainNavId | '404'>(() =>
-    resolveNavFromPath(window.location.pathname)
-  );
-  const [stockInitialTab, setStockInitialTab] = useState<'stock' | 'godams' | 'intake' | 'new-sku'>(
-    'stock'
-  );
+  const [pathname, setPathname] = useState<string>(() => window.location.pathname || '/');
+  const [stockInitialTab, setStockInitialTab] = useState<StockSubTab>('stock');
+  const [stockKeyCounter, setStockKeyCounter] = useState(0);
   const [modal, setModal] = useState<ModalType>(null);
+  const [searchSeed, setSearchSeed] = useState('');
   const [quickCreateModal, setQuickCreateModal] = useState<QuickCreateType>(null);
-  const [invoiceInitialTab, setInvoiceInitialTab] = useState<'desk' | 'builder' | 'aging'>('desk');
+  const [invoiceInitialTab, setInvoiceInitialTab] = useState<InvoiceSubTab>('desk');
   const [selectedInvoiceDeepLink, setSelectedInvoiceDeepLink] = useState<string | undefined>(undefined);
   const [invoiceKeyCounter, setInvoiceKeyCounter] = useState(0);
+  const [ledgerInitialTab, setLedgerInitialTab] = useState<LedgerSubTab>('flow');
   const [selectedLedgerPartyId, setSelectedLedgerPartyId] = useState<string>('ALL');
   const [ledgerKeyCounter, setLedgerKeyCounter] = useState(0);
   const [transferProductId, setTransferProductId] = useState<string | undefined>(undefined);
@@ -213,7 +203,23 @@ export function App() {
   }, [theme]);
 
   useEffect(() => {
-    const onPop = () => setRouteState(resolveNavFromPath(window.location.pathname));
+    const onPop = () => {
+      const next = window.location.pathname || '/';
+      setPathname(next);
+      const r = resolveRoleRoute(next, useErpStore.getState().operatorRole, useErpStore.getState().profileVisibility);
+      if (r.invoiceTab) {
+        setInvoiceInitialTab(r.invoiceTab);
+        setInvoiceKeyCounter((c) => c + 1);
+      }
+      if (r.stockTab) {
+        setStockInitialTab(r.stockTab);
+        setStockKeyCounter((c) => c + 1);
+      }
+      if (r.ledgerTab) {
+        setLedgerInitialTab(r.ledgerTab);
+        setLedgerKeyCounter((c) => c + 1);
+      }
+    };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
   }, []);
@@ -256,10 +262,91 @@ export function App() {
     };
   }, [queryClient, refreshSyncCount, runSyncFlush]);
 
+  const isSignedIn = isCloudMode ? Boolean(authSession?.email) : authenticatedLocally;
+  const resolvedRoute = useMemo(
+    () => resolveRoleRoute(pathname, operatorRole, profileVisibility),
+    [pathname, operatorRole, profileVisibility]
+  );
+  const routeState: MainNavId | '404' = resolvedRoute.notFound ? '404' : resolvedRoute.nav;
+
+  const navigate = useCallback(
+    (
+      nav: MainNavId,
+      sub?: { invoiceTab?: InvoiceSubTab; stockTab?: StockSubTab; ledgerTab?: LedgerSubTab }
+    ) => {
+      if (!canSeeModule(operatorRole, nav, profileVisibility)) {
+        toast(`Access restricted: ${ROLE_LABELS[operatorRole]} cannot open that module.`);
+        return;
+      }
+      const targetPath = buildRolePath(operatorRole, nav, sub);
+      const check = resolveRoleRoute(targetPath, operatorRole, profileVisibility);
+      if (!check.allowed) {
+        toast(check.deniedReason || 'Access restricted for your role.');
+        return;
+      }
+      if (sub?.stockTab) {
+        setStockInitialTab(sub.stockTab);
+        setStockKeyCounter((c) => c + 1);
+      }
+      if (sub?.invoiceTab) {
+        setInvoiceInitialTab(sub.invoiceTab);
+        setSelectedInvoiceDeepLink(undefined);
+        setInvoiceKeyCounter((c) => c + 1);
+      }
+      if (sub?.ledgerTab) {
+        setLedgerInitialTab(sub.ledgerTab);
+        setSelectedLedgerPartyId('ALL');
+        setLedgerKeyCounter((c) => c + 1);
+      }
+      setPathname(check.canonicalPath);
+      if (window.location.pathname !== check.canonicalPath) {
+        window.history.pushState({}, '', check.canonicalPath);
+      }
+    },
+    [operatorRole, profileVisibility]
+  );
+
+  // Sync browser address bar strictly with /login or canonical role-prefixed path & notify on denied access
   useEffect(() => {
+    if (healthLoading || (isCloudMode && sessionLoading)) return;
+    if (!isSignedIn) {
+      if (window.location.pathname !== '/login') {
+        window.history.replaceState({}, '', '/login');
+      }
+      return;
+    }
+    if (!resolvedRoute.allowed) {
+      toast(resolvedRoute.deniedReason || 'Access restricted for your role.');
+    }
+    if (window.location.pathname !== resolvedRoute.canonicalPath) {
+      window.history.replaceState({}, '', resolvedRoute.canonicalPath);
+    }
+  }, [healthLoading, isCloudMode, sessionLoading, isSignedIn, resolvedRoute]);
+
+  const handleSignOut = useCallback(async () => {
+    if (isCloudMode) {
+      try {
+        await fetch(resolveApiUrl('/api/auth/sign-out'), {
+          method: 'POST',
+          credentials: 'include',
+        });
+      } catch {
+        // continue local clear
+      }
+      await refetchAuthSession();
+    }
+    signOutLocalProfile();
+    window.history.replaceState({}, '', '/login');
+    setPathname('/login');
+    toast('Signed out cleanly');
+  }, [isCloudMode, refetchAuthSession, signOutLocalProfile]);
+
+  useEffect(() => {
+    if (!isSignedIn) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
+        setSearchSeed('');
         setModal((m) => (m === 'search' ? null : 'search'));
         return;
       }
@@ -278,30 +365,23 @@ export function App() {
         if (navByDigit[e.key]) {
           e.preventDefault();
           const target = navByDigit[e.key];
-          if (target === 'invoices') {
-            setInvoiceInitialTab('desk');
-            setSelectedInvoiceDeepLink(undefined);
-            setInvoiceKeyCounter((c) => c + 1);
-          }
-          setRouteState(target);
-          const p = NAV_PATHS[target];
-          if (window.location.pathname !== p) window.history.pushState({}, '', p);
+          navigate(target, target === 'invoices' ? { invoiceTab: 'desk' } : undefined);
           return;
         }
         const altKey = e.key.toLowerCase();
         if (altKey === 'n') {
           e.preventDefault();
-          setInvoiceInitialTab('builder');
-          setSelectedInvoiceDeepLink(undefined);
-          setInvoiceKeyCounter((c) => c + 1);
-          setRouteState('invoices');
-          if (window.location.pathname !== '/invoices') window.history.pushState({}, '', '/invoices');
+          navigate('invoices', { invoiceTab: 'builder' });
           return;
         }
         if (altKey === 't') {
           e.preventDefault();
-          setTransferProductId(undefined);
-          setModal('transfer');
+          if (canSeeModule(operatorRole, 'stock', profileVisibility)) {
+            setTransferProductId(undefined);
+            setModal('transfer');
+          } else {
+            toast(`Access restricted: ${ROLE_LABELS[operatorRole]} cannot transfer stock.`);
+          }
           return;
         }
       }
@@ -309,29 +389,20 @@ export function App() {
       if (isEditableTarget(e.target) || modal) return;
 
       if (e.key.toLowerCase() === 'b' && !e.altKey && !e.ctrlKey && !e.metaKey) {
-        e.preventDefault();
-        setModal('brand-codes');
-      } else if (e.key === '/' && routeState !== 'stock' && routeState !== 'invoices') {
+        if (canSeeModule(operatorRole, 'stock', profileVisibility)) {
+          e.preventDefault();
+          setModal('brand-codes');
+        }
+      } else if (e.key === '/') {
         e.preventDefault();
         e.stopPropagation();
+        setSearchSeed('/');
         window.setTimeout(() => setModal('search'), 0);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [modal, routeState]);
-
-  const navigate = useCallback(
-    (nav: MainNavId, stockTab: 'stock' | 'godams' | 'intake' | 'new-sku' = 'stock') => {
-      if (nav === 'stock') setStockInitialTab(stockTab);
-      setRouteState(nav);
-      const targetPath = NAV_PATHS[nav];
-      if (window.location.pathname !== targetPath) {
-        window.history.pushState({}, '', targetPath);
-      }
-    },
-    []
-  );
+  }, [isSignedIn, modal, navigate, operatorRole, profileVisibility]);
 
   const showToast = useCallback((msg: string) => {
     toast(msg);
@@ -364,21 +435,15 @@ export function App() {
   );
 
   const openInvoiceBuilder = useCallback(() => {
-    setInvoiceInitialTab('builder');
-    setSelectedInvoiceDeepLink(undefined);
-    setInvoiceKeyCounter((c) => c + 1);
-    navigate('invoices');
+    navigate('invoices', { invoiceTab: 'builder' });
   }, [navigate]);
 
   const openInvoiceAging = useCallback(() => {
-    setInvoiceInitialTab('aging');
-    setSelectedInvoiceDeepLink(undefined);
-    setInvoiceKeyCounter((c) => c + 1);
-    navigate('invoices');
+    navigate('invoices', { invoiceTab: 'aging' });
   }, [navigate]);
 
   const openReceiveBatch = useCallback(() => {
-    navigate('stock', 'intake');
+    navigate('stock', { stockTab: 'intake' });
   }, [navigate]);
 
   const openInvoiceById = useCallback(
@@ -386,24 +451,36 @@ export function App() {
       setInvoiceInitialTab('desk');
       setSelectedInvoiceDeepLink(id);
       setInvoiceKeyCounter((c) => c + 1);
-      navigate('invoices');
+      const targetPath = buildRolePath(operatorRole, 'invoices', { invoiceTab: 'desk' });
+      setPathname(targetPath);
+      if (window.location.pathname !== targetPath) window.history.pushState({}, '', targetPath);
     },
-    [navigate]
+    [operatorRole]
   );
 
   const openPartyLedger = useCallback(
     (partyId: string) => {
+      setLedgerInitialTab('receivables');
       setSelectedLedgerPartyId(partyId);
       setLedgerKeyCounter((c) => c + 1);
-      navigate('ledgers');
+      const targetPath = buildRolePath(operatorRole, 'ledgers', { ledgerTab: 'receivables' });
+      setPathname(targetPath);
+      if (window.location.pathname !== targetPath) window.history.pushState({}, '', targetPath);
     },
-    [navigate]
+    [operatorRole]
   );
 
-  const openTransferModal = useCallback((productId?: string) => {
-    setTransferProductId(productId);
-    setModal('transfer');
-  }, []);
+  const openTransferModal = useCallback(
+    (productId?: string) => {
+      if (!canSeeModule(operatorRole, 'stock', profileVisibility)) {
+        toast(`Access restricted: ${ROLE_LABELS[operatorRole]} cannot transfer stock.`);
+        return;
+      }
+      setTransferProductId(productId);
+      setModal('transfer');
+    },
+    [operatorRole, profileVisibility]
+  );
 
   const activeNav: MainNavId = routeState === '404' ? 'dashboard' : routeState;
 
@@ -423,8 +500,9 @@ export function App() {
   }, [routeState]);
 
   useEffect(() => {
-    const pageTitle =
-      routeState === '404'
+    const pageTitle = !isSignedIn
+      ? 'Sign In — Umair Autos ERP (Karachi)'
+      : routeState === '404'
         ? 'Page Not Found — Umair Autos ERP (Karachi)'
         : `${headerMap[routeState].title} — Umair Autos ERP (Karachi)`;
     document.title = pageTitle;
@@ -432,9 +510,11 @@ export function App() {
     if (descEl) {
       descEl.setAttribute(
         'content',
-        routeState === '404'
-          ? 'Requested module not found in Umair Autos Wholesale Radiator Dealer ERP (Karachi).'
-          : `${headerMap[routeState].title} for Umair Autos — Madina Plaza, M.A. Jinnah Road, Karachi (A Maxim Thermal Enterprise).`
+        !isSignedIn
+          ? 'Sign in to Umair Autos Wholesale Radiator Dealer ERP (Karachi).'
+          : routeState === '404'
+            ? 'Requested module not found in Umair Autos Wholesale Radiator Dealer ERP (Karachi).'
+            : `${headerMap[routeState].title} for Umair Autos — Madina Plaza, M.A. Jinnah Road, Karachi (A Maxim Thermal Enterprise).`
       );
     }
   });
@@ -454,7 +534,6 @@ export function App() {
     ] satisfies { id: MainNavId; label: string; badge?: number }[]
   ).filter((m) => canSeeModule(operatorRole, m.id, profileVisibility));
 
-  const isSignedIn = isCloudMode ? Boolean(authSession?.email) : authenticatedLocally;
   useEffect(() => {
     if (!healthLoading && !(isCloudMode && sessionLoading) && !isSignedIn) {
       document.title = 'Sign In — Umair Autos ERP (Karachi)';
@@ -488,10 +567,17 @@ export function App() {
           isCloudMode={isCloudMode}
           onSuccess={(role) => {
             useErpStore.setState({ operatorRole: role, authenticatedLocally: true });
-            if (window.location.pathname === '/login') {
-              window.history.replaceState({}, '', '/');
-              setRouteState('dashboard');
+            const home = getDefaultRouteForRole(role);
+            if (home.invoiceTab) {
+              setInvoiceInitialTab(home.invoiceTab);
+              setInvoiceKeyCounter((c) => c + 1);
             }
+            if (home.ledgerTab) {
+              setLedgerInitialTab(home.ledgerTab);
+              setLedgerKeyCounter((c) => c + 1);
+            }
+            window.history.replaceState({}, '', home.canonicalPath);
+            setPathname(home.canonicalPath);
             void refetchAuthSession();
             void queryClient.invalidateQueries({ queryKey: ['cloud-bootstrap'] });
             void runSyncFlush();
@@ -597,22 +683,11 @@ export function App() {
         pendingApprovalsCount={pendingApprovalsCount}
         theme={theme}
         onToggleTheme={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
-        onOpenSearch={() => setModal('search')}
-        onSignOut={async () => {
-          if (isCloudMode) {
-            try {
-              await fetch(resolveApiUrl('/api/auth/sign-out'), {
-                method: 'POST',
-                credentials: 'include',
-              });
-            } catch {
-              // continue local clear
-            }
-            await refetchAuthSession();
-          }
-          signOutLocalProfile();
-          toast('Signed out cleanly');
+        onOpenSearch={() => {
+          setSearchSeed('');
+          setModal('search');
         }}
+        onSignOut={() => void handleSignOut()}
         cloudSessionEmail={authSession?.email ?? null}
         cloudRoleLocked={Boolean(authSession?.email)}
       />
@@ -643,10 +718,13 @@ export function App() {
       <FloatingDock
         theme={theme}
         onToggleTheme={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
-        onOpenSearch={() => setModal('search')}
+        onOpenSearch={() => {
+          setSearchSeed('');
+          setModal('search');
+        }}
         onQuickInvoice={openInvoiceBuilder}
         onOpenTransfer={() => openTransferModal()}
-        onOpenGodams={() => navigate('stock', 'godams')}
+        onOpenGodams={() => navigate('stock', { stockTab: 'godams' })}
         onOpenBrandCodes={() => setModal('brand-codes')}
       />
 
@@ -659,7 +737,15 @@ export function App() {
           }
         >
           {routeState === '404' ? (
-            <NotFoundView onGoHome={() => navigate('dashboard')} />
+            <NotFoundView
+              onGoHome={() => {
+                const home = getDefaultRouteForRole(operatorRole);
+                navigate(home.nav, {
+                  invoiceTab: home.invoiceTab,
+                  ledgerTab: home.ledgerTab,
+                });
+              }}
+            />
           ) : (
             <>
               {showLegacyPageHeader && (
@@ -686,7 +772,7 @@ export function App() {
                 <>
               {routeState === 'dashboard' && (
                 <DashboardView
-                  onNavigate={(nav) => navigate(nav, nav === 'stock' ? 'godams' : 'stock')}
+                  onNavigate={(nav) => navigate(nav, nav === 'stock' ? { stockTab: 'godams' } : undefined)}
                   onOpenAging={openInvoiceAging}
                   onOpenInvoice={openInvoiceById}
                   onOpenPartyLedger={openPartyLedger}
@@ -700,15 +786,15 @@ export function App() {
               {routeState === 'invoices' && (
                 <InvoiceView
                   key={invoiceKeyCounter}
-                  initialTab={invoiceInitialTab}
+                  initialTab={resolvedRoute.invoiceTab ?? invoiceInitialTab}
                   initialInvoiceId={selectedInvoiceDeepLink}
                   onShowToast={showToast}
                 />
               )}
               {routeState === 'stock' && (
                 <InventoryView
-                  key={stockInitialTab}
-                  initialSubTab={stockInitialTab}
+                  key={stockKeyCounter}
+                  initialSubTab={resolvedRoute.stockTab ?? stockInitialTab}
                   onOpenTransfer={(pid) => openTransferModal(pid)}
                   onOpenQuickModal={setQuickCreateModal}
                   onShowToast={showToast}
@@ -718,6 +804,7 @@ export function App() {
                 <LedgerView
                   key={ledgerKeyCounter}
                   initialPartyId={selectedLedgerPartyId}
+                  initialTab={resolvedRoute.ledgerTab ?? ledgerInitialTab}
                   onOpenInvoice={openInvoiceById}
                   onOpenQuickModal={setQuickCreateModal}
                   onShowToast={showToast}
@@ -747,17 +834,24 @@ export function App() {
 
       {modal && (
         <AppModals
-          key={modal}
+          key={`${modal}-${searchSeed}`}
           modal={modal}
+          initialSearchQuery={modal === 'search' ? searchSeed : ''}
           transferProductId={transferProductId}
           onClose={() => {
             setTransferProductId(undefined);
+            setSearchSeed('');
             setModal(null);
           }}
-          onNavigate={(nav) => navigate(nav)}
+          onNavigate={(nav, sub) => navigate(nav, sub)}
           onQuickInvoice={openInvoiceBuilder}
           onOpenInvoice={openInvoiceById}
           onOpenPartyLedger={openPartyLedger}
+          onOpenQuickModal={setQuickCreateModal}
+          onOpenTransfer={() => openTransferModal()}
+          onOpenBrandCodes={() => setModal('brand-codes')}
+          onToggleTheme={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
+          onSignOut={() => void handleSignOut()}
           onShowToast={showToast}
         />
       )}

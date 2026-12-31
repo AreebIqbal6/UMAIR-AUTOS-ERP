@@ -205,12 +205,6 @@ export const InvoiceView: React.FC<{
 
       if (activeTab === 'desk') {
         const lower = e.key.toLowerCase();
-        if (e.key === '/') {
-          e.preventDefault();
-          e.stopPropagation();
-          window.requestAnimationFrame(() => deskSearchRef.current?.focus());
-          return;
-        }
         if (lower === 'n') {
           e.preventDefault();
           setActiveTab('builder');
