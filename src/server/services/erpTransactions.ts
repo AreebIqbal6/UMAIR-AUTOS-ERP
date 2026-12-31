@@ -28,6 +28,7 @@ import {
 } from '../../db/schema.js';
 import { generateSmartSku, getBrandInitialCode, INITIAL_WAREHOUSES } from '../../data/inventoryCatalog.js';
 import { computeLineAmounts, computeWeightedAverageCost } from '../../engine/costing.js';
+import { formatLockedPeriodError, isDateLocked } from '../../engine/doubleEntry.js';
 import { getProductMaxSellingPrice } from '../../engine/inventory.js';
 import { computeInvoiceAgingSummary } from '../../engine/analytics.js';
 import {
@@ -254,6 +255,7 @@ export async function fetchBootstrapSnapshot(
     openingBank: 420000,
     openingPayable: 115000,
     startDate: '2026-11-01',
+    booksLockedUntil: null,
   };
 
   const hydratedReceivingBatches = isCounter
@@ -387,6 +389,7 @@ export async function fetchBootstrapSnapshot(
     openingBank: isCounter ? 0 : opening.openingBank,
     openingPayable: isCounter ? 0 : opening.openingPayable,
     startDate: opening.startDate,
+    booksLockedUntil: opening.booksLockedUntil ?? null,
     ownerAlerts: isCounter
       ? []
       : alertRows.map((a) => ({
@@ -467,6 +470,19 @@ export async function txCreateInvoice(
         status: 400 as const,
         error: 'Invoice date is locked to today. Only Owner / Admin can change invoice date.',
       };
+    }
+    if ((input.status ?? 'posted') !== 'draft') {
+      const [openRow] = await tx
+        .select({ booksLockedUntil: openingSettings.booksLockedUntil })
+        .from(openingSettings)
+        .where(eq(openingSettings.id, 'default'));
+      if (isDateLocked(input.date, openRow?.booksLockedUntil)) {
+        return {
+          ok: false as const,
+          status: 409 as const,
+          error: formatLockedPeriodError(openRow!.booksLockedUntil!),
+        };
+      }
     }
     if (input.idempotencyKey) {
       const existing = await tx
@@ -1386,11 +1402,12 @@ export async function txVoidInvoice(
 ) {
   return db.transaction(async (tx) => {
     const invRes = await tx.execute(
-      sql`SELECT id, customer_id, customer_name, is_walking, status, subtotal, paid_amount, payment_method, bank_account_id FROM invoices WHERE id = ${input.invoiceId} FOR UPDATE`
+      sql`SELECT id, date, customer_id, customer_name, is_walking, status, subtotal, paid_amount, payment_method, bank_account_id FROM invoices WHERE id = ${input.invoiceId} FOR UPDATE`
     );
     const inv = invRes.rows[0] as
       | {
           id: string;
+          date: string;
           customer_id: string;
           customer_name: string;
           is_walking: boolean;
@@ -1404,6 +1421,19 @@ export async function txVoidInvoice(
     if (!inv) return { ok: false as const, status: 404 as const, error: 'Invoice not found' };
     if (inv.status === 'void') {
       return { ok: false as const, status: 409 as const, error: 'Invoice is already voided' };
+    }
+    if (inv.status !== 'draft') {
+      const [openRow] = await tx
+        .select({ booksLockedUntil: openingSettings.booksLockedUntil })
+        .from(openingSettings)
+        .where(eq(openingSettings.id, 'default'));
+      if (isDateLocked(inv.date, openRow?.booksLockedUntil)) {
+        return {
+          ok: false as const,
+          status: 409 as const,
+          error: formatLockedPeriodError(openRow!.booksLockedUntil!),
+        };
+      }
     }
 
     if (inv.status === 'posted') {
@@ -1509,6 +1539,17 @@ export async function txVoidExpense(
     if (!existing) return { ok: false as const, status: 404 as const, error: 'Expense not found' };
     if (existing.status === 'void') {
       return { ok: false as const, status: 409 as const, error: 'Expense already voided' };
+    }
+    const [openRow] = await tx
+      .select({ booksLockedUntil: openingSettings.booksLockedUntil })
+      .from(openingSettings)
+      .where(eq(openingSettings.id, 'default'));
+    if (isDateLocked(existing.date, openRow?.booksLockedUntil)) {
+      return {
+        ok: false as const,
+        status: 409 as const,
+        error: formatLockedPeriodError(openRow!.booksLockedUntil!),
+      };
     }
     await tx
       .update(expenses)

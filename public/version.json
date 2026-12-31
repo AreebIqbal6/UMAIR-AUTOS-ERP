@@ -1,6 +1,6 @@
 {
-  "version": "2.0.3",
-  "minRequiredVersion": "2.0.3",
-  "releaseNotes": "Added native Windows Save As dialogs for PDF/Excel/JSON exports, fail-safe 1s OTA reload timeout + cache bypass escape hatch, hardened 80mm LAN thermal printer IPC UI, and accessible inline Void Bill confirmation.",
-  "updatedAt": "2026-12-31T07:37:08.916Z"
+  "version": "2.1.0",
+  "minRequiredVersion": "2.1.0",
+  "releaseNotes": "Self-healing Neon Postgres schema sync, double-entry Trial Balance, fiscal period lock, distributed rate limiting, structured request observability, client diagnostics, React UI and PostgreSQL 17 CI integration tests",
+  "updatedAt": "2026-12-31T08:04:34.617Z"
 }

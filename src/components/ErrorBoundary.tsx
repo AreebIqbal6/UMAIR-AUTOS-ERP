@@ -1,6 +1,7 @@
 import { Component, ErrorInfo, ReactNode } from 'react';
 import { getKarachiTodayIso } from '../utils/date';
 import { triggerBlobDownload } from '../utils/exportSafe';
+import { captureClientError } from '../utils/telemetry';
 
 interface Props {
   children?: ReactNode;
@@ -22,6 +23,7 @@ export class ErrorBoundary extends Component<Props, State> {
   }
 
   public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
+    captureClientError('boundary', error);
     if (import.meta.env.DEV) {
       console.error('Unhandled ERP runtime error:', error, errorInfo);
     }

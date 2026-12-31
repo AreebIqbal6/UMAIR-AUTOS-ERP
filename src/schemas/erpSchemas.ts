@@ -628,6 +628,7 @@ export const OpeningBalanceSchema = z.object({
   openingBank: z.number().nonnegative().max(1000000000),
   openingPayable: z.number().nonnegative().max(1000000000),
   startDate: IsoDateSchema,
+  booksLockedUntil: IsoDateSchema.nullable().optional(),
 });
 
 export interface StockBatch {

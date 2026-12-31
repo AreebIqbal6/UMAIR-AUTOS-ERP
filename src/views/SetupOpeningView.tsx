@@ -21,6 +21,13 @@ import {
 } from '../utils/updater';
 import { CURRENT_APP_VERSION } from '../utils/versionEnforcer';
 import { getLanPrinterConfig, saveLanPrinterConfig } from '../utils/thermalPrint';
+import {
+  buildSanitizedDiagnosticsBundle,
+  getClientTelemetryEvents,
+} from '../utils/telemetry';
+import { saveBlobAsFile } from '../utils/saveFile';
+import { buildDoubleEntryTrialBalance } from '../engine/doubleEntry';
+import { getKarachiTodayIso } from '../utils/date';
 import { canEditRecords, GodamId, ROLE_LABELS } from '../schemas/erpSchemas';
 import { useErpStore } from '../store/useErpStore';
 import { fetchApiHealth } from '../lib/apiClient';
@@ -53,6 +60,7 @@ export const SetupOpeningView: React.FC<{
     openingBank,
     openingPayable,
     startDate,
+    booksLockedUntil,
     operatorRole,
     deviceName,
     pendingSyncCount,
@@ -61,16 +69,43 @@ export const SetupOpeningView: React.FC<{
     refreshSyncCount,
     runSyncFlush,
     updateOpeningBalances,
+    setBooksLockedUntil,
     setOpeningStockForSku,
     restoreFromBackup,
     resetDemoData,
   } = useErpStore();
 
-  const { data: apiHealth } = useQuery({
+  const { data: apiHealth, refetch: refetchHealth, isFetching: checkingHealth } = useQuery({
     queryKey: ['api-health'],
     queryFn: fetchApiHealth,
     staleTime: 30_000,
   });
+
+  const [lockDateInput, setLockDateInput] = useState(booksLockedUntil ?? '');
+  const [diagErrorCount] = useState(() => getClientTelemetryEvents().length);
+  const trialBalance = React.useMemo(
+    () =>
+      buildDoubleEntryTrialBalance({
+        openingCash,
+        openingBank,
+        openingPayable,
+        startDate,
+        products,
+        invoices,
+        ledgerEntries,
+        expenses,
+      }),
+    [
+      openingCash,
+      openingBank,
+      openingPayable,
+      startDate,
+      products,
+      invoices,
+      ledgerEntries,
+      expenses,
+    ]
+  );
 
   const restoreInputRef = useRef<HTMLInputElement>(null);
   const [resetPhrase, setResetPhrase] = useState('');
@@ -234,6 +269,66 @@ export const SetupOpeningView: React.FC<{
         >
           Save Opening Balances
         </button>
+
+        {/* Fiscal Period Lock (Closing Date) */}
+        <div className="pt-4 border-t border-[var(--border-subtle)] space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-[13px] font-bold text-[var(--text-primary)]">
+                Fiscal Period Lock (Closing Date)
+              </div>
+              <div className="text-[11px] text-[var(--text-muted)]">
+                {booksLockedUntil
+                  ? `Books locked through ${booksLockedUntil} — no posting or voiding on or before this date.`
+                  : 'Unlocked — all dates open for Owner / Admin adjustments.'}
+              </div>
+            </div>
+            <span
+              className={`px-2.5 py-0.5 rounded-full text-[10.5px] font-bold ${
+                booksLockedUntil
+                  ? 'bg-[var(--accent-amber)]/20 text-[var(--accent-amber)] border border-[var(--accent-amber)]/40'
+                  : 'bg-[var(--accent-emerald)]/15 text-[var(--accent-emerald)]'
+              }`}
+            >
+              {booksLockedUntil ? `Locked ≤ ${booksLockedUntil}` : 'Open'}
+            </span>
+          </div>
+          {canEdit && (
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="w-44">
+                <DatePickerInput
+                  value={lockDateInput || getKarachiTodayIso()}
+                  onChange={setLockDateInput}
+                  ariaLabel="Fiscal closing lock date"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = lockDateInput || getKarachiTodayIso();
+                  const res = setBooksLockedUntil(target);
+                  onShowToast(res.ok ? res.message : res.error);
+                }}
+                className="px-3.5 py-1.5 rounded-full bg-[var(--brand-navy)] text-white text-[11.5px] font-semibold cursor-pointer btn-press"
+              >
+                Lock Period
+              </button>
+              {booksLockedUntil && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const res = setBooksLockedUntil(null);
+                    if (res.ok) setLockDateInput('');
+                    onShowToast(res.ok ? res.message : res.error);
+                  }}
+                  className="px-3.5 py-1.5 rounded-full border border-[var(--border-subtle)] text-[var(--text-secondary)] text-[11.5px] font-semibold cursor-pointer"
+                >
+                  Unlock Period
+                </button>
+              )}
+            </div>
+          )}
+        </div>
 
         <div className="pt-4 border-t border-[var(--border-subtle)] space-y-3">
           <div className="inline-flex items-center gap-2 text-[14px] font-bold maxim-bar text-[var(--text-primary)]">
@@ -642,6 +737,99 @@ export const SetupOpeningView: React.FC<{
               )}
             </div>
           )}
+        </div>
+
+        {/* System Health & Diagnostics */}
+        <div className="p-4 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-[13px] font-bold text-[var(--text-primary)]">
+                System Health &amp; Diagnostics
+              </div>
+              <div className="text-[11px] text-[var(--text-muted)]">
+                Trial balance, live API schema readiness, and sanitized client error telemetry.
+              </div>
+            </div>
+            <span
+              className={`px-2.5 py-0.5 rounded-full text-[10.5px] font-bold ${
+                trialBalance.isBalanced && diagErrorCount === 0
+                  ? 'bg-[var(--accent-emerald)]/15 text-[var(--accent-emerald)]'
+                  : 'bg-[var(--accent-amber)]/20 text-[var(--accent-amber)]'
+              }`}
+            >
+              {trialBalance.isBalanced ? 'Books BALANCED' : 'Check Books'}
+            </span>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] tabular-nums">
+            <div className="p-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
+              <div className="text-[var(--text-muted)]">API Mode</div>
+              <div className="font-semibold text-[var(--text-primary)]">
+                {apiHealth?.mode ?? 'checking...'}
+              </div>
+            </div>
+            <div className="p-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
+              <div className="text-[var(--text-muted)]">DB Schema</div>
+              <div className="font-semibold text-[var(--text-primary)]">
+                {apiHealth?.schemaReady ? 'Ready' : apiHealth?.ok ? 'Local' : 'Pending'}
+                {apiHealth?.dbLatencyMs !== undefined ? ` · ${apiHealth.dbLatencyMs}ms` : ''}
+              </div>
+            </div>
+            <div className="p-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
+              <div className="text-[var(--text-muted)]">Client Errors</div>
+              <div className="font-semibold text-[var(--text-primary)]">
+                {diagErrorCount} recorded
+              </div>
+            </div>
+            <div className="p-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
+              <div className="text-[var(--text-muted)]">Journals Verified</div>
+              <div className="font-semibold text-[var(--text-primary)]">
+                {trialBalance.journalCount} balanced
+              </div>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={checkingHealth}
+              onClick={() => void refetchHealth()}
+              className="px-3.5 py-1.5 rounded-full bg-[var(--brand-navy)] text-white text-[11.5px] font-semibold cursor-pointer btn-press disabled:opacity-60"
+            >
+              {checkingHealth ? 'Checking...' : 'Check API Health'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const payload = buildSanitizedDiagnosticsBundle({
+                  runtime: getRuntimeLabel(),
+                  apiHealth: apiHealth ?? null,
+                  trialBalance: {
+                    isBalanced: trialBalance.isBalanced,
+                    journalCount: trialBalance.journalCount,
+                    totalDebits: trialBalance.totalDebits,
+                    totalCredits: trialBalance.totalCredits,
+                    imbalance: trialBalance.imbalance,
+                  },
+                  booksLockedUntil,
+                  counts: {
+                    products: products.length,
+                    invoices: invoices.length,
+                    customers: customers.length,
+                    warehouses: warehouses.length,
+                  },
+                });
+                void saveBlobAsFile(
+                  new Blob([payload], { type: 'application/json;charset=utf-8' }),
+                  `Umair-Autos-Diagnostics-${getKarachiTodayIso()}.json`
+                ).then((saved: boolean) => {
+                  if (saved) onShowToast('Saved sanitized diagnostics JSON.');
+                });
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] text-[11.5px] font-semibold cursor-pointer btn-press"
+            >
+              <DownloadSimple size={13} />
+              <span>Export Diagnostics JSON</span>
+            </button>
+          </div>
         </div>
 
         {/* 80mm LAN Thermal Printer (Desktop App) */}

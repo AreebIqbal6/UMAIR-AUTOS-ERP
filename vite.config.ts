@@ -51,15 +51,19 @@ export default defineConfig({
   ],
   build: {
     sourcemap: false,
+    // ExcelJS (export-excel) is dynamically imported only on export click, never in the initial bundle.
+    chunkSizeWarningLimit: 1000,
     rollupOptions: {
       output: {
         manualChunks(id) {
           if (id.includes('node_modules/exceljs')) {
             return 'export-excel';
           }
+          if (id.includes('node_modules/html-to-image')) {
+            return 'export-image';
+          }
           if (
             id.includes('node_modules/jspdf') ||
-            id.includes('node_modules/html-to-image') ||
             id.includes('node_modules/canvg') ||
             id.includes('node_modules/fflate') ||
             id.includes('node_modules/pako') ||

@@ -1,9 +1,10 @@
-import { randomUUID, timingSafeEqual } from 'node:crypto';
-import { type Context, Hono, type Next } from 'hono';
+import { randomUUID } from 'node:crypto';
+import { type Context, Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { cors } from 'hono/cors';
 import { eq, sql } from 'drizzle-orm';
 import type { z } from 'zod';
+import { ensureErpSchema, isSchemaReady } from '../db/ensureSchema.js';
 import { type ErpDatabase, getDb, isDatabaseConfigured } from '../db/index.js';
 import { getAuth } from '../db/auth.js';
 import {
@@ -66,6 +67,20 @@ import {
   requireRoles,
 } from './middleware/deviceContext.js';
 import {
+  createObservabilityMiddleware,
+  getRequestId,
+  logStructuredEvent,
+} from './middleware/observability.js';
+import {
+  getAllowedOrigins,
+  isTrustedRequestOrigin,
+  rateLimit,
+  requireTrustedOrigin,
+  sanitizeIdempotencyId,
+  timingSafeBearerMatch,
+} from './middleware/security.js';
+export { isTrustedRequestOrigin };
+import {
   fetchBootstrapSnapshot,
   logServerAudit,
   txAddStockIntake,
@@ -84,112 +99,10 @@ import {
 type AppVariables = {
   actor: RequestActorContext;
   db: ErpDatabase;
+  reqId: string;
 };
 
 type AppContext = Context<{ Variables: AppVariables }>;
-
-const RATE_BUCKETS = new Map<string, { count: number; resetAt: number }>();
-const STATE_CHANGING_METHODS = new Set(['POST', 'PATCH', 'PUT', 'DELETE']);
-
-const TAURI_ORIGINS = ['http://tauri.localhost', 'tauri://localhost'];
-
-function getAllowedOrigins(): string[] {
-  return [
-    'http://localhost:5173',
-    'http://localhost:4173',
-    'https://umairautoserp.vercel.app',
-    ...TAURI_ORIGINS,
-    ...(process.env.VERCEL_URL ? [`https://${process.env.VERCEL_URL}`] : []),
-  ];
-}
-
-export function isTrustedRequestOrigin(
-  method: string,
-  headers: { origin?: string; referer?: string; secFetchSite?: string }
-): { ok: true } | { ok: false; error: string } {
-  if (!STATE_CHANGING_METHODS.has(method)) return { ok: true };
-  // Desktop Tauri WebView2 sends Sec-Fetch-Site: cross-site from tauri.localhost to the cloud API.
-  if (headers.origin && TAURI_ORIGINS.includes(headers.origin)) {
-    return { ok: true };
-  }
-  if (headers.secFetchSite === 'cross-site') {
-    return { ok: false, error: 'Cross-site request blocked' };
-  }
-  const allowed = getAllowedOrigins();
-  if (headers.origin) {
-    return allowed.includes(headers.origin)
-      ? { ok: true }
-      : { ok: false, error: 'Untrusted request origin' };
-  }
-  if (headers.referer) {
-    try {
-      return allowed.includes(new URL(headers.referer).origin)
-        ? { ok: true }
-        : { ok: false, error: 'Untrusted request referer' };
-    } catch {
-      return { ok: false, error: 'Invalid request referer' };
-    }
-  }
-  return { ok: true };
-}
-
-function requireTrustedOrigin() {
-  return async (c: AppContext, next: Next) => {
-    const check = isTrustedRequestOrigin(c.req.method, {
-      origin: c.req.header('origin'),
-      referer: c.req.header('referer'),
-      secFetchSite: c.req.header('sec-fetch-site'),
-    });
-    if (!check.ok) {
-      return c.json({ ok: false, error: check.error }, 403);
-    }
-    return next();
-  };
-}
-
-function rateLimit(maxRequests: number, windowMs: number) {
-  return async (c: AppContext, next: Next) => {
-    // Prefer Vercel/reverse-proxy trusted rightmost IP headers (avoid spoofable leftmost XFF);
-    // pair with Upstash Redis / Postgres store when scaling across serverless instances.
-    const vercelIp = c.req.header('x-vercel-forwarded-for')?.split(',').pop()?.trim();
-    const realIp = c.req.header('x-real-ip')?.trim();
-    const xffTail = c.req.header('x-forwarded-for')?.split(',').pop()?.trim();
-    const clientIp = vercelIp || realIp || xffTail || 'local';
-    const key = `${c.req.path.startsWith('/api/auth') ? 'auth' : 'erp'}:${clientIp}`;
-    const now = Date.now();
-    const existing = RATE_BUCKETS.get(key);
-    if (!existing || existing.resetAt <= now) {
-      RATE_BUCKETS.set(key, { count: 1, resetAt: now + windowMs });
-      if (RATE_BUCKETS.size > 2000) {
-        for (const [k, v] of RATE_BUCKETS.entries()) {
-          if (v.resetAt <= now) RATE_BUCKETS.delete(k);
-        }
-      }
-      return next();
-    }
-    if (existing.count >= maxRequests) {
-      const retrySec = Math.max(1, Math.ceil((existing.resetAt - now) / 1000));
-      c.header('Retry-After', String(retrySec));
-      return c.json({ ok: false, error: 'Too many requests. Please slow down.' }, 429);
-    }
-    existing.count += 1;
-    return next();
-  };
-}
-
-function timingSafeBearerMatch(authHeader: string | undefined, secret: string | undefined): boolean {
-  if (!authHeader || !secret) return false;
-  const expected = `Bearer ${secret}`;
-  const a = Buffer.from(authHeader, 'utf8');
-  const b = Buffer.from(expected, 'utf8');
-  if (a.length !== b.length) return false;
-  return timingSafeEqual(a, b);
-}
-
-function sanitizeIdempotencyId(prefix: string, rawKey: string | undefined): string {
-  const cleaned = (rawKey ?? '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
-  return cleaned ? `${prefix}-${cleaned}` : `${prefix}-${randomUUID()}`;
-}
 
 async function parseBody<T>(req: Request, schema: z.ZodType<T>) {
   try {
@@ -210,9 +123,21 @@ async function parseBody<T>(req: Request, schema: z.ZodType<T>) {
 export function createErpApp() {
   const app = new Hono<{ Variables: AppVariables }>().basePath('/api');
 
+  app.use('/*', createObservabilityMiddleware());
+
   app.onError((err, c) => {
-    console.error('[ERP API Error]', err instanceof Error ? err.message : 'Unknown error');
-    return c.json({ ok: false, error: 'Internal server error' }, 500);
+    const reqId = getRequestId(c);
+    logStructuredEvent({
+      ts: new Date().toISOString(),
+      level: 'error',
+      reqId,
+      method: c.req.method,
+      path: c.req.path,
+      status: 500,
+      durationMs: 0,
+      error: err instanceof Error ? err.message : 'Unknown error',
+    });
+    return c.json({ ok: false, error: 'Internal server error', requestId: reqId }, 500);
   });
 
   const standardBodyLimit = bodyLimit({
@@ -245,17 +170,55 @@ export function createErpApp() {
         return getAllowedOrigins().includes(origin) ? origin : '';
       },
       allowMethods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
-      allowHeaders: ['Content-Type', 'Authorization', 'X-Device-Name', 'Idempotency-Key'],
+      allowHeaders: ['Content-Type', 'Authorization', 'X-Device-Name', 'Idempotency-Key', 'X-Request-Id'],
+      exposeHeaders: ['X-Request-Id'],
       credentials: true,
     })
   );
 
-  // Health & DB readiness probe
-  app.get('/health', (c) => {
+  // Health & DB readiness probe (triggers idempotent schema self-healing when DB is connected)
+  app.get('/health', async (c) => {
+    const dbConfigured = isDatabaseConfigured();
+    let schemaReady = !dbConfigured;
+    let dbLatencyMs: number | undefined;
+    if (dbConfigured) {
+      const db = getDb();
+      if (db) {
+        const started = Date.now();
+        try {
+          await ensureErpSchema(db);
+          schemaReady = isSchemaReady();
+          dbLatencyMs = Date.now() - started;
+        } catch (err) {
+          logStructuredEvent({
+            ts: new Date().toISOString(),
+            level: 'error',
+            reqId: getRequestId(c),
+            method: 'GET',
+            path: '/api/health',
+            status: 503,
+            durationMs: Date.now() - started,
+            error: err instanceof Error ? err.message : 'Schema check failed',
+          });
+          return c.json(
+            {
+              ok: false,
+              service: 'umair-autos-erp',
+              mode: 'neon-postgres',
+              schemaReady: false,
+              timestamp: new Date().toISOString(),
+            },
+            503
+          );
+        }
+      }
+    }
     return c.json({
       ok: true,
       service: 'umair-autos-erp',
-      mode: isDatabaseConfigured() ? 'neon-postgres' : 'standalone-local',
+      mode: dbConfigured ? 'neon-postgres' : 'standalone-local',
+      schemaReady,
+      ...(dbLatencyMs !== undefined ? { dbLatencyMs } : {}),
       timestamp: new Date().toISOString(),
     });
   });
@@ -1362,6 +1325,7 @@ export function createErpApp() {
           openingBank: d.openingBank,
           openingPayable: d.openingPayable,
           startDate: d.startDate,
+          ...(d.booksLockedUntil !== undefined ? { booksLockedUntil: d.booksLockedUntil } : {}),
         })
         .onConflictDoUpdate({
           target: openingSettings.id,
@@ -1370,6 +1334,7 @@ export function createErpApp() {
             openingBank: d.openingBank,
             openingPayable: d.openingPayable,
             startDate: d.startDate,
+            ...(d.booksLockedUntil !== undefined ? { booksLockedUntil: d.booksLockedUntil } : {}),
           },
         });
       await emitOwnerAlert(tx, {

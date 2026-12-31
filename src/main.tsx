@@ -3,7 +3,10 @@ import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import './index.css';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { initGlobalErrorTelemetry } from './utils/telemetry';
 import App from './App';
+
+initGlobalErrorTelemetry();
 
 // Pre-flight URL & chunk-error recovery ported cleanly without legacy cache pollution
 if (typeof window !== 'undefined') {

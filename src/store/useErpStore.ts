@@ -78,6 +78,7 @@ import {
   INITIAL_WAREHOUSES,
 } from '../data/seedData';
 import { computeLineAmounts, computeWeightedAverageCost } from '../engine/costing';
+import { formatLockedPeriodError, isDateLocked } from '../engine/doubleEntry';
 import {
   checkGodamStockAvailability,
   getProductMaxSellingPrice,
@@ -158,6 +159,7 @@ interface ErpState {
   openingBank: number;
   openingPayable: number;
   startDate: string;
+  booksLockedUntil: string | null;
   operatorRole: OperatorRole;
   operatorName: string;
   deviceName: string;
@@ -406,7 +408,9 @@ interface ErpState {
     openingBank: number;
     openingPayable: number;
     startDate: string;
+    booksLockedUntil?: string | null;
   }) => ActionResult;
+  setBooksLockedUntil: (date: string | null) => ActionResult;
 
   setOpeningStockForSku: (input: {
     productId: string;
@@ -459,6 +463,7 @@ interface ErpState {
       shopSettings?: ShopSettings;
       auditLogs?: AuditLogEntry[];
       ownerAlerts?: OwnerAlert[];
+      booksLockedUntil?: string | null;
     }
   ) => void;
   resetDemoData: () => void;
@@ -523,6 +528,7 @@ export const useErpStore = create<ErpState>()(
         openingBank: 420000,
         openingPayable: 115000,
         startDate: '2026-11-01',
+        booksLockedUntil: null,
         operatorRole: 'counter',
         operatorName: 'Shop Operator',
         deviceName: getRegisteredDeviceName(),
@@ -1652,6 +1658,9 @@ export const useErpStore = create<ErpState>()(
             lines,
           } = parsed.data;
           const state = get();
+          if (status !== 'draft' && isDateLocked(date, state.booksLockedUntil)) {
+            return { ok: false, error: formatLockedPeriodError(state.booksLockedUntil!) };
+          }
           const todayIso = getKarachiTodayIso();
           if (state.operatorRole !== 'admin' && date !== todayIso) {
             return { ok: false, error: 'Invoice date is locked to today for non-admin users.' };
@@ -1939,6 +1948,9 @@ export const useErpStore = create<ErpState>()(
           const inv = s.invoices.find((i) => i.id === invoiceId);
           if (!inv) return { ok: false, error: 'Bill not found.' };
           if (inv.status === 'void') return { ok: false, error: 'Bill is already voided.' };
+          if (inv.status !== 'draft' && isDateLocked(inv.date, s.booksLockedUntil)) {
+            return { ok: false, error: formatLockedPeriodError(s.booksLockedUntil!) };
+          }
 
           if (inv.status === 'draft') {
             set({
@@ -2426,6 +2438,9 @@ export const useErpStore = create<ErpState>()(
           }
           const d = parsed.data;
           const s = get();
+          if (isDateLocked(d.date, s.booksLockedUntil)) {
+            return { ok: false, error: formatLockedPeriodError(s.booksLockedUntil!) };
+          }
           const cash = isCashMethod(d.method);
           const resolvedBankId = !cash
             ? d.bankAccountId || undefined
@@ -2487,6 +2502,9 @@ export const useErpStore = create<ErpState>()(
           const target = s.expenses.find((e) => e.id === expenseId);
           if (!target) return { ok: false, error: 'Expense not found.' };
           if (target.status === 'void') return { ok: false, error: 'Already voided.' };
+          if (isDateLocked(target.date, s.booksLockedUntil)) {
+            return { ok: false, error: formatLockedPeriodError(s.booksLockedUntil!) };
+          }
           set({
             expenses: s.expenses.map((e) =>
               e.id === expenseId
@@ -2567,22 +2585,56 @@ export const useErpStore = create<ErpState>()(
           if (!parsed.success) {
             return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid balances' };
           }
-          set({
+          set((s) => ({
             openingCash: Math.round(parsed.data.openingCash),
             openingBank: Math.round(parsed.data.openingBank),
             openingPayable: Math.round(parsed.data.openingPayable),
             startDate: parsed.data.startDate,
+            booksLockedUntil:
+              parsed.data.booksLockedUntil !== undefined
+                ? parsed.data.booksLockedUntil
+                : s.booksLockedUntil,
             auditLogs: appendAudit(
               'settings',
               'settings',
               'opening',
               `Updated opening balances: Cash ${formatPkr(parsed.data.openingCash)} · Bank ${formatPkr(parsed.data.openingBank)}`
             ),
-          });
+          }));
           void enqueueSyncMutation('OPENING_BALANCES', 'Opening balances updated', parsed.data).then(
             (count) => set({ pendingSyncCount: count })
           );
           return { ok: true, message: 'Opening balances updated.' };
+        },
+
+        setBooksLockedUntil: (date) => {
+          const s = get();
+          if (s.operatorRole !== 'admin') return { ok: false, error: ADMIN_ONLY_ERR };
+          if (date !== null && !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+            return { ok: false, error: 'Enter a valid YYYY-MM-DD closing lock date.' };
+          }
+          set({
+            booksLockedUntil: date,
+            auditLogs: appendAudit(
+              'settings',
+              'settings',
+              'period-lock',
+              date ? `Locked accounting books through ${date}` : 'Unlocked accounting fiscal period'
+            ),
+          });
+          void enqueueSyncMutation('OPENING_BALANCES', 'Fiscal period lock updated', {
+            openingCash: s.openingCash,
+            openingBank: s.openingBank,
+            openingPayable: s.openingPayable,
+            startDate: s.startDate,
+            booksLockedUntil: date,
+          }).then((count) => set({ pendingSyncCount: count }));
+          return {
+            ok: true,
+            message: date
+              ? `Fiscal period locked through ${date}.`
+              : 'Fiscal period lock removed.',
+          };
         },
 
         setOpeningStockForSku: (raw) => {
@@ -2855,6 +2907,10 @@ export const useErpStore = create<ErpState>()(
             openingBank: snapshot.openingBank ?? s.openingBank,
             openingPayable: snapshot.openingPayable ?? s.openingPayable,
             startDate: snapshot.startDate ?? s.startDate,
+            booksLockedUntil:
+              snapshot.booksLockedUntil !== undefined
+                ? snapshot.booksLockedUntil
+                : s.booksLockedUntil,
           }));
         },
 
@@ -2883,6 +2939,7 @@ export const useErpStore = create<ErpState>()(
             openingBank: 420000,
             openingPayable: 115000,
             startDate: '2026-11-01',
+            booksLockedUntil: null,
             ownerAlerts: [],
           });
         },

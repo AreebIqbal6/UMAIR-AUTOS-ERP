@@ -1,16 +1,19 @@
 import React, { useMemo, useState } from 'react';
 import {
   ChartLineUp,
+  CheckCircle,
   CurrencyDollar,
   DownloadSimple,
   FilePdf,
   Lock,
   Package,
   Percent,
+  Scales,
   Users,
 } from '@phosphor-icons/react';
 import { useErpStore } from '../store/useErpStore';
 import { canSeeProfit, ROLE_LABELS } from '../schemas/erpSchemas';
+import { buildDoubleEntryTrialBalance } from '../engine/doubleEntry';
 import {
   computeBrandProfitAnalysis,
   computeCustomerProfitAnalysis,
@@ -40,7 +43,10 @@ export const ReportingView: React.FC<{ onShowToast: (msg: string) => void }> = (
     invoices,
     ledgerEntries,
     expenses,
+    openingCash,
+    openingBank,
     openingPayable,
+    startDate: fiscalStartDate,
     operatorRole,
     profileVisibility,
   } = useErpStore();
@@ -98,6 +104,30 @@ export const ReportingView: React.FC<{ onShowToast: (msg: string) => void }> = (
         openingPayable,
       }),
     [invoices, products, customers, ledgerEntries, expenses, openingPayable]
+  );
+
+  const trialBalance = useMemo(
+    () =>
+      buildDoubleEntryTrialBalance({
+        openingCash,
+        openingBank,
+        openingPayable,
+        startDate: fiscalStartDate,
+        products,
+        invoices,
+        ledgerEntries,
+        expenses,
+      }),
+    [
+      openingCash,
+      openingBank,
+      openingPayable,
+      fiscalStartDate,
+      products,
+      invoices,
+      ledgerEntries,
+      expenses,
+    ]
   );
 
   const customerProfits = useMemo(
@@ -712,6 +742,89 @@ export const ReportingView: React.FC<{ onShowToast: (msg: string) => void }> = (
           ) : (
             <div className="py-8 text-center text-[12px] text-[var(--text-muted)]">
               Profit &amp; Loss figures are hidden for {ROLE_LABELS[operatorRole]}.
+            </div>
+          )}
+
+          {showProfit && (
+            <div className="mt-5 pt-5 border-t border-[var(--border-subtle)] space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Scales size={17} className="text-[var(--brand-gold)]" />
+                  <div>
+                    <h4 className="text-[13.5px] font-bold text-[var(--text-primary)] m-0">
+                      Double-Entry Trial Balance
+                    </h4>
+                    <p className="text-[11px] text-[var(--text-muted)] m-0">
+                      {trialBalance.journalCount} balanced journals verified across Chart of Accounts
+                    </p>
+                  </div>
+                </div>
+                <span
+                  className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold tabular-nums ${
+                    trialBalance.isBalanced
+                      ? 'bg-[var(--accent-emerald)]/15 text-[var(--accent-emerald)] border border-[var(--accent-emerald)]/30'
+                      : 'bg-[var(--accent-coral-soft)] text-[var(--accent-coral)] border border-[var(--accent-coral)]/40'
+                  }`}
+                >
+                  <CheckCircle size={13} weight="fill" />
+                  {trialBalance.isBalanced
+                    ? `BALANCED · Dr = Cr (Rs ${trialBalance.totalDebits.toLocaleString()})`
+                    : `IMBALANCE: Rs ${Math.abs(trialBalance.imbalance).toLocaleString()}`}
+                </span>
+              </div>
+
+              <div className="overflow-x-auto rounded-xl border border-[var(--border-subtle)]">
+                <table className="w-full text-left border-collapse text-[11.5px] tabular-nums">
+                  <thead>
+                    <tr className="bg-[var(--bg-surface-subtle)] border-b border-[var(--border-subtle)] text-[10px] font-semibold uppercase tracking-[0.05em] text-[var(--text-muted)]">
+                      <th className="py-2 px-3">Code</th>
+                      <th className="py-2 px-3">Account</th>
+                      <th className="py-2 px-3">Type</th>
+                      <th className="py-2 px-3 text-right">Total Debit</th>
+                      <th className="py-2 px-3 text-right">Total Credit</th>
+                      <th className="py-2 px-3 text-right">Net Balance</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--border-subtle)]">
+                    {trialBalance.rows.map((row) => (
+                      <tr key={row.accountCode}>
+                        <td className="py-2 px-3 font-mono text-[var(--text-muted)]">
+                          {row.accountCode}
+                        </td>
+                        <td className="py-2 px-3 font-medium text-[var(--text-primary)]">
+                          {row.accountName}
+                        </td>
+                        <td className="py-2 px-3 text-[var(--text-secondary)]">{row.type}</td>
+                        <td className="py-2 px-3 text-right">
+                          Rs {row.debit.toLocaleString()}
+                        </td>
+                        <td className="py-2 px-3 text-right">
+                          Rs {row.credit.toLocaleString()}
+                        </td>
+                        <td className="py-2 px-3 text-right font-semibold text-[var(--text-primary)]">
+                          Rs {row.netBalance.toLocaleString()}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot>
+                    <tr className="bg-[var(--brand-navy)] text-white font-bold">
+                      <td colSpan={3} className="py-2.5 px-3">
+                        Trial Balance Totals
+                      </td>
+                      <td className="py-2.5 px-3 text-right">
+                        Rs {trialBalance.totalDebits.toLocaleString()}
+                      </td>
+                      <td className="py-2.5 px-3 text-right">
+                        Rs {trialBalance.totalCredits.toLocaleString()}
+                      </td>
+                      <td className="py-2.5 px-3 text-right">
+                        {trialBalance.isBalanced ? 'Dr = Cr ✓' : `Δ Rs ${trialBalance.imbalance}`}
+                      </td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
             </div>
           )}
         </section>

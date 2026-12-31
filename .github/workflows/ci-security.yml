@@ -17,18 +17,18 @@ jobs:
 
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
       - name: Secret Scan (Gitleaks)
-        uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2
+        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITLEAKS_ENABLE_SUMMARY: true
 
       - name: Setup Node.js
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: "npm"
@@ -59,8 +59,45 @@ jobs:
       - name: Strict TypeScript Check
         run: npx tsc --noEmit
 
-      - name: Vitest Domain & Version Suite
+      - name: Vitest Domain, Security & React UI Suite
         run: npm test
 
       - name: Production Build (No Source Maps)
         run: npm run build
+
+  postgres-integration:
+    name: PostgreSQL 17 Schema, RBAC & ACID Integration
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: erp_ci
+          POSTGRES_PASSWORD: erp_ci_password
+          POSTGRES_DB: umair_autos_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U erp_ci -d umair_autos_ci"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: "npm"
+
+      - name: Install Locked Dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Run Real PostgreSQL 17 Integration Test
+        env:
+          DATABASE_URL: postgresql://erp_ci:erp_ci_password@127.0.0.1:5432/umair_autos_ci
+        run: npx --yes tsx scripts/verify-postgres-integration.ts

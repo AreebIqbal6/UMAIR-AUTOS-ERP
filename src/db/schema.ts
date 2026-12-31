@@ -441,6 +441,7 @@ export const openingSettings = pgTable('opening_settings', {
   openingBank: integer('opening_bank').notNull().default(420000),
   openingPayable: integer('opening_payable').notNull().default(115000),
   startDate: text('start_date').notNull().default('2026-11-01'),
+  booksLockedUntil: text('books_locked_until'),
   updatedAt: timestamp('updated_at').notNull().defaultNow(),
 });
 
@@ -522,3 +523,50 @@ export const auditLogs = pgTable(
   },
   (table) => [index('audit_logs_created_idx').on(table.createdAt)]
 );
+
+// ---------------------------------------------------------------------------
+// 7. Double-Entry General Ledger & Distributed Serverless Rate Limiting
+// ---------------------------------------------------------------------------
+
+export const journalEntries = pgTable(
+  'journal_entries',
+  {
+    id: text('id').primaryKey(),
+    date: text('date').notNull(),
+    refType: text('ref_type').notNull(),
+    refId: text('ref_id').notNull(),
+    memo: text('memo').notNull().default(''),
+    totalDebit: integer('total_debit').notNull(),
+    totalCredit: integer('total_credit').notNull(),
+    createdBy: text('created_by').notNull().default('System'),
+    createdAt: timestamp('created_at').notNull().defaultNow(),
+  },
+  (table) => [
+    index('journal_entries_date_idx').on(table.date),
+    check('journal_entries_balanced_chk', sql`${table.totalDebit} = ${table.totalCredit} AND ${table.totalDebit} >= 0`),
+  ]
+);
+
+export const journalLines = pgTable(
+  'journal_lines',
+  {
+    id: text('id').primaryKey(),
+    entryId: text('entry_id')
+      .notNull()
+      .references(() => journalEntries.id, { onDelete: 'cascade' }),
+    accountCode: text('account_code').notNull(),
+    accountName: text('account_name').notNull(),
+    debit: integer('debit').notNull().default(0),
+    credit: integer('credit').notNull().default(0),
+  },
+  (table) => [
+    index('journal_lines_entry_idx').on(table.entryId),
+    check('journal_lines_nonneg_chk', sql`${table.debit} >= 0 AND ${table.credit} >= 0`),
+  ]
+);
+
+export const apiRateLimits = pgTable('api_rate_limits', {
+  bucketKey: text('bucket_key').primaryKey(),
+  count: integer('count').notNull().default(1),
+  resetAt: timestamp('reset_at').notNull(),
+});

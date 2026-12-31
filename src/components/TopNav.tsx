@@ -171,7 +171,7 @@ export const TopNav: React.FC<TopNavProps> = ({
       <nav aria-label="Primary navigation" className="hidden lg:block">
         <div
           ref={navBoxRef}
-          className="relative flex items-center gap-1 p-1.5 rounded-full bg-[var(--brand-navy)] dark:bg-[#191d27] border border-white/10 shadow-[var(--shadow-pill)]"
+          className="relative flex items-center gap-0.5 p-1 rounded-full bg-[var(--brand-navy)] dark:bg-[#191d27] border border-white/10 shadow-[var(--shadow-pill)]"
         >
           <div
             ref={navPillRef}
@@ -191,7 +191,7 @@ export const TopNav: React.FC<TopNavProps> = ({
                 onClick={() => onSelectNav(item.id)}
                 title={item.label}
                 aria-current={isActive ? 'page' : undefined}
-                className={`relative z-10 h-8 rounded-full flex items-center gap-1.5 px-2.5 text-[11.5px] font-semibold cursor-pointer transition-colors ${
+                className={`relative z-10 h-8 rounded-full flex items-center gap-1 px-2 text-[11.5px] font-semibold cursor-pointer transition-colors ${
                   isActive ? 'text-white' : 'text-slate-200 hover:text-white'
                 }`}
               >
@@ -216,12 +216,12 @@ export const TopNav: React.FC<TopNavProps> = ({
         </div>
       </nav>
 
-      <div className="flex items-center gap-1.5 shrink-0 relative">
+      <div className="flex items-center gap-1 shrink-0 relative">
         {canBill && (
           <button
             type="button"
             onClick={onQuickInvoice}
-            className="hidden md:inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[var(--brand-crimson)] hover:bg-[var(--brand-crimson-hover)] text-white text-[11.5px] font-semibold shadow-[var(--shadow-pill)] cursor-pointer btn-press whitespace-nowrap"
+            className="hidden md:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-[var(--brand-crimson)] hover:bg-[var(--brand-crimson-hover)] text-white text-[11.5px] font-semibold shadow-[var(--shadow-pill)] cursor-pointer btn-press whitespace-nowrap"
           >
             <Plus size={13} weight="bold" />
             <span>New Invoice</span>
@@ -234,7 +234,7 @@ export const TopNav: React.FC<TopNavProps> = ({
             if (operatorRole === 'admin') onSelectNav('setup');
           }}
           title={`Umair Autos ERP v${CURRENT_APP_VERSION}${operatorRole === 'admin' ? ' — Click to check for updates' : ''}`}
-          className="hidden 2xl:inline-flex items-center px-2 py-1 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[10.5px] font-mono font-semibold text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer whitespace-nowrap"
+          className="hidden xl:inline-flex items-center px-1.5 py-0.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[10px] font-mono font-semibold text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer whitespace-nowrap"
         >
           v{CURRENT_APP_VERSION}
         </button>

@@ -36,6 +36,9 @@ export interface ApiHealthStatus {
   ok: boolean;
   mode: 'neon-postgres' | 'standalone-local';
   timestamp: string;
+  schemaReady?: boolean;
+  version?: string;
+  dbLatencyMs?: number;
 }
 
 const REQUEST_TIMEOUT_MS = 10_000;
@@ -68,7 +71,8 @@ export async function fetchApiHealth(): Promise<ApiHealthStatus> {
   try {
     const res = await fetchWithTimeout(resolveApiUrl('/api/health'), { cache: 'no-store' }, 4_000);
     if (!res.ok) throw new Error('Health probe unavailable');
-    return (await res.json()) as ApiHealthStatus;
+    const data = (await res.json()) as ApiHealthStatus;
+    return data;
   } catch {
     return {
       ok: true,

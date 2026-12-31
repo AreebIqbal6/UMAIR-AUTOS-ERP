@@ -1,5 +1,6 @@
 import type { Context, Next } from 'hono';
 import { getAuth } from '../../db/auth.js';
+import { ensureErpSchema } from '../../db/ensureSchema.js';
 import { getDb, isDatabaseConfigured, type ErpDatabase } from '../../db/index.js';
 import { deviceTerminals, ownerAlerts } from '../../db/schema.js';
 import type { AlertCategory, AlertSeverity, OperatorRole } from '../../schemas/erpSchemas.js';
@@ -40,6 +41,8 @@ export async function requireAuthenticatedOperator(
   if (!db) {
     return c.json({ ok: false, error: 'Database unavailable' }, 503);
   }
+
+  await ensureErpSchema(db);
 
   const auth = getAuth();
   if (!auth) {

@@ -1,5 +1,8 @@
 # Changelog — Umair Autos ERP
 
+## [2.1.0] - 2026-12-31
+- Self-healing Neon Postgres schema sync, double-entry Trial Balance, fiscal period lock, distributed rate limiting, structured request observability, client diagnostics, React UI and PostgreSQL 17 CI integration tests
+
 ## [2.0.3] - 2026-12-31
 - Added native Windows Save As dialogs for PDF/Excel/JSON exports, fail-safe 1s OTA reload timeout + cache bypass escape hatch, hardened 80mm LAN thermal printer IPC UI, and accessible inline Void Bill confirmation.
 
