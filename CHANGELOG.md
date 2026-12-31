@@ -1,5 +1,8 @@
 # Changelog — Umair Autos ERP
 
+## [2.1.2] - 2026-12-31
+- Auto-clear stale PWA Service Worker caches on chunk load errors in ErrorBoundary and vite:preloadError, and fix duplicate c-walking key in DashboardView
+
 ## [2.1.1] - 2026-12-31
 - Ensure legacy Neon idempotency_key columns exist and guard unique idempotency index creation against duplicate legacy rows without dropping data
 

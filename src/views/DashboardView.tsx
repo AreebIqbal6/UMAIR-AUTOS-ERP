@@ -700,7 +700,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               const widthPct = Math.max(18, Math.round((party.billed / maxPartyBilled) * 100));
               return (
                 <button
-                  key={party.id}
+                  key={`${party.id}-${party.name}`}
                   type="button"
                   onClick={() =>
                     onOpenPartyLedger ? onOpenPartyLedger(party.id) : onNavigate('ledgers')
