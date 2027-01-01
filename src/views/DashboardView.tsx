@@ -35,6 +35,7 @@ import type { QuickCreateType } from '../components/QuickCreateModals';
 import { getKarachiTodayIso } from '../utils/date';
 import { exportBrandPriceListExcel } from '../utils/exportExcel';
 import { buildWhatsAppUrl, generateDailyOwnerDigestText } from '../utils/whatsapp';
+import { fmtNum } from '../utils/format';
 
 interface DashboardViewProps {
   onNavigate: (nav: MainNavId) => void;
@@ -255,7 +256,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           ? `Collect Khata from ${openPartyBalances[0].customer.name}`
           : 'All customer khata settled',
         sub: openPartyBalances[0]
-          ? `Rs ${openPartyBalances[0].bal.netReceivable.toLocaleString()} due · ${openPartyBalances[0].customer.city}`
+          ? `Rs ${fmtNum(openPartyBalances[0].bal.netReceivable)} due · ${openPartyBalances[0].customer.city}`
           : 'Zero overdue balances',
         nav: 'ledgers' as MainNavId,
       },
@@ -272,7 +273,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       {
         id: 'task-stock',
         title: `Restock ${lowStockSkus.length} low-reorder SKU(s)`,
-        sub: `${valuation.totalUnits.toLocaleString()} pcs total across ${warehouses.length} godowns`,
+        sub: `${fmtNum(valuation.totalUnits)} pcs total across ${warehouses.length} godowns`,
         nav: 'stock' as MainNavId,
       },
     ],
@@ -396,10 +397,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <span className="text-[11px] font-semibold underline">Cash Tab &gt;</span>
           </div>
           <div className="text-[24px] font-bold tabular-nums">
-            Rs {drawer.cashInDrawer.toLocaleString()}
+            Rs {fmtNum(drawer.cashInDrawer)}
           </div>
           <div className="text-[11px] text-[var(--text-kpi-hero-muted)] tabular-nums">
-            Cash Expenses: Rs {drawer.cashExpenses.toLocaleString()}
+            Cash Expenses: Rs {fmtNum(drawer.cashExpenses)}
           </div>
         </button>
 
@@ -415,7 +416,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <span className="text-[11px] font-semibold underline">Ledger &gt;</span>
           </div>
           <div className="text-[24px] font-bold tabular-nums">
-            Rs {drawer.bankBalance.toLocaleString()}
+            Rs {fmtNum(drawer.bankBalance)}
           </div>
           <div className="text-[11px] text-[var(--text-kpi-accent-muted)] tabular-nums">
             Tracked in Ledger Cash Flow
@@ -434,10 +435,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <span className="text-[11px] font-semibold text-[var(--brand-crimson)]">Khata &gt;</span>
           </div>
           <div className="text-[24px] font-bold text-[var(--text-primary)] tabular-nums">
-            Rs {totalReceivable.toLocaleString()}
+            Rs {fmtNum(totalReceivable)}
           </div>
           <div className="text-[11px] text-[var(--text-muted)] tabular-nums">
-            {openPartyBalances.length} open party · Payables Rs {summary.totalPayables.toLocaleString()}
+            {openPartyBalances.length} open party · Payables Rs {fmtNum(summary.totalPayables)}
           </div>
         </button>
 
@@ -453,12 +454,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <span className="text-[11px] font-semibold text-[var(--accent-blue)]">Stock &gt;</span>
           </div>
           <div className="text-[24px] font-bold text-[var(--text-primary)] tabular-nums">
-            {valuation.totalUnits.toLocaleString()} pcs
+            {fmtNum(valuation.totalUnits)} pcs
           </div>
           <div className="text-[11px] text-[var(--text-muted)] tabular-nums">
             {!showProfit
               ? `${valuation.totalSkus} SKUs · ${warehouses.length} Godowns`
-              : `Cost Val: Rs ${valuation.totalAmount.toLocaleString()}`}
+              : `Cost Val: Rs ${fmtNum(valuation.totalAmount)}`}
           </div>
         </button>
       </div>
@@ -481,11 +482,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
             <div className="flex flex-wrap items-baseline gap-3 mt-1">
               <div className="text-[28px] sm:text-[32px] font-bold tracking-[-0.03em] text-[var(--text-primary)] tabular-nums leading-none">
-                Rs {summary.revenue.toLocaleString()}
+                Rs {fmtNum(summary.revenue)}
               </div>
               {showProfit && (
                 <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-[var(--accent-emerald-soft)] text-[var(--accent-emerald)] text-[11px] font-semibold tabular-nums">
-                  +Rs {summary.grossProfit.toLocaleString()} gross margin
+                  +Rs {fmtNum(summary.grossProfit)} gross margin
                 </span>
               )}
             </div>
@@ -519,7 +520,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 </div>
                 {showProfit && (
                   <div className="text-[10px] text-[var(--text-muted)] tabular-nums truncate">
-                    Rs {g.amount.toLocaleString()}
+                    Rs {fmtNum(g.amount)}
                   </div>
                 )}
               </button>
@@ -789,11 +790,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 </div>
                 <div className="text-right tabular-nums shrink-0">
                   <div className="font-bold text-[var(--text-primary)]">
-                    Rs {(inv.subtotal ?? 0).toLocaleString()}
+                    Rs {fmtNum(inv.subtotal ?? 0)}
                   </div>
                   {showProfit && (
                     <span className="text-[10px] font-semibold text-[var(--accent-emerald)]">
-                      +Rs {(inv.totalProfit ?? 0).toLocaleString()}
+                      +Rs {fmtNum(inv.totalProfit ?? 0)}
                     </span>
                   )}
                 </div>
@@ -901,7 +902,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     <td className="py-2 px-3 text-[var(--text-primary)]">{p.size}</td>
                     <td className="py-2 px-3 text-[var(--text-muted)]">{rowsFin}</td>
                     <td className="py-2 px-3 text-right font-semibold text-[var(--text-primary)]">
-                      {showProfit ? `Rs ${(p.avgCost ?? 0).toLocaleString()}` : 'Hidden'}
+                      {showProfit ? `Rs ${fmtNum(p.avgCost ?? 0)}` : 'Hidden'}
                     </td>
                     <td className="py-2 px-3 text-right font-semibold text-[var(--accent-blue)]">
                       {getTotalStock(p)} pc

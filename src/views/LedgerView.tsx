@@ -39,6 +39,7 @@ import { QuickCreateType } from '../components/QuickCreateModals';
 import { SlidingTabs } from '../components/SlidingTabs';
 import { AmountInWordsHint } from '../components/AmountInWordsHint';
 import { getKarachiTodayIso } from '../utils/date';
+import { fmtNum } from '../utils/format';
 
 export const LedgerView: React.FC<{
   initialPartyId?: string;
@@ -291,7 +292,7 @@ export const LedgerView: React.FC<{
         header: 'Debit (Bill)',
         cell: ({ row }) => (
           <div className="text-right font-medium text-[var(--text-primary)]">
-            {row.original.debit > 0 ? `Rs ${row.original.debit.toLocaleString()}` : '—'}
+            {row.original.debit > 0 ? `Rs ${fmtNum(row.original.debit)}` : '—'}
           </div>
         ),
       },
@@ -300,7 +301,7 @@ export const LedgerView: React.FC<{
         header: 'Credit (Paid)',
         cell: ({ row }) => (
           <div className="text-right font-semibold text-[var(--accent-emerald)]">
-            {row.original.credit > 0 ? `Rs ${row.original.credit.toLocaleString()}` : '—'}
+            {row.original.credit > 0 ? `Rs ${fmtNum(row.original.credit)}` : '—'}
           </div>
         ),
       },
@@ -503,7 +504,7 @@ export const LedgerView: React.FC<{
             <Coins size={14} /> Cash in Drawer Now
           </div>
           <div className="text-[26px] font-semibold tracking-[-0.03em] tabular-nums mt-1.5">
-            Rs {drawer.cashInDrawer.toLocaleString()}
+            Rs {fmtNum(drawer.cashInDrawer)}
           </div>
           <div className="text-[11px] text-[var(--text-kpi-hero-muted)] mt-1 tabular-nums">
             View Cash Flow Statement &gt;
@@ -519,11 +520,11 @@ export const LedgerView: React.FC<{
             <Bank size={14} /> Bank Balance
           </div>
           <div className="text-[26px] font-semibold tracking-[-0.03em] tabular-nums mt-1.5">
-            Rs {drawer.bankBalance.toLocaleString()}
+            Rs {fmtNum(drawer.bankBalance)}
           </div>
           <div className="text-[11px] text-[var(--text-kpi-accent-muted)] mt-1 tabular-nums">
-            In Rs {drawer.bankInflows.toLocaleString()} − Out Rs{' '}
-            {(drawer.bankExpenses + drawer.customerBankOutflows).toLocaleString()}
+            In Rs {fmtNum(drawer.bankInflows)} − Out Rs{' '}
+            {fmtNum(drawer.bankExpenses + drawer.customerBankOutflows)}
           </div>
         </button>
 
@@ -534,10 +535,10 @@ export const LedgerView: React.FC<{
         >
           <div className="text-[12px] text-[var(--text-secondary)]">Customers Owe You</div>
           <div className="text-[26px] font-semibold tracking-[-0.03em] text-[var(--accent-emerald)] tabular-nums mt-1.5">
-            Rs {totalReceivable.toLocaleString()}
+            Rs {fmtNum(totalReceivable)}
           </div>
           <div className="text-[11px] text-[var(--text-muted)] mt-1 tabular-nums">
-            Advances held: Rs {totalAdvance.toLocaleString()} · Open Khata &gt;
+            Advances held: Rs {fmtNum(totalAdvance)} · Open Khata &gt;
           </div>
         </button>
 
@@ -548,7 +549,7 @@ export const LedgerView: React.FC<{
         >
           <div className="text-[12px] text-[var(--text-secondary)]">You Owe Suppliers</div>
           <div className="text-[26px] font-semibold tracking-[-0.03em] text-[var(--brand-crimson)] tabular-nums mt-1.5">
-            Rs {totalSupplierPayable.toLocaleString()}
+            Rs {fmtNum(totalSupplierPayable)}
           </div>
           <div className="text-[11px] text-[var(--text-muted)] mt-1 tabular-nums">
             {suppliers.length} supplier account{suppliers.length === 1 ? '' : 's'} · View &gt;
@@ -571,7 +572,7 @@ export const LedgerView: React.FC<{
               </div>
               <div className="flex items-center gap-2.5">
                 <span className="text-[11px] text-[var(--text-secondary)] tabular-nums">
-                  Total Liquid: <strong>Rs {drawer.totalLiquid.toLocaleString()}</strong>
+                  Total Liquid: <strong>Rs {fmtNum(drawer.totalLiquid)}</strong>
                 </span>
                 <button
                   type="button"
@@ -646,25 +647,25 @@ export const LedgerView: React.FC<{
               <div className="rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] px-3 py-2">
                 <div className="text-[10px] uppercase tracking-[0.04em] text-[var(--text-muted)]">Period Cash In</div>
                 <div className="text-[14px] font-bold text-[var(--accent-emerald)] mt-0.5">
-                  +Rs {cashFlowPeriodTotals.cashIn.toLocaleString()}
+                  +Rs {fmtNum(cashFlowPeriodTotals.cashIn)}
                 </div>
               </div>
               <div className="rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] px-3 py-2">
                 <div className="text-[10px] uppercase tracking-[0.04em] text-[var(--text-muted)]">Period Cash Out</div>
                 <div className="text-[14px] font-bold text-[var(--brand-crimson)] mt-0.5">
-                  −Rs {cashFlowPeriodTotals.cashOut.toLocaleString()}
+                  −Rs {fmtNum(cashFlowPeriodTotals.cashOut)}
                 </div>
               </div>
               <div className="rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] px-3 py-2">
                 <div className="text-[10px] uppercase tracking-[0.04em] text-[var(--text-muted)]">Period Bank In</div>
                 <div className="text-[14px] font-bold text-[var(--accent-emerald)] mt-0.5">
-                  +Rs {cashFlowPeriodTotals.bankIn.toLocaleString()}
+                  +Rs {fmtNum(cashFlowPeriodTotals.bankIn)}
                 </div>
               </div>
               <div className="rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] px-3 py-2">
                 <div className="text-[10px] uppercase tracking-[0.04em] text-[var(--text-muted)]">Period Bank Out</div>
                 <div className="text-[14px] font-bold text-[var(--brand-crimson)] mt-0.5">
-                  −Rs {cashFlowPeriodTotals.bankOut.toLocaleString()}
+                  −Rs {fmtNum(cashFlowPeriodTotals.bankOut)}
                 </div>
               </div>
             </div>
@@ -721,22 +722,22 @@ export const LedgerView: React.FC<{
                         </span>
                       </td>
                       <td className="py-2 pr-2.5 text-right text-[var(--accent-emerald)] font-semibold">
-                        {tx.cashIn > 0 ? `+Rs ${tx.cashIn.toLocaleString()}` : '—'}
+                        {tx.cashIn > 0 ? `+Rs ${fmtNum(tx.cashIn)}` : '—'}
                       </td>
                       <td className="py-2 pr-2.5 text-right text-[var(--brand-crimson)]">
-                        {tx.cashOut > 0 ? `−Rs ${tx.cashOut.toLocaleString()}` : '—'}
+                        {tx.cashOut > 0 ? `−Rs ${fmtNum(tx.cashOut)}` : '—'}
                       </td>
                       <td className="py-2 pr-2.5 text-right text-[var(--accent-emerald)] font-semibold">
-                        {tx.bankIn > 0 ? `+Rs ${tx.bankIn.toLocaleString()}` : '—'}
+                        {tx.bankIn > 0 ? `+Rs ${fmtNum(tx.bankIn)}` : '—'}
                       </td>
                       <td className="py-2 pr-2.5 text-right text-[var(--brand-crimson)]">
-                        {tx.bankOut > 0 ? `−Rs ${tx.bankOut.toLocaleString()}` : '—'}
+                        {tx.bankOut > 0 ? `−Rs ${fmtNum(tx.bankOut)}` : '—'}
                       </td>
                       <td className="py-2 pr-2.5 text-right font-semibold text-[var(--text-primary)]">
-                        Rs {tx.runningCash.toLocaleString()}
+                        Rs {fmtNum(tx.runningCash)}
                       </td>
                       <td className="py-2 text-right font-semibold text-[var(--accent-blue)]">
-                        Rs {tx.runningBank.toLocaleString()}
+                        Rs {fmtNum(tx.runningBank)}
                       </td>
                     </tr>
                     );
@@ -859,7 +860,7 @@ export const LedgerView: React.FC<{
                     }`}
                   >
                     <span>All Customer Accounts</span>
-                    <span className="tabular-nums">Rs {totalReceivable.toLocaleString()}</span>
+                    <span className="tabular-nums">Rs {fmtNum(totalReceivable)}</span>
                   </button>
                   {balances.map((b) => {
                     const cust = customers.find((c) => c.id === b.partyId);
@@ -891,14 +892,14 @@ export const LedgerView: React.FC<{
                           <div className="space-y-1">
                             <div className="font-semibold text-[var(--text-primary)]">{b.partyName}</div>
                             <div className="text-[11px] text-[var(--text-muted)] tabular-nums">
-                              Billed Rs {b.totalBilled.toLocaleString()} · Paid Rs {b.totalPaid.toLocaleString()}
+                              Billed Rs {fmtNum(b.totalBilled)} · Paid Rs {fmtNum(b.totalPaid)}
                             </div>
                             <PartyPaymentDots partyId={b.partyId} entries={ledgerEntries} />
                           </div>
                           <div className="text-right tabular-nums">
                             {b.advanceCredit > 0 ? (
                               <span className="text-[11.5px] font-semibold text-[var(--accent-emerald)]">
-                                Adv Rs {b.advanceCredit.toLocaleString()}
+                                Adv Rs {fmtNum(b.advanceCredit)}
                               </span>
                             ) : (
                               <span
@@ -906,7 +907,7 @@ export const LedgerView: React.FC<{
                                   b.netReceivable > 0 ? 'text-[var(--brand-crimson)]' : 'text-[var(--text-muted)]'
                                 }`}
                               >
-                                Rs {b.netReceivable.toLocaleString()}
+                                Rs {fmtNum(b.netReceivable)}
                               </span>
                             )}
                           </div>
@@ -991,7 +992,7 @@ export const LedgerView: React.FC<{
                         onClick={() => setPayAmount(String(activeBal))}
                         className="px-2 py-0.5 rounded-full bg-[var(--brand-crimson-soft)] text-[var(--brand-crimson)] font-semibold cursor-pointer tabular-nums"
                       >
-                        Full Due (Rs {activeBal.toLocaleString()})
+                        Full Due (Rs {fmtNum(activeBal)})
                       </button>
                       <button
                         type="button"
@@ -1160,8 +1161,8 @@ export const LedgerView: React.FC<{
                             }`}
                           >
                             {returnRateMismatch
-                              ? `Check rate! Max Sold Cap: Rs ${selectedReturnMaxSold.toLocaleString()}`
-                              : `Max Sold Cap: Rs ${selectedReturnMaxSold.toLocaleString()}`}
+                              ? `Check rate! Max Sold Cap: Rs ${fmtNum(selectedReturnMaxSold)}`
+                              : `Max Sold Cap: Rs ${fmtNum(selectedReturnMaxSold)}`}
                           </div>
                         )}
                       </div>
@@ -1347,7 +1348,7 @@ export const LedgerView: React.FC<{
                     }`}
                   >
                     <span>All Supplier Accounts</span>
-                    <span className="tabular-nums">Rs {totalSupplierPayable.toLocaleString()}</span>
+                    <span className="tabular-nums">Rs {fmtNum(totalSupplierPayable)}</span>
                   </button>
                   {supplierBalances.map((b) => (
                     <div
@@ -1369,7 +1370,7 @@ export const LedgerView: React.FC<{
                             {b.supplier.vendorName}
                           </div>
                           <div className="text-[10.5px] text-[var(--text-muted)]">
-                            {b.supplier.city} · Billed Rs {b.totalBilled.toLocaleString()} · Paid Rs {b.totalPaid.toLocaleString()}
+                            {b.supplier.city} · Billed Rs {fmtNum(b.totalBilled)} · Paid Rs {fmtNum(b.totalPaid)}
                           </div>
                         </button>
                         <div className="flex items-center gap-1.5 shrink-0">
@@ -1378,7 +1379,7 @@ export const LedgerView: React.FC<{
                               b.netPayable > 0 ? 'text-[var(--brand-crimson)]' : 'text-[var(--accent-emerald)]'
                             }`}
                           >
-                            Rs {b.netPayable.toLocaleString()}
+                            Rs {fmtNum(b.netPayable)}
                           </span>
                           <button
                             type="button"
@@ -1698,7 +1699,7 @@ export const LedgerView: React.FC<{
                       <td className="py-2 pr-2.5 text-right">—</td>
                       <td className="py-2 pr-2.5 text-right">—</td>
                       <td className="py-2 text-right font-bold text-[var(--text-primary)]">
-                        Rs {supplierStatement.openingBeforeRange.toLocaleString()}
+                        Rs {fmtNum(supplierStatement.openingBeforeRange)}
                       </td>
                     </tr>
                     {supplierStatement.rows.map((r) => (
@@ -1717,13 +1718,13 @@ export const LedgerView: React.FC<{
                           {r.voucherNo}
                         </td>
                         <td className="py-2 pr-2.5 text-right font-semibold text-[var(--accent-emerald)]">
-                          {r.entry.debit > 0 ? `Rs ${r.entry.debit.toLocaleString()}` : '—'}
+                          {r.entry.debit > 0 ? `Rs ${fmtNum(r.entry.debit)}` : '—'}
                         </td>
                         <td className="py-2 pr-2.5 text-right font-medium text-[var(--text-primary)]">
-                          {r.entry.credit > 0 ? `Rs ${r.entry.credit.toLocaleString()}` : '—'}
+                          {r.entry.credit > 0 ? `Rs ${fmtNum(r.entry.credit)}` : '—'}
                         </td>
                         <td className="py-2 text-right font-bold text-[var(--brand-crimson)]">
-                          Rs {r.runningBalance.toLocaleString()}
+                          Rs {fmtNum(r.runningBalance)}
                         </td>
                       </tr>
                     ))}
@@ -1739,13 +1740,13 @@ export const LedgerView: React.FC<{
                         Closing Totals
                       </td>
                       <td className="py-2.5 pr-2.5 text-right text-[var(--accent-emerald)]">
-                        Rs {supplierStatement.totalDebit.toLocaleString()}
+                        Rs {fmtNum(supplierStatement.totalDebit)}
                       </td>
                       <td className="py-2.5 pr-2.5 text-right">
-                        Rs {supplierStatement.totalCredit.toLocaleString()}
+                        Rs {fmtNum(supplierStatement.totalCredit)}
                       </td>
                       <td className="py-2.5 text-right text-[var(--brand-crimson)]">
-                        Rs {supplierStatement.closingBalance.toLocaleString()}
+                        Rs {fmtNum(supplierStatement.closingBalance)}
                       </td>
                     </tr>
                   </tbody>
@@ -1809,7 +1810,7 @@ export const LedgerView: React.FC<{
                       <td className="py-2 pr-2.5 text-right">—</td>
                       <td className="py-2 pr-2.5 text-right">—</td>
                       <td className="py-2 text-right font-bold text-[var(--text-primary)]">
-                        Rs {partyStatement.openingBeforeRange.toLocaleString()}
+                        Rs {fmtNum(partyStatement.openingBeforeRange)}
                       </td>
                     </tr>
                     {partyStatement.rows.map((r) => (
@@ -1841,10 +1842,10 @@ export const LedgerView: React.FC<{
                           {r.voucherNo}
                         </td>
                         <td className="py-2 pr-2.5 text-right font-medium text-[var(--text-primary)]">
-                          {r.entry.debit > 0 ? `Rs ${r.entry.debit.toLocaleString()}` : '—'}
+                          {r.entry.debit > 0 ? `Rs ${fmtNum(r.entry.debit)}` : '—'}
                         </td>
                         <td className="py-2 pr-2.5 text-right font-semibold text-[var(--accent-emerald)]">
-                          {r.entry.credit > 0 ? `Rs ${r.entry.credit.toLocaleString()}` : '—'}
+                          {r.entry.credit > 0 ? `Rs ${fmtNum(r.entry.credit)}` : '—'}
                         </td>
                         <td
                           className={`py-2 text-right font-bold ${
@@ -1855,7 +1856,7 @@ export const LedgerView: React.FC<{
                               : 'text-[var(--text-primary)]'
                           }`}
                         >
-                          Rs {r.runningBalance.toLocaleString()}
+                          Rs {fmtNum(r.runningBalance)}
                         </td>
                       </tr>
                     ))}
@@ -1871,13 +1872,13 @@ export const LedgerView: React.FC<{
                         Closing Totals
                       </td>
                       <td className="py-2.5 pr-2.5 text-right">
-                        Rs {partyStatement.totalDebit.toLocaleString()}
+                        Rs {fmtNum(partyStatement.totalDebit)}
                       </td>
                       <td className="py-2.5 pr-2.5 text-right text-[var(--accent-emerald)]">
-                        Rs {partyStatement.totalCredit.toLocaleString()}
+                        Rs {fmtNum(partyStatement.totalCredit)}
                       </td>
                       <td className="py-2.5 text-right text-[var(--brand-crimson)]">
-                        Rs {partyStatement.closingBalance.toLocaleString()}
+                        Rs {fmtNum(partyStatement.closingBalance)}
                       </td>
                     </tr>
                   </tbody>
@@ -1896,8 +1897,8 @@ export const LedgerView: React.FC<{
                       <span>{entry.partyName}</span>
                       <span>
                         {entry.credit > 0
-                          ? `+Rs ${entry.credit.toLocaleString()}`
-                          : `Rs ${entry.debit.toLocaleString()}`}
+                          ? `+Rs ${fmtNum(entry.credit)}`
+                          : `Rs ${fmtNum(entry.debit)}`}
                       </span>
                     </div>
                     <div className="flex justify-between text-[11px] text-[var(--text-muted)]">

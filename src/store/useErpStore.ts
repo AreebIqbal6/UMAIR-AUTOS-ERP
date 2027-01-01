@@ -488,6 +488,15 @@ function toSafeNum(val: unknown): number {
   return Number.isFinite(n) ? n : 0;
 }
 
+function normalizeStockMap(raw: unknown): Record<GodamId, number> {
+  if (!raw || typeof raw !== 'object') return {};
+  const out: Record<GodamId, number> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    out[k] = toSafeNum(v);
+  }
+  return out;
+}
+
 function normalizeHydratedProducts(products: Product[]): Product[] {
   return products.map((p) => ({
     ...p,
@@ -495,6 +504,7 @@ function normalizeHydratedProducts(products: Product[]): Product[] {
     sellPrice: toSafeNum(p.sellPrice),
     kgPerPc: toSafeNum(p.kgPerPc),
     reorderPoint: toSafeNum(p.reorderPoint),
+    stockByGodam: normalizeStockMap(p.stockByGodam),
     batches: Array.isArray(p.batches)
       ? p.batches.map((b) => ({
           ...b,
@@ -522,6 +532,90 @@ function normalizeHydratedInvoices(invoices: Invoice[]): Invoice[] {
           lineProfit: toSafeNum(l.lineProfit),
         }))
       : [],
+  }));
+}
+
+function normalizeHydratedCustomers(customers: Customer[]): Customer[] {
+  return customers.map((c) => ({
+    ...c,
+    openingReceivable: toSafeNum(c.openingReceivable),
+  }));
+}
+
+function normalizeHydratedSuppliers(suppliers: SupplierPayable[]): SupplierPayable[] {
+  return suppliers.map((sup) => ({
+    ...sup,
+    totalBilled: toSafeNum(sup.totalBilled),
+    totalPaid: toSafeNum(sup.totalPaid),
+  }));
+}
+
+function normalizeHydratedLedger(entries: LedgerEntry[]): LedgerEntry[] {
+  return entries.map((entry) => ({
+    ...entry,
+    debit: toSafeNum(entry.debit),
+    credit: toSafeNum(entry.credit),
+  }));
+}
+
+function normalizeHydratedExpenses(expenses: ExpenseRecord[]): ExpenseRecord[] {
+  return expenses.map((ex) => ({
+    ...ex,
+    amount: toSafeNum(ex.amount),
+  }));
+}
+
+function normalizeHydratedShifts(shifts: ShiftClosing[]): ShiftClosing[] {
+  return shifts.map((sh) => ({
+    ...sh,
+    expectedCash: toSafeNum(sh.expectedCash),
+    countedCash: toSafeNum(sh.countedCash),
+    variance: toSafeNum(sh.variance),
+    bankTotal: toSafeNum(sh.bankTotal),
+  }));
+}
+
+function normalizeHydratedReceivingBatches(batches: ReceivingBatch[]): ReceivingBatch[] {
+  return batches.map((b) => ({
+    ...b,
+    totalQty: toSafeNum(b.totalQty),
+    totalCost: toSafeNum(b.totalCost),
+    lines: Array.isArray(b.lines)
+      ? b.lines.map((l) => ({
+          ...l,
+          qty: toSafeNum(l.qty),
+          unitCost: toSafeNum(l.unitCost),
+          lineTotal: toSafeNum(l.lineTotal),
+        }))
+      : [],
+  }));
+}
+
+function normalizeHydratedBankAccounts(accounts: BankAccount[]): BankAccount[] {
+  return accounts.map((acc) => ({
+    ...acc,
+    openingBalance: toSafeNum(acc.openingBalance),
+  }));
+}
+
+function normalizeHydratedApprovals(items: ApprovalItem[]): ApprovalItem[] {
+  return items.map((a) => ({
+    ...a,
+    numericAmount: toSafeNum(a.numericAmount),
+    qty: a.qty !== undefined ? toSafeNum(a.qty) : undefined,
+    previousCost: a.previousCost !== undefined ? toSafeNum(a.previousCost) : undefined,
+    previousSellPrice:
+      a.previousSellPrice !== undefined ? toSafeNum(a.previousSellPrice) : undefined,
+    requestedCost: a.requestedCost !== undefined ? toSafeNum(a.requestedCost) : undefined,
+    requestedSellPrice:
+      a.requestedSellPrice !== undefined ? toSafeNum(a.requestedSellPrice) : undefined,
+  }));
+}
+
+function normalizeHydratedTransfers(transfers: StockTransferRecord[]): StockTransferRecord[] {
+  return transfers.map((t) => ({
+    ...t,
+    qty: toSafeNum(t.qty),
   }));
 }
 
@@ -3018,20 +3112,23 @@ export const useErpStore = create<ErpState>()(
               payload.brands && payload.brands.length > 0
                 ? payload.brands
                 : [...new Set(payload.products.map((p) => p.brand))].sort(),
-            products: payload.products,
-            customers: payload.customers,
-            suppliers: payload.suppliers.length > 0 ? payload.suppliers : s.suppliers,
-            receivingBatches:
+            products: normalizeHydratedProducts(payload.products),
+            customers: normalizeHydratedCustomers(payload.customers),
+            suppliers: normalizeHydratedSuppliers(
+              payload.suppliers.length > 0 ? payload.suppliers : s.suppliers
+            ),
+            receivingBatches: normalizeHydratedReceivingBatches(
               payload.receivingBatches && payload.receivingBatches.length > 0
                 ? payload.receivingBatches
-                : s.receivingBatches,
-            invoices: payload.invoices,
-            ledgerEntries: payload.ledgerEntries,
-            expenses: payload.expenses,
-            shifts: payload.shifts,
-            openingCash: payload.openingCash ?? s.openingCash,
-            openingBank: payload.openingBank ?? s.openingBank,
-            openingPayable: payload.openingPayable ?? s.openingPayable,
+                : s.receivingBatches
+            ),
+            invoices: normalizeHydratedInvoices(payload.invoices),
+            ledgerEntries: normalizeHydratedLedger(payload.ledgerEntries),
+            expenses: normalizeHydratedExpenses(payload.expenses),
+            shifts: normalizeHydratedShifts(payload.shifts),
+            openingCash: toSafeNum(payload.openingCash ?? s.openingCash),
+            openingBank: toSafeNum(payload.openingBank ?? s.openingBank),
+            openingPayable: toSafeNum(payload.openingPayable ?? s.openingPayable),
             startDate: payload.startDate ?? s.startDate,
             auditLogs: appendAudit(
               'settings',
@@ -3073,33 +3170,46 @@ export const useErpStore = create<ErpState>()(
               snapshot.products && snapshot.products.length > 0
                 ? normalizeHydratedProducts(snapshot.products)
                 : normalizeHydratedProducts(s.products),
-            customers: Array.isArray(snapshot.customers) ? snapshot.customers : s.customers,
-            suppliers: Array.isArray(snapshot.suppliers) ? snapshot.suppliers : s.suppliers,
-            receivingBatches: Array.isArray(snapshot.receivingBatches)
-              ? snapshot.receivingBatches
-              : s.receivingBatches,
-            stockTransfers: Array.isArray(snapshot.stockTransfers)
-              ? snapshot.stockTransfers
-              : s.stockTransfers,
-            bankAccounts:
+            customers: normalizeHydratedCustomers(
+              Array.isArray(snapshot.customers) ? snapshot.customers : s.customers
+            ),
+            suppliers: normalizeHydratedSuppliers(
+              Array.isArray(snapshot.suppliers) ? snapshot.suppliers : s.suppliers
+            ),
+            receivingBatches: normalizeHydratedReceivingBatches(
+              Array.isArray(snapshot.receivingBatches)
+                ? snapshot.receivingBatches
+                : s.receivingBatches
+            ),
+            stockTransfers: normalizeHydratedTransfers(
+              Array.isArray(snapshot.stockTransfers) ? snapshot.stockTransfers : s.stockTransfers
+            ),
+            bankAccounts: normalizeHydratedBankAccounts(
               Array.isArray(snapshot.bankAccounts) && snapshot.bankAccounts.length > 0
                 ? snapshot.bankAccounts
-                : s.bankAccounts,
+                : s.bankAccounts
+            ),
             shopSettings: snapshot.shopSettings ?? s.shopSettings,
             auditLogs: Array.isArray(snapshot.auditLogs) ? snapshot.auditLogs : s.auditLogs,
             invoices: Array.isArray(snapshot.invoices)
               ? normalizeHydratedInvoices(snapshot.invoices)
               : normalizeHydratedInvoices(s.invoices),
-            ledgerEntries: Array.isArray(snapshot.ledgerEntries)
-              ? snapshot.ledgerEntries
-              : s.ledgerEntries,
-            expenses: Array.isArray(snapshot.expenses) ? snapshot.expenses : s.expenses,
-            shifts: Array.isArray(snapshot.shifts) ? snapshot.shifts : s.shifts,
-            approvals: Array.isArray(snapshot.approvals) ? snapshot.approvals : s.approvals,
+            ledgerEntries: normalizeHydratedLedger(
+              Array.isArray(snapshot.ledgerEntries) ? snapshot.ledgerEntries : s.ledgerEntries
+            ),
+            expenses: normalizeHydratedExpenses(
+              Array.isArray(snapshot.expenses) ? snapshot.expenses : s.expenses
+            ),
+            shifts: normalizeHydratedShifts(
+              Array.isArray(snapshot.shifts) ? snapshot.shifts : s.shifts
+            ),
+            approvals: normalizeHydratedApprovals(
+              Array.isArray(snapshot.approvals) ? snapshot.approvals : s.approvals
+            ),
             ownerAlerts: Array.isArray(snapshot.ownerAlerts) ? snapshot.ownerAlerts : s.ownerAlerts,
-            openingCash: snapshot.openingCash ?? s.openingCash,
-            openingBank: snapshot.openingBank ?? s.openingBank,
-            openingPayable: snapshot.openingPayable ?? s.openingPayable,
+            openingCash: toSafeNum(snapshot.openingCash ?? s.openingCash),
+            openingBank: toSafeNum(snapshot.openingBank ?? s.openingBank),
+            openingPayable: toSafeNum(snapshot.openingPayable ?? s.openingPayable),
             startDate: snapshot.startDate ?? s.startDate,
             booksLockedUntil:
               snapshot.booksLockedUntil !== undefined
@@ -3158,29 +3268,57 @@ export const useErpStore = create<ErpState>()(
             typeof state.counterPrivacyHidden === 'boolean' ? state.counterPrivacyHidden : true,
           warehouses: Array.isArray(state.warehouses) ? state.warehouses : INITIAL_WAREHOUSES,
           brands: Array.isArray(state.brands) ? state.brands : INITIAL_BRANDS,
-          products: Array.isArray(state.products) ? state.products : INITIAL_PRODUCTS,
-          customers: Array.isArray(state.customers) ? state.customers : INITIAL_CUSTOMERS,
-          suppliers: Array.isArray(state.suppliers) ? state.suppliers : INITIAL_SUPPLIERS,
-          invoices: Array.isArray(state.invoices) ? state.invoices : INITIAL_INVOICES,
-          ledgerEntries: Array.isArray(state.ledgerEntries)
-            ? state.ledgerEntries
-            : INITIAL_LEDGER_ENTRIES,
-          expenses: Array.isArray(state.expenses) ? state.expenses : INITIAL_EXPENSES,
-          shifts: Array.isArray(state.shifts) ? state.shifts : INITIAL_SHIFTS,
-          approvals: Array.isArray(state.approvals) ? state.approvals : INITIAL_APPROVALS,
-          receivingBatches: Array.isArray(state.receivingBatches)
-            ? state.receivingBatches
-            : INITIAL_RECEIVING_BATCHES,
+          products: normalizeHydratedProducts(
+            Array.isArray(state.products) ? (state.products as Product[]) : INITIAL_PRODUCTS
+          ),
+          customers: normalizeHydratedCustomers(
+            Array.isArray(state.customers) ? (state.customers as Customer[]) : INITIAL_CUSTOMERS
+          ),
+          suppliers: normalizeHydratedSuppliers(
+            Array.isArray(state.suppliers)
+              ? (state.suppliers as SupplierPayable[])
+              : INITIAL_SUPPLIERS
+          ),
+          invoices: normalizeHydratedInvoices(
+            Array.isArray(state.invoices) ? (state.invoices as Invoice[]) : INITIAL_INVOICES
+          ),
+          ledgerEntries: normalizeHydratedLedger(
+            Array.isArray(state.ledgerEntries)
+              ? (state.ledgerEntries as LedgerEntry[])
+              : INITIAL_LEDGER_ENTRIES
+          ),
+          expenses: normalizeHydratedExpenses(
+            Array.isArray(state.expenses) ? (state.expenses as ExpenseRecord[]) : INITIAL_EXPENSES
+          ),
+          shifts: normalizeHydratedShifts(
+            Array.isArray(state.shifts) ? (state.shifts as ShiftClosing[]) : INITIAL_SHIFTS
+          ),
+          approvals: normalizeHydratedApprovals(
+            Array.isArray(state.approvals) ? (state.approvals as ApprovalItem[]) : INITIAL_APPROVALS
+          ),
+          receivingBatches: normalizeHydratedReceivingBatches(
+            Array.isArray(state.receivingBatches)
+              ? (state.receivingBatches as ReceivingBatch[])
+              : INITIAL_RECEIVING_BATCHES
+          ),
           ownerAlerts: Array.isArray(state.ownerAlerts) ? state.ownerAlerts : [],
-          bankAccounts:
+          bankAccounts: normalizeHydratedBankAccounts(
             Array.isArray(state.bankAccounts) && state.bankAccounts.length > 0
-              ? state.bankAccounts
-              : INITIAL_BANK_ACCOUNTS,
+              ? (state.bankAccounts as BankAccount[])
+              : INITIAL_BANK_ACCOUNTS
+          ),
           shopSettings:
             state.shopSettings && typeof state.shopSettings === 'object'
               ? state.shopSettings
               : INITIAL_SHOP_SETTINGS,
-          stockTransfers: Array.isArray(state.stockTransfers) ? state.stockTransfers : [],
+          stockTransfers: normalizeHydratedTransfers(
+            Array.isArray(state.stockTransfers)
+              ? (state.stockTransfers as StockTransferRecord[])
+              : []
+          ),
+          openingCash: toSafeNum(state.openingCash ?? 185000),
+          openingBank: toSafeNum(state.openingBank ?? 420000),
+          openingPayable: toSafeNum(state.openingPayable ?? 115000),
           auditLogs: Array.isArray(state.auditLogs) ? state.auditLogs : INITIAL_AUDIT_LOGS,
           brandConfigs:
             state.brandConfigs && typeof state.brandConfigs === 'object'
@@ -3220,32 +3358,48 @@ export const useErpStore = create<ErpState>()(
           products: normalizeHydratedProducts(
             Array.isArray(p.products) ? p.products : currentState.products
           ),
-          customers: Array.isArray(p.customers) ? p.customers : currentState.customers,
-          suppliers: Array.isArray(p.suppliers) ? p.suppliers : currentState.suppliers,
+          customers: normalizeHydratedCustomers(
+            Array.isArray(p.customers) ? p.customers : currentState.customers
+          ),
+          suppliers: normalizeHydratedSuppliers(
+            Array.isArray(p.suppliers) ? p.suppliers : currentState.suppliers
+          ),
           invoices: normalizeHydratedInvoices(
             Array.isArray(p.invoices) ? p.invoices : currentState.invoices
           ),
-          ledgerEntries: Array.isArray(p.ledgerEntries)
-            ? p.ledgerEntries
-            : currentState.ledgerEntries,
-          expenses: Array.isArray(p.expenses) ? p.expenses : currentState.expenses,
-          shifts: Array.isArray(p.shifts) ? p.shifts : currentState.shifts,
-          approvals: Array.isArray(p.approvals) ? p.approvals : currentState.approvals,
-          receivingBatches: Array.isArray(p.receivingBatches)
-            ? p.receivingBatches
-            : currentState.receivingBatches,
+          ledgerEntries: normalizeHydratedLedger(
+            Array.isArray(p.ledgerEntries) ? p.ledgerEntries : currentState.ledgerEntries
+          ),
+          expenses: normalizeHydratedExpenses(
+            Array.isArray(p.expenses) ? p.expenses : currentState.expenses
+          ),
+          shifts: normalizeHydratedShifts(
+            Array.isArray(p.shifts) ? p.shifts : currentState.shifts
+          ),
+          approvals: normalizeHydratedApprovals(
+            Array.isArray(p.approvals) ? p.approvals : currentState.approvals
+          ),
+          receivingBatches: normalizeHydratedReceivingBatches(
+            Array.isArray(p.receivingBatches)
+              ? p.receivingBatches
+              : currentState.receivingBatches
+          ),
           registeredDevices: Array.isArray(p.registeredDevices)
             ? p.registeredDevices
             : currentState.registeredDevices,
-          stockTransfers: Array.isArray(p.stockTransfers)
-            ? p.stockTransfers
-            : currentState.stockTransfers,
+          stockTransfers: normalizeHydratedTransfers(
+            Array.isArray(p.stockTransfers) ? p.stockTransfers : currentState.stockTransfers
+          ),
           auditLogs: Array.isArray(p.auditLogs) ? p.auditLogs : currentState.auditLogs,
           ownerAlerts: Array.isArray(p.ownerAlerts) ? p.ownerAlerts : currentState.ownerAlerts,
-          bankAccounts:
+          bankAccounts: normalizeHydratedBankAccounts(
             Array.isArray(p.bankAccounts) && p.bankAccounts.length > 0
               ? p.bankAccounts
-              : currentState.bankAccounts,
+              : currentState.bankAccounts
+          ),
+          openingCash: toSafeNum(p.openingCash ?? currentState.openingCash),
+          openingBank: toSafeNum(p.openingBank ?? currentState.openingBank),
+          openingPayable: toSafeNum(p.openingPayable ?? currentState.openingPayable),
           shopSettings:
             p.shopSettings && typeof p.shopSettings === 'object'
               ? p.shopSettings

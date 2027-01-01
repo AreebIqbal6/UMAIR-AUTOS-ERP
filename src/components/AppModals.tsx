@@ -14,6 +14,7 @@ import {
 import { ProductSearchCombobox } from './ProductSearchCombobox';
 import { MainNavId } from './TopNav';
 import { type QuickCreateType } from './QuickCreateModals';
+import { fmtNum } from '../utils/format';
 
 export type ModalType = null | 'search' | 'transfer' | 'brand-codes';
 
@@ -209,7 +210,7 @@ export const AppModals: React.FC<AppModalsProps> = ({
             out.push({
               id: `prd-${p.id}`,
               title: `${p.brand} · ${p.name}`,
-              subtitle: `${p.sku} · ${p.category} · Sell Rs ${p.sellPrice.toLocaleString()}`,
+              subtitle: `${p.sku} · ${p.category} · Sell Rs ${fmtNum(p.sellPrice)}`,
               badge: 'Stock',
               badgeColor: 'text-[var(--accent-blue)]',
               onExecute: () => {
@@ -248,7 +249,7 @@ export const AppModals: React.FC<AppModalsProps> = ({
             out.push({
               id: `inv-${inv.id}`,
               title: `${inv.id} · ${inv.customerName}`,
-              subtitle: `${inv.date} · Rs ${inv.subtotal.toLocaleString()}`,
+              subtitle: `${inv.date} · Rs ${fmtNum(inv.subtotal)}`,
               badge: 'Invoice',
               badgeColor: 'text-[var(--brand-crimson)]',
               onExecute: () => {

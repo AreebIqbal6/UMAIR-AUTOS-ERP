@@ -12,6 +12,7 @@ import type { BrandProfitRow, CustomerProfitRow, MonthlySummaryReport } from '..
 import type { CashFlowTransaction, PartyRunningStatement } from '../engine/ledger';
 import { amountToWordsPkr } from './currency';
 import { buildWhatsAppUrl } from './whatsapp';
+import { fmtNum } from './format';
 
 let cachedLogoDataUrl: string | null | undefined;
 
@@ -201,8 +202,8 @@ export function buildInvoicePdfBytes(
     pdf.text(String(idx + 1), 16, y);
     pdf.text(label, 28, y);
     pdf.text(qtyText, 124, y);
-    pdf.text(`Rs ${line.sellRate.toLocaleString()}`, 152, y);
-    pdf.text(`Rs ${line.lineTotal.toLocaleString()}`, 193, y, { align: 'right' });
+    pdf.text(`Rs ${fmtNum(line.sellRate)}`, 152, y);
+    pdf.text(`Rs ${fmtNum(line.lineTotal)}`, 193, y, { align: 'right' });
     y += 6;
   });
 
@@ -216,7 +217,7 @@ export function buildInvoicePdfBytes(
   pdf.setFontSize(10);
   pdf.text(`TOTAL PIECES: ${totalPieces} pcs`, 14, y);
   pdf.setFontSize(11);
-  pdf.text(`GRAND TOTAL: Rs ${invoice.subtotal.toLocaleString()}`, 193, y, { align: 'right' });
+  pdf.text(`GRAND TOTAL: Rs ${fmtNum(invoice.subtotal)}`, 193, y, { align: 'right' });
 
   y += 5;
   pdf.setFont('helvetica', 'italic');
@@ -228,7 +229,7 @@ export function buildInvoicePdfBytes(
     pdf.setFont('helvetica', 'bold');
     pdf.setFontSize(9.5);
     pdf.setTextColor(198, 40, 40);
-    pdf.text(`Balance Due: Rs ${netLedgerDue.toLocaleString()}`, 14, y);
+    pdf.text(`Balance Due: Rs ${fmtNum(netLedgerDue)}`, 14, y);
   }
   if (invoice.comment) {
     y += 5.5;
@@ -320,8 +321,8 @@ export function buildReceivingBatchPdfBytes(
     pdf.text(line.sku.slice(0, 14), 27, y);
     pdf.text(`${line.brand} ${line.productName}`.slice(0, 42), 52, y);
     pdf.text(`${line.qty} pcs`, 132, y, { align: 'right' });
-    pdf.text(`Rs ${line.unitCost.toLocaleString()}`, 162, y, { align: 'right' });
-    pdf.text(`Rs ${line.lineTotal.toLocaleString()}`, 193, y, { align: 'right' });
+    pdf.text(`Rs ${fmtNum(line.unitCost)}`, 162, y, { align: 'right' });
+    pdf.text(`Rs ${fmtNum(line.lineTotal)}`, 193, y, { align: 'right' });
     y += 6;
   });
 
@@ -331,7 +332,7 @@ export function buildReceivingBatchPdfBytes(
   pdf.setFont('helvetica', 'bold');
   pdf.setFontSize(10.5);
   pdf.text(`TOTAL RECEIVED: ${batch.totalQty} pcs`, 14, y);
-  pdf.text(`BATCH COST TOTAL: Rs ${batch.totalCost.toLocaleString()}`, 193, y, { align: 'right' });
+  pdf.text(`BATCH COST TOTAL: Rs ${fmtNum(batch.totalCost)}`, 193, y, { align: 'right' });
 
   return new Uint8Array(pdf.output('arraybuffer'));
 }
@@ -368,14 +369,14 @@ export function buildProfitReportPdfBytes(input: {
 
   const totalCogs = Math.max(0, input.summary.revenue - input.summary.grossProfit);
   const summaryRows: [string, string][] = [
-    ['Total Sales Revenue', `Rs ${input.summary.revenue.toLocaleString()}`],
-    ['Cost of Goods Sold (COGS)', `Rs ${totalCogs.toLocaleString()}`],
-    ['Gross Trading Profit', `Rs ${input.summary.grossProfit.toLocaleString()} (${marginPct}%)`],
-    ['Total Operating Expenses', `Rs ${input.summary.expenses.toLocaleString()}`],
-    ['Net Profit (After Expenses)', `Rs ${input.summary.netProfit.toLocaleString()}`],
-    ['Inventory Valuation on Hand', `Rs ${input.summary.stockEvaluation.toLocaleString()}`],
-    ['Customer Receivables', `Rs ${input.summary.totalReceivables.toLocaleString()}`],
-    ['Supplier Payables', `Rs ${input.summary.totalPayables.toLocaleString()}`],
+    ['Total Sales Revenue', `Rs ${fmtNum(input.summary.revenue)}`],
+    ['Cost of Goods Sold (COGS)', `Rs ${fmtNum(totalCogs)}`],
+    ['Gross Trading Profit', `Rs ${fmtNum(input.summary.grossProfit)} (${marginPct}%)`],
+    ['Total Operating Expenses', `Rs ${fmtNum(input.summary.expenses)}`],
+    ['Net Profit (After Expenses)', `Rs ${fmtNum(input.summary.netProfit)}`],
+    ['Inventory Valuation on Hand', `Rs ${fmtNum(input.summary.stockEvaluation)}`],
+    ['Customer Receivables', `Rs ${fmtNum(input.summary.totalReceivables)}`],
+    ['Supplier Payables', `Rs ${fmtNum(input.summary.totalPayables)}`],
   ];
 
   pdf.setFillColor(249, 245, 235);
@@ -413,7 +414,7 @@ export function buildProfitReportPdfBytes(input: {
   pdf.setFont('helvetica', 'normal');
   for (const [cat, amt] of catTotals.entries()) {
     pdf.text(cat, 16, y);
-    pdf.text(`Rs ${amt.toLocaleString()}`, 193, y, { align: 'right' });
+    pdf.text(`Rs ${fmtNum(amt)}`, 193, y, { align: 'right' });
     y += 5.5;
   }
 
@@ -438,8 +439,8 @@ export function buildProfitReportPdfBytes(input: {
     }
     pdf.text(row.customerName.slice(0, 38), 16, y);
     pdf.text(String(row.invoiceCount), 105, y, { align: 'right' });
-    pdf.text(`Rs ${row.revenue.toLocaleString()}`, 138, y, { align: 'right' });
-    pdf.text(`Rs ${row.profit.toLocaleString()}`, 170, y, { align: 'right' });
+    pdf.text(`Rs ${fmtNum(row.revenue)}`, 138, y, { align: 'right' });
+    pdf.text(`Rs ${fmtNum(row.profit)}`, 170, y, { align: 'right' });
     pdf.text(`${row.marginPct}%`, 193, y, { align: 'right' });
     y += 5.5;
   }
@@ -471,8 +472,8 @@ export function buildProfitReportPdfBytes(input: {
       }
       pdf.text(row.brand.slice(0, 34), 16, y);
       pdf.text(`${row.unitsSold} pc`, 105, y, { align: 'right' });
-      pdf.text(`Rs ${row.revenue.toLocaleString()}`, 138, y, { align: 'right' });
-      pdf.text(`Rs ${row.profit.toLocaleString()}`, 170, y, { align: 'right' });
+      pdf.text(`Rs ${fmtNum(row.revenue)}`, 138, y, { align: 'right' });
+      pdf.text(`Rs ${fmtNum(row.profit)}`, 170, y, { align: 'right' });
       pdf.text(`${row.marginPct}%`, 193, y, { align: 'right' });
       y += 5.5;
     }
@@ -514,8 +515,8 @@ export function buildPartyLedgerPdfBytes(input: {
 
   pdf.setFont('helvetica', 'bold');
   pdf.setFontSize(9);
-  pdf.text(`Opening Balance: Rs ${input.statement.openingBeforeRange.toLocaleString()}`, 14, y);
-  pdf.text(`Closing Balance Due: Rs ${input.statement.closingBalance.toLocaleString()}`, 196, y, {
+  pdf.text(`Opening Balance: Rs ${fmtNum(input.statement.openingBeforeRange)}`, 14, y);
+  pdf.text(`Closing Balance Due: Rs ${fmtNum(input.statement.closingBalance)}`, 196, y, {
     align: 'right',
   });
 
@@ -542,9 +543,9 @@ export function buildPartyLedgerPdfBytes(input: {
     pdf.text((row.entry.note || row.entry.entryType).slice(0, 32), 35, y);
     pdf.text(row.refNo.slice(0, 11), 98, y);
     pdf.text(row.voucherNo.slice(0, 10), 120, y);
-    pdf.text(row.entry.debit > 0 ? row.entry.debit.toLocaleString() : '-', 148, y, { align: 'right' });
-    pdf.text(row.entry.credit > 0 ? row.entry.credit.toLocaleString() : '-', 172, y, { align: 'right' });
-    pdf.text(row.runningBalance.toLocaleString(), 195, y, { align: 'right' });
+    pdf.text(row.entry.debit > 0 ? fmtNum(row.entry.debit) : '-', 148, y, { align: 'right' });
+    pdf.text(row.entry.credit > 0 ? fmtNum(row.entry.credit) : '-', 172, y, { align: 'right' });
+    pdf.text(fmtNum(row.runningBalance), 195, y, { align: 'right' });
     y += 5.4;
   }
 
@@ -553,7 +554,7 @@ export function buildPartyLedgerPdfBytes(input: {
   y += 6;
   pdf.setFont('helvetica', 'bold');
   pdf.text(
-    `Totals — Debit: Rs ${input.statement.totalDebit.toLocaleString()} · Credit: Rs ${input.statement.totalCredit.toLocaleString()} · Balance Due: Rs ${input.statement.closingBalance.toLocaleString()}`,
+    `Totals — Debit: Rs ${fmtNum(input.statement.totalDebit)} · Credit: Rs ${fmtNum(input.statement.totalCredit)} · Balance Due: Rs ${fmtNum(input.statement.closingBalance)}`,
     14,
     y
   );
@@ -670,9 +671,9 @@ export async function buildInvoiceImageBlob(
     ctx.fillText(label, 80, y);
     ctx.textAlign = 'right';
     ctx.fillText(qtyStr, 530, y);
-    ctx.fillText(`Rs ${line.sellRate.toLocaleString()}`, 635, y);
+    ctx.fillText(`Rs ${fmtNum(line.sellRate)}`, 635, y);
     ctx.font = 'bold 12.5px system-ui, sans-serif';
-    ctx.fillText(`Rs ${line.lineTotal.toLocaleString()}`, width - 46, y);
+    ctx.fillText(`Rs ${fmtNum(line.lineTotal)}`, width - 46, y);
     ctx.font = '12.5px system-ui, sans-serif';
 
     ctx.strokeStyle = '#e5e7eb';
@@ -700,7 +701,7 @@ export async function buildInvoiceImageBlob(
   ctx.fillText(`Total Pieces: ${totalPieces} pcs`, 36, y);
   ctx.textAlign = 'right';
   ctx.font = 'bold 18px system-ui, sans-serif';
-  ctx.fillText(`Grand Total: Rs ${invoice.subtotal.toLocaleString()}`, width - 36, y);
+  ctx.fillText(`Grand Total: Rs ${fmtNum(invoice.subtotal)}`, width - 36, y);
 
   y += 24;
   ctx.textAlign = 'left';
@@ -712,7 +713,7 @@ export async function buildInvoiceImageBlob(
     y += 24;
     ctx.fillStyle = '#c62828';
     ctx.font = 'bold 14px system-ui, sans-serif';
-    ctx.fillText(`Balance Due: Rs ${netLedgerDue.toLocaleString()}`, 36, y);
+    ctx.fillText(`Balance Due: Rs ${fmtNum(netLedgerDue)}`, 36, y);
   }
   if (invoice.comment) {
     y += 24;
@@ -785,9 +786,9 @@ export async function sharePartyLedgerPdf(input: {
     `*UMAIR AUTOS — PARTY KHATA STATEMENT*`,
     `Party: *${input.customer.name}* (${input.customer.city})`,
     `Period: ${rangeText}`,
-    `Opening: Rs ${input.statement.openingBeforeRange.toLocaleString()}`,
-    `Debit: Rs ${input.statement.totalDebit.toLocaleString()} · Credit: Rs ${input.statement.totalCredit.toLocaleString()}`,
-    `*Closing Balance Due: Rs ${input.statement.closingBalance.toLocaleString()}*`,
+    `Opening: Rs ${fmtNum(input.statement.openingBeforeRange)}`,
+    `Debit: Rs ${fmtNum(input.statement.totalDebit)} · Credit: Rs ${fmtNum(input.statement.totalCredit)}`,
+    `*Closing Balance Due: Rs ${fmtNum(input.statement.closingBalance)}*`,
   ].join('\n');
 
   return shareOrWhatsAppLedgerPdf({
@@ -815,8 +816,8 @@ export function buildSupplierLedgerPdfBytes(input: {
 
   pdf.setFont('helvetica', 'bold');
   pdf.setFontSize(9);
-  pdf.text(`Opening Payable: Rs ${input.statement.openingBeforeRange.toLocaleString()}`, 14, y);
-  pdf.text(`Closing Payable: Rs ${input.statement.closingBalance.toLocaleString()}`, 196, y, {
+  pdf.text(`Opening Payable: Rs ${fmtNum(input.statement.openingBeforeRange)}`, 14, y);
+  pdf.text(`Closing Payable: Rs ${fmtNum(input.statement.closingBalance)}`, 196, y, {
     align: 'right',
   });
 
@@ -843,9 +844,9 @@ export function buildSupplierLedgerPdfBytes(input: {
     pdf.text((row.entry.note || row.entry.entryType).slice(0, 32), 35, y);
     pdf.text(row.refNo.slice(0, 11), 98, y);
     pdf.text(row.voucherNo.slice(0, 10), 120, y);
-    pdf.text(row.entry.debit > 0 ? row.entry.debit.toLocaleString() : '-', 148, y, { align: 'right' });
-    pdf.text(row.entry.credit > 0 ? row.entry.credit.toLocaleString() : '-', 172, y, { align: 'right' });
-    pdf.text(row.runningBalance.toLocaleString(), 195, y, { align: 'right' });
+    pdf.text(row.entry.debit > 0 ? fmtNum(row.entry.debit) : '-', 148, y, { align: 'right' });
+    pdf.text(row.entry.credit > 0 ? fmtNum(row.entry.credit) : '-', 172, y, { align: 'right' });
+    pdf.text(fmtNum(row.runningBalance), 195, y, { align: 'right' });
     y += 5.4;
   }
 
@@ -854,7 +855,7 @@ export function buildSupplierLedgerPdfBytes(input: {
   y += 6;
   pdf.setFont('helvetica', 'bold');
   pdf.text(
-    `Totals — Paid: Rs ${input.statement.totalDebit.toLocaleString()} · Billed: Rs ${input.statement.totalCredit.toLocaleString()} · Closing Payable: Rs ${input.statement.closingBalance.toLocaleString()}`,
+    `Totals — Paid: Rs ${fmtNum(input.statement.totalDebit)} · Billed: Rs ${fmtNum(input.statement.totalCredit)} · Closing Payable: Rs ${fmtNum(input.statement.closingBalance)}`,
     14,
     y
   );
@@ -886,9 +887,9 @@ export async function shareSupplierLedgerPdf(input: {
     `*UMAIR AUTOS — SUPPLIER KHATA STATEMENT*`,
     `Supplier: *${input.supplier.vendorName}* (${input.supplier.city})`,
     `Period: ${rangeText}`,
-    `Opening Payable: Rs ${input.statement.openingBeforeRange.toLocaleString()}`,
-    `Billed: Rs ${input.statement.totalCredit.toLocaleString()} · Paid: Rs ${input.statement.totalDebit.toLocaleString()}`,
-    `*Closing Payable: Rs ${input.statement.closingBalance.toLocaleString()}*`,
+    `Opening Payable: Rs ${fmtNum(input.statement.openingBeforeRange)}`,
+    `Billed: Rs ${fmtNum(input.statement.totalCredit)} · Paid: Rs ${fmtNum(input.statement.totalDebit)}`,
+    `*Closing Payable: Rs ${fmtNum(input.statement.closingBalance)}*`,
   ].join('\n');
 
   return shareOrWhatsAppLedgerPdf({
@@ -910,7 +911,7 @@ export function buildCashFlowPdfBytes(input: {
   let y = drawBrandedPdfHeader(
     pdf,
     'UMAIR AUTOS — CASH FLOW STATEMENT',
-    `Range: ${input.rangeLabel} · Cash in Hand: Rs ${input.cashInHand.toLocaleString()} · Bank: Rs ${input.bankBalance.toLocaleString()}`,
+    `Range: ${input.rangeLabel} · Cash in Hand: Rs ${fmtNum(input.cashInHand)} · Bank: Rs ${fmtNum(input.bankBalance)}`,
     input.logoDataUrl
   );
 
@@ -938,10 +939,10 @@ export function buildCashFlowPdfBytes(input: {
     pdf.text(tx.date, 15, y);
     pdf.text(`${tx.partyOrTitle}`.slice(0, 32), 35, y);
     pdf.text(tx.method, 98, y);
-    pdf.text(inflow > 0 ? `+${inflow.toLocaleString()}` : '-', 124, y, { align: 'right' });
-    pdf.text(outflow > 0 ? `-${outflow.toLocaleString()}` : '-', 148, y, { align: 'right' });
-    pdf.text(tx.runningCash.toLocaleString(), 172, y, { align: 'right' });
-    pdf.text(tx.runningBank.toLocaleString(), 195, y, { align: 'right' });
+    pdf.text(inflow > 0 ? `+${fmtNum(inflow)}` : '-', 124, y, { align: 'right' });
+    pdf.text(outflow > 0 ? `-${fmtNum(outflow)}` : '-', 148, y, { align: 'right' });
+    pdf.text(fmtNum(tx.runningCash), 172, y, { align: 'right' });
+    pdf.text(fmtNum(tx.runningBank), 195, y, { align: 'right' });
     y += 5.4;
   }
 

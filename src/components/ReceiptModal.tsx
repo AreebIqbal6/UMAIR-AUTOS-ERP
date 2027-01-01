@@ -23,6 +23,7 @@ import { saveInvoiceBackupBundle } from '../utils/autoBackup';
 import { isEditableTarget } from '../utils/keyboard';
 import { printInvoiceToLanPrinter } from '../utils/thermalPrint';
 import { isTauriDesktop } from '../utils/updater';
+import { fmtNum } from '../utils/format';
 
 interface ReceiptModalProps {
   invoice: Invoice | null;
@@ -619,10 +620,10 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                                     : `${line.qty} pc`}
                                 </td>
                                 <td className="py-1.5 px-1.5 border-x border-[#e0e0e0] text-right tabular-nums">
-                                  Rs {line.sellRate.toLocaleString()}/{line.unitMode}
+                                  Rs {fmtNum(line.sellRate)}/{line.unitMode}
                                 </td>
                                 <td className="py-1.5 px-1.5 border-x border-[#e0e0e0] text-right font-bold text-[#212121] tabular-nums">
-                                  Rs {line.lineTotal.toLocaleString()}
+                                  Rs {fmtNum(line.lineTotal)}
                                 </td>
                               </tr>
                             ))}
@@ -635,14 +636,14 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                             <div className="flex items-center justify-between w-64 text-[13.5px] font-bold">
                               <span className="text-[#0f2a4d] uppercase">GRAND TOTAL</span>
                               <span className="font-mono text-[#212121] tabular-nums">
-                                Rs {invoice.subtotal.toLocaleString()}
+                                Rs {fmtNum(invoice.subtotal)}
                               </span>
                             </div>
                             {netLedgerDue !== undefined && (
                               <div className="flex items-center justify-between w-64 text-[12px] font-bold text-[#c62828]">
                                 <span>Balance Due:</span>
                                 <span className="font-mono tabular-nums">
-                                  Rs {netLedgerDue.toLocaleString()}
+                                  Rs {fmtNum(netLedgerDue)}
                                 </span>
                               </div>
                             )}

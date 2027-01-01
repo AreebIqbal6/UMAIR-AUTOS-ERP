@@ -30,7 +30,6 @@ import { MainNavId, TopNav } from './components/TopNav';
 import { FloatingDock } from './components/FloatingDock';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { OfflineIndicator } from './components/OfflineIndicator';
-import { VersionGate } from './components/VersionGate';
 import { PageHeader } from './components/PageHeader';
 import { AppModals, ModalType } from './components/AppModals';
 import { QuickCreateModals, QuickCreateType } from './components/QuickCreateModals';
@@ -632,7 +631,6 @@ export function App() {
   if (!isSignedIn) {
     return (
       <>
-        <VersionGate />
         <LoginView
           isCloudMode={isCloudMode}
           onSuccess={(role, email) => {
@@ -909,7 +907,6 @@ export function App() {
         pendingApprovalsCount={pendingApprovalsCount}
         onSelectNav={(nav) => navigate(nav)}
       />
-      <VersionGate />
 
       {modal && (
         <AppModals

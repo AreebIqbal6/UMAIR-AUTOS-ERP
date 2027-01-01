@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo } from 'react';
 import { CaretRight } from '@phosphor-icons/react';
+import { fmtNum } from '../utils/format';
 
 interface PageHeaderProps {
   breadcrumbs: string[];
@@ -82,7 +83,7 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
         <div className="flex items-center gap-2.5">
           <div className="leading-tight">
             <div className="text-[11.5px] font-semibold text-[var(--text-primary)] tabular-nums">
-              {totalUnits.toLocaleString()} units on hand
+              {fmtNum(totalUnits)} units on hand
             </div>
             <div className="text-[10.5px] text-[var(--text-muted)] tabular-nums">
               {lowStockCount} below reorder

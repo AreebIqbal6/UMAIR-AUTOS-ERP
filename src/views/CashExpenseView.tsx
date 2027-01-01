@@ -7,6 +7,7 @@ import { ZReportModal } from '../components/ZReportModal';
 import { DatePickerInput } from '../components/DatePickerInput';
 import { AmountInWordsHint } from '../components/AmountInWordsHint';
 import { getKarachiTodayIso } from '../utils/date';
+import { fmtNum } from '../utils/format';
 
 export const CashExpenseView: React.FC<{ onShowToast: (msg: string) => void }> = ({
   onShowToast,
@@ -103,10 +104,10 @@ export const CashExpenseView: React.FC<{ onShowToast: (msg: string) => void }> =
             <Coins size={14} /> Cash in Drawer Now
           </div>
           <div className="text-[26px] font-semibold tracking-[-0.03em] tabular-nums mt-1.5">
-            Rs {drawer.cashInDrawer.toLocaleString()}
+            Rs {fmtNum(drawer.cashInDrawer)}
           </div>
           <div className="text-[11px] text-[var(--text-kpi-hero-muted)] mt-1 tabular-nums">
-            Opening Rs {openingCash.toLocaleString()} · Click to Count Drawer &gt;
+            Opening Rs {fmtNum(openingCash)} · Click to Count Drawer &gt;
           </div>
         </button>
 
@@ -120,7 +121,7 @@ export const CashExpenseView: React.FC<{ onShowToast: (msg: string) => void }> =
             <span>Cash Inflows (Receipts &amp; Sales)</span>
           </div>
           <div className="text-[26px] font-semibold tracking-[-0.03em] text-[var(--accent-emerald)] tabular-nums mt-1.5">
-            Rs {drawer.cashInflows.toLocaleString()}
+            Rs {fmtNum(drawer.cashInflows)}
           </div>
           <div className="text-[11px] text-[var(--text-muted)] mt-1">
             Physical cash collected · View Shift History &gt;
@@ -137,7 +138,7 @@ export const CashExpenseView: React.FC<{ onShowToast: (msg: string) => void }> =
             <span>Cash Expenses Paid</span>
           </div>
           <div className="text-[26px] font-semibold tracking-[-0.03em] text-[var(--accent-coral)] tabular-nums mt-1.5">
-            Rs {drawer.cashExpenses.toLocaleString()}
+            Rs {fmtNum(drawer.cashExpenses)}
           </div>
           <div className="text-[11px] text-[var(--text-muted)] mt-1">
             {cashExpensesList.length} cash vouchers · Click to inspect &gt;
@@ -243,7 +244,7 @@ export const CashExpenseView: React.FC<{ onShowToast: (msg: string) => void }> =
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     <span className={`font-semibold tabular-nums ${ex.status === 'void' ? 'line-through text-[var(--text-muted)]' : 'text-[var(--accent-coral)]'}`}>
-                      −Rs {ex.amount.toLocaleString()}
+                      −Rs {fmtNum(ex.amount)}
                     </span>
                     {canVoid && ex.status !== 'void' && (
                       <button
@@ -353,7 +354,7 @@ export const CashExpenseView: React.FC<{ onShowToast: (msg: string) => void }> =
                   ? 'Enter count'
                   : previewVariance === 0
                     ? 'Exact Match (Rs 0)'
-                    : `${previewVariance > 0 ? '+' : ''}Rs ${previewVariance.toLocaleString()}`}
+                    : `${previewVariance > 0 ? '+' : ''}Rs ${fmtNum(previewVariance)}`}
               </span>
             </div>
             <input
@@ -392,14 +393,14 @@ export const CashExpenseView: React.FC<{ onShowToast: (msg: string) => void }> =
                 <div className="flex items-center gap-3">
                   <div className="text-right">
                     <div className="font-semibold text-[var(--text-primary)]">
-                      Counted Rs {s.countedCash.toLocaleString()}
+                      Counted Rs {fmtNum(s.countedCash)}
                     </div>
                     <div
                       className={`text-[10.5px] font-semibold ${
                         s.variance === 0 ? 'text-[var(--accent-emerald)]' : 'text-[var(--brand-crimson)]'
                       }`}
                     >
-                      Variance: Rs {s.variance.toLocaleString()}
+                      Variance: Rs {fmtNum(s.variance)}
                     </div>
                   </div>
                   <button

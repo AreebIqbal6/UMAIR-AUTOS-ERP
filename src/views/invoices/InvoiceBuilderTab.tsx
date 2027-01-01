@@ -28,6 +28,7 @@ import { DatePickerInput } from '../../components/DatePickerInput';
 import { ProductSearchCombobox, SearchableSelect } from '../../components/ProductSearchCombobox';
 import { LiveReceiptPreview } from '../../components/LiveReceiptPreview';
 import { AmountInWordsHint } from '../../components/AmountInWordsHint';
+import { fmtNum } from '../../utils/format';
 
 export interface DraftLine {
   key: string;
@@ -516,12 +517,12 @@ export const InvoiceBuilderTab: React.FC<InvoiceBuilderTabProps> = ({
                     }
                   >
                     <div className="font-semibold text-[var(--text-primary)]">
-                      Rs {amounts.lineTotal.toLocaleString()}
+                      Rs {fmtNum(amounts.lineTotal)}
                     </div>
                     {canShowProfit && (
                       <div className="text-[10.5px] text-[var(--accent-emerald)] font-medium">
-                        Cost Rs {(prod?.avgCost ?? 0).toLocaleString()} · +Rs{' '}
-                        {amounts.lineProfit.toLocaleString()}
+                        Cost Rs {fmtNum(prod?.avgCost ?? 0)} · +Rs{' '}
+                        {fmtNum(amounts.lineProfit)}
                       </div>
                     )}
                   </div>
@@ -531,7 +532,7 @@ export const InvoiceBuilderTab: React.FC<InvoiceBuilderTabProps> = ({
                   <div className="text-[10.5px] text-[var(--accent-blue)] flex items-center justify-between">
                     <span>
                       Last sold to {selectedBuilderCustomer?.name}:{' '}
-                      <strong>Rs {lastSold.rate.toLocaleString()}</strong> ({lastSold.date})
+                      <strong>Rs {fmtNum(lastSold.rate)}</strong> ({lastSold.date})
                     </span>
                     {Number(line.sellRate) !== lastSold.rate && (
                       <button
@@ -637,7 +638,7 @@ export const InvoiceBuilderTab: React.FC<InvoiceBuilderTabProps> = ({
             <div>
               <span className="text-[var(--text-muted)]">Subtotal: </span>
               <strong className="text-[16px] text-[var(--text-primary)]">
-                Rs {invoiceSubtotal.toLocaleString()}
+                Rs {fmtNum(invoiceSubtotal)}
               </strong>
               <AmountInWordsHint value={invoiceSubtotal} />
             </div>
@@ -645,7 +646,7 @@ export const InvoiceBuilderTab: React.FC<InvoiceBuilderTabProps> = ({
               <div>
                 <span className="text-[var(--text-muted)]">Est. Profit: </span>
                 <strong className="text-[var(--accent-emerald)]">
-                  Rs {invoiceProfit.toLocaleString()}
+                  Rs {fmtNum(invoiceProfit)}
                 </strong>
               </div>
             )}

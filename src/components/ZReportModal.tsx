@@ -3,6 +3,7 @@ import { Printer, X } from '@phosphor-icons/react';
 import type { ExpenseRecord, ShiftClosing } from '../schemas/erpSchemas';
 import type { CashDrawerSummary } from '../engine/ledger';
 import { isEditableTarget } from '../utils/keyboard';
+import { fmtNum } from '../utils/format';
 
 interface ZReportModalProps {
   shift: ShiftClosing | null;
@@ -113,26 +114,26 @@ export const ZReportModal: React.FC<ZReportModalProps> = ({
               </div>
               <div className="flex justify-between">
                 <span>Cash Inflows:</span>
-                <span>Rs {drawer.cashInflows.toLocaleString()}</span>
+                <span>Rs {fmtNum(drawer.cashInflows)}</span>
               </div>
               <div className="flex justify-between">
                 <span>Cash Expenses ({dayExpenses.length} on date):</span>
-                <span className="text-[#c62828]">-Rs {dayExpensesTotal.toLocaleString()}</span>
+                <span className="text-[#c62828]">-Rs {fmtNum(dayExpensesTotal)}</span>
               </div>
               <div className="flex justify-between">
                 <span>Bank Balance:</span>
-                <span>Rs {shift.bankTotal.toLocaleString()}</span>
+                <span>Rs {fmtNum(shift.bankTotal)}</span>
               </div>
             </div>
 
             <div className="space-y-1 tabular-nums text-[11px] border-b border-dashed border-[#6b7280] pb-2">
               <div className="flex justify-between">
                 <span>Expected Drawer:</span>
-                <strong>Rs {shift.expectedCash.toLocaleString()}</strong>
+                <strong>Rs {fmtNum(shift.expectedCash)}</strong>
               </div>
               <div className="flex justify-between">
                 <span>Physical Counted:</span>
-                <strong>Rs {shift.countedCash.toLocaleString()}</strong>
+                <strong>Rs {fmtNum(shift.countedCash)}</strong>
               </div>
               <div
                 className={`flex justify-between font-bold p-1 border ${
@@ -143,7 +144,7 @@ export const ZReportModal: React.FC<ZReportModalProps> = ({
               >
                 <span>VARIANCE:</span>
                 <span>
-                  {shift.variance > 0 ? '+' : ''}Rs {shift.variance.toLocaleString()}
+                  {shift.variance > 0 ? '+' : ''}Rs {fmtNum(shift.variance)}
                 </span>
               </div>
               {shift.note && <div className="text-[9.5px] italic text-[#4b5563]">Note: {shift.note}</div>}

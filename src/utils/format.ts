@@ -1,10 +1,19 @@
 export const WALKING_CUSTOMER_LABEL = 'Walking Customer (Cash)';
 
 /**
+ * Safely formats any numeric value (including undefined/null/NaN from stripped or legacy payloads).
+ */
+export function fmtNum(value: unknown, locale = 'en-US'): string {
+  const n = typeof value === 'number' ? value : Number(value);
+  return (Number.isFinite(n) ? n : 0).toLocaleString(locale);
+}
+
+/**
  * Formats integer PKR amount consistently with comma separators (e.g. "Rs 28,111,000").
  */
-export function formatPkr(amount: number): string {
-  const safe = Number.isFinite(amount) ? Math.round(amount) : 0;
+export function formatPkr(amount: unknown): string {
+  const n = typeof amount === 'number' ? amount : Number(amount);
+  const safe = Number.isFinite(n) ? Math.round(n) : 0;
   if (safe < 0) return `-Rs ${Math.abs(safe).toLocaleString('en-US')}`;
   return `Rs ${safe.toLocaleString('en-US')}`;
 }

@@ -22,6 +22,7 @@ import { shareFileWithFallback } from '../../utils/shareDocument';
 import { AmountInWordsHint } from '../../components/AmountInWordsHint';
 import { DatePickerInput } from '../../components/DatePickerInput';
 import { addDaysToIso, getKarachiTodayIso } from '../../utils/date';
+import { fmtNum } from '../../utils/format';
 
 export type DeskFilter = 'all' | 'overdue' | 'paid';
 
@@ -351,14 +352,14 @@ export const InvoiceDeskTab: React.FC<InvoiceDeskTabProps> = ({
                 </div>
 
                 <div className="text-right tabular-nums shrink-0">
-                  <div className="text-[13px] font-bold">Rs {inv.subtotal.toLocaleString()}</div>
+                  <div className="text-[13px] font-bold">Rs {fmtNum(inv.subtotal)}</div>
                   <div
                     className={`text-[10.5px] ${
                       isSelected ? 'text-slate-300' : 'text-[var(--text-muted)]'
                     }`}
                   >
                     {st && st.balanceDue > 0
-                      ? `Due Rs ${st.balanceDue.toLocaleString()}`
+                      ? `Due Rs ${fmtNum(st.balanceDue)}`
                       : inv.paymentMethod}
                   </div>
                 </div>
@@ -481,7 +482,7 @@ export const InvoiceDeskTab: React.FC<InvoiceDeskTabProps> = ({
                   Net Due
                 </div>
                 <div className="font-bold text-[var(--brand-crimson)] tabular-nums mt-0.5">
-                  Rs {(selectedStatusMeta?.balanceDue ?? 0).toLocaleString()}
+                  Rs {fmtNum(selectedStatusMeta?.balanceDue ?? 0)}
                 </div>
               </div>
             </div>
@@ -507,7 +508,7 @@ export const InvoiceDeskTab: React.FC<InvoiceDeskTabProps> = ({
                         </div>
                         <div className="text-[10.5px] text-[var(--text-muted)]">
                           Size {l.size}
-                          {canShowProfit && ` · Cost Rs ${(l.avgCostSnapshot ?? 0).toLocaleString()}`}
+                          {canShowProfit && ` · Cost Rs ${fmtNum(l.avgCostSnapshot ?? 0)}`}
                         </div>
                       </td>
                       <td className="py-2.5 px-2 whitespace-nowrap">
@@ -519,10 +520,10 @@ export const InvoiceDeskTab: React.FC<InvoiceDeskTabProps> = ({
                         {l.qty} pcs {l.unitMode === 'kg' ? `(${l.weightKg} kg)` : ''}
                       </td>
                       <td className="py-2.5 px-2 text-right whitespace-nowrap">
-                        Rs {l.sellRate.toLocaleString()}/{l.unitMode}
+                        Rs {fmtNum(l.sellRate)}/{l.unitMode}
                       </td>
                       <td className="py-2.5 pl-2 text-right font-bold text-[var(--text-primary)] whitespace-nowrap">
-                        Rs {l.lineTotal.toLocaleString()}
+                        Rs {fmtNum(l.lineTotal)}
                       </td>
                     </tr>
                   ))}
@@ -539,21 +540,21 @@ export const InvoiceDeskTab: React.FC<InvoiceDeskTabProps> = ({
               <div className="flex items-center justify-between w-64 text-[var(--text-muted)]">
                 <span>Bill Subtotal</span>
                 <span className="font-semibold text-[var(--text-primary)]">
-                  Rs {selectedInvoice.subtotal.toLocaleString()}
+                  Rs {fmtNum(selectedInvoice.subtotal)}
                 </span>
               </div>
               {canShowProfit && (
                 <div className="flex items-center justify-between w-64 text-[var(--accent-emerald)]">
                   <span>Gross Trading Profit</span>
                   <span className="font-semibold">
-                    +Rs {(selectedInvoice.totalProfit ?? 0).toLocaleString()}
+                    +Rs {fmtNum(selectedInvoice.totalProfit ?? 0)}
                   </span>
                 </div>
               )}
               <div className="flex items-center justify-between w-64 pt-1 border-t border-[var(--border-subtle)] text-[14px] font-bold text-[var(--text-primary)]">
                 <span>Balance due</span>
                 <span className="text-[var(--brand-crimson)]">
-                  Rs {(selectedStatusMeta?.balanceDue ?? 0).toLocaleString()}
+                  Rs {fmtNum(selectedStatusMeta?.balanceDue ?? 0)}
                 </span>
               </div>
             </div>
@@ -651,7 +652,7 @@ export const InvoiceDeskTab: React.FC<InvoiceDeskTabProps> = ({
                   >
                     {selectedInvoice.lines.map((l, idx) => (
                       <option key={`${l.productId}-${idx}`} value={l.productId}>
-                        {l.brand} · {l.productName} ({l.qty} pcs @ Rs {l.sellRate.toLocaleString()})
+                        {l.brand} · {l.productName} ({l.qty} pcs @ Rs {fmtNum(l.sellRate)})
                       </option>
                     ))}
                   </select>

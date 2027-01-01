@@ -2,6 +2,7 @@ import React from 'react';
 import type { Customer, Product } from '../schemas/erpSchemas';
 import type { LineAmountResult } from '../engine/costing';
 import { amountToWordsPkr } from '../utils/currency';
+import { fmtNum } from '../utils/format';
 
 interface LiveReceiptLine {
   key: string;
@@ -127,10 +128,10 @@ export const LiveReceiptPreview: React.FC<LiveReceiptPreviewProps> = ({
                     {l.unitMode === 'kg' ? `${l.qty}pc (${l.weightKg}kg)` : `${l.qty} pc`}
                   </td>
                   <td className="py-1.5 px-1 text-right text-[#374151]">
-                    {l.sellRate.toLocaleString()}
+                    {fmtNum(l.sellRate)}
                   </td>
                   <td className="py-1.5 px-1 text-right font-bold text-[#111827]">
-                    Rs {l.amounts.lineTotal.toLocaleString()}
+                    Rs {fmtNum(l.amounts.lineTotal)}
                   </td>
                 </tr>
               ))
@@ -146,18 +147,18 @@ export const LiveReceiptPreview: React.FC<LiveReceiptPreviewProps> = ({
         </div>
         <div className="flex items-center justify-between text-[14px] font-bold text-[#0f2a4d]">
           <span>THIS BILL TOTAL</span>
-          <span>Rs {subtotal.toLocaleString()}</span>
+          <span>Rs {fmtNum(subtotal)}</span>
         </div>
         {currentBillDue > 0 && (
           <div className="flex items-center justify-between text-[11px] font-bold text-[#c62828]">
             <span>This Bill Due:</span>
-            <span>Rs {currentBillDue.toLocaleString()}</span>
+            <span>Rs {fmtNum(currentBillDue)}</span>
           </div>
         )}
         {showPreviousKhata && (
           <div className="flex items-center justify-between text-[10.5px] font-semibold text-[#6b7280]">
             <span>Previous Khata Balance:</span>
-            <span>Rs {previousLedgerBalance.toLocaleString()}</span>
+            <span>Rs {fmtNum(previousLedgerBalance)}</span>
           </div>
         )}
         <div className="text-[9.5px] italic text-[#6b7280] pt-0.5">

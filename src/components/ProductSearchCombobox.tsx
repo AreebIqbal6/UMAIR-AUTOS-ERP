@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { MagnifyingGlass, X } from '@phosphor-icons/react';
 import type { BrandMeta, Product, Warehouse } from '../schemas/erpSchemas';
 import { getTotalStock, matchesProductQuery } from '../engine/inventory';
+import { fmtNum } from '../utils/format';
 
 interface ProductSearchComboboxProps {
   products: readonly Product[];
@@ -171,7 +172,7 @@ export const ProductSearchCombobox: React.FC<ProductSearchComboboxProps> = ({
                   </div>
                 </div>
                 <div className="text-right tabular-nums shrink-0">
-                  <div className="font-bold">Rs {p.sellPrice.toLocaleString()}</div>
+                  <div className="font-bold">Rs {fmtNum(p.sellPrice)}</div>
                   <div
                     className={`text-[10px] ${
                       isHighlighted
@@ -181,7 +182,7 @@ export const ProductSearchCombobox: React.FC<ProductSearchComboboxProps> = ({
                           : 'text-[var(--brand-crimson)]'
                     }`}
                   >
-                    {showCostHint ? `Cost Rs ${(p.avgCost ?? 0).toLocaleString()} · ` : ''}
+                    {showCostHint ? `Cost Rs ${fmtNum(p.avgCost ?? 0)} · ` : ''}
                     {total} pcs
                   </div>
                 </div>

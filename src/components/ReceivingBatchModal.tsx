@@ -2,6 +2,7 @@ import React, { useEffect } from 'react';
 import { DownloadSimple, Printer, X } from '@phosphor-icons/react';
 import type { ReceivingBatch } from '../schemas/erpSchemas';
 import { exportReceivingBatchPdf } from '../utils/exportPdf';
+import { fmtNum } from '../utils/format';
 
 interface ReceivingBatchModalProps {
   batch: ReceivingBatch | null;
@@ -132,9 +133,9 @@ export const ReceivingBatchModal: React.FC<ReceivingBatchModalProps> = ({
                     {l.brand} · {l.productName}
                   </td>
                   <td className="py-2 px-2 text-right font-semibold">{l.qty} pcs</td>
-                  <td className="py-2 px-2 text-right">Rs {l.unitCost.toLocaleString()}</td>
+                  <td className="py-2 px-2 text-right">Rs {fmtNum(l.unitCost)}</td>
                   <td className="py-2 px-2 text-right font-bold">
-                    Rs {l.lineTotal.toLocaleString()}
+                    Rs {fmtNum(l.lineTotal)}
                   </td>
                 </tr>
               ))}
@@ -143,7 +144,7 @@ export const ReceivingBatchModal: React.FC<ReceivingBatchModalProps> = ({
 
           <div className="pt-3 border-t-2 border-[#0f2a4d] flex items-center justify-between text-[13px] font-bold tabular-nums">
             <span>TOTAL RECEIVED: {batch.totalQty} pcs</span>
-            <span>BATCH COST: Rs {batch.totalCost.toLocaleString()}</span>
+            <span>BATCH COST: Rs {fmtNum(batch.totalCost)}</span>
           </div>
           {batch.note && (
             <div className="text-[11px] text-[#525866]">Note: {batch.note}</div>

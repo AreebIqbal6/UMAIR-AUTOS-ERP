@@ -47,6 +47,7 @@ import {
 } from '../../schemas/erpSchemas.js';
 import { emitOwnerAlert } from '../middleware/deviceContext.js';
 import { getKarachiTodayIso } from '../../utils/date.js';
+import { fmtNum } from '../../utils/format.js';
 
 function makeServerId(prefix: string): string {
   return `${prefix}-${randomUUID()}`;
@@ -186,7 +187,7 @@ export async function fetchBootstrapSnapshot(
       stockByGodam: stockMap,
     };
     if (!canViewCostAndOwnerData) {
-      return { ...base, batches: [] };
+      return { ...base, avgCost: 0, batches: [] };
     }
     const batches = batchRows
       .filter((b) => b.productId === p.id)
@@ -216,7 +217,9 @@ export async function fetchBootstrapSnapshot(
           sellRate: l.sellRate,
           lineTotal: l.lineTotal,
         };
-        if (!canViewCostAndOwnerData) return baseLine;
+        if (!canViewCostAndOwnerData) {
+          return { ...baseLine, avgCostSnapshot: 0, lineProfit: 0 };
+        }
         return {
           ...baseLine,
           avgCostSnapshot: l.avgCostSnapshot,
@@ -247,7 +250,9 @@ export async function fetchBootstrapSnapshot(
       deviceName: inv.deviceName,
       lines,
     };
-    if (!canViewCostAndOwnerData) return baseInv;
+    if (!canViewCostAndOwnerData) {
+      return { ...baseInv, totalProfit: 0 };
+    }
     return { ...baseInv, totalProfit: inv.totalProfit };
   });
 
@@ -391,9 +396,9 @@ export async function fetchBootstrapSnapshot(
         })),
     receivingBatches: hydratedReceivingBatches,
     approvals: isCounter ? [] : approvalRows,
-    openingCash: opening.openingCash,
-    openingBank: isCounter ? 0 : opening.openingBank,
-    openingPayable: isCounter ? 0 : opening.openingPayable,
+    openingCash: Number(opening.openingCash) || 0,
+    openingBank: isCounter ? 0 : Number(opening.openingBank) || 0,
+    openingPayable: isCounter ? 0 : Number(opening.openingPayable) || 0,
     startDate: opening.startDate,
     booksLockedUntil: opening.booksLockedUntil ?? null,
     ownerAlerts: isCounter
@@ -706,7 +711,7 @@ export async function txCreateInvoice(
       actorRole: input.actorRole,
       actorName: input.actorName,
       title: `${invoiceId} ${isDraft ? 'draft saved' : 'billed'} from ${input.deviceName}`,
-      detail: `${customer.name} · Rs ${subtotal.toLocaleString()} (${input.paymentMethod})${
+      detail: `${customer.name} · Rs ${fmtNum(subtotal)} (${input.paymentMethod})${
         input.dueDate ? ` · Due ${input.dueDate}` : ''
       }`,
       refId: invoiceId,
@@ -782,7 +787,7 @@ export async function txAddStockIntake(
       actorRole: input.actorRole,
       actorName: input.actorName,
       title: `Stock intake +${input.qty} into ${input.godam}`,
-      detail: `${prod.brand} ${prod.name} · New Avg Rs ${newAvg.toLocaleString()}`,
+      detail: `${prod.brand} ${prod.name} · New Avg Rs ${fmtNum(newAvg)}`,
       refId: prod.id,
     });
 
@@ -942,7 +947,7 @@ export async function txScanOverdueInvoices(db: ErpDatabase, referenceDate: stri
       actorRole: 'admin1',
       actorName: 'Scheduler',
       title: `Overdue Payment · ${inv.customerName}`,
-      detail: `${inv.id} due on ${inv.dueDate} · Balance Rs ${dueLeft.toLocaleString()}`,
+      detail: `${inv.id} due on ${inv.dueDate} · Balance Rs ${fmtNum(dueLeft)}`,
       refId: inv.id,
       idempotencyKey: `overdue:${inv.id}:${referenceDate}`,
     });
@@ -1118,7 +1123,7 @@ export async function txReceiveBatchInvoice(
       actorRole: input.actorRole,
       actorName: input.actorName,
       title: `${batchId} received +${totalQty} pcs -> ${input.godam}`,
-      detail: `${input.supplierName} · Rs ${totalCost.toLocaleString()}`,
+      detail: `${input.supplierName} · Rs ${fmtNum(totalCost)}`,
       refId: batchId,
     });
 
@@ -1166,7 +1171,7 @@ export async function txLedgerAdjustment(
       actorRole: input.actorRole,
       actorName: input.actorName,
       title: `${input.entryType} · ${cust.name}`,
-      detail: `${input.method} Rs ${input.amount.toLocaleString()} · ${input.note}`,
+      detail: `${input.method} Rs ${fmtNum(input.amount)} · ${input.note}`,
       refId: id,
     });
     return { ok: true as const, id };
@@ -1278,7 +1283,7 @@ export async function txProcessReturn(
       return {
         ok: false as const,
         status: 400 as const,
-        error: `Recheck amount: Rs ${enteredRate.toLocaleString()} exceeds max sold price (Rs ${maxSold.toLocaleString()}).`,
+        error: `Recheck amount: Rs ${fmtNum(enteredRate)} exceeds max sold price (Rs ${fmtNum(maxSold)}).`,
       };
     }
 
@@ -1360,7 +1365,7 @@ export async function txProcessReturn(
       actorRole: input.actorRole,
       actorName: input.actorName,
       title: `Return ${inv ? inv.id : cust.name} · ${prod.name}`,
-      detail: `${input.qty} pcs (${input.condition}) · ${refundMethod} Rs ${refundCredit.toLocaleString()}`,
+      detail: `${input.qty} pcs (${input.condition}) · ${refundMethod} Rs ${fmtNum(refundCredit)}`,
       refId: ledId,
     });
 
@@ -1765,7 +1770,7 @@ export async function txPostDraftInvoice(
       action: 'post',
       entityType: 'invoice',
       entityId: inv.id,
-      summary: `Posted draft ${inv.id} (${subtotal.toLocaleString()})`,
+      summary: `Posted draft ${inv.id} (${fmtNum(subtotal)})`,
     });
 
     return { ok: true as const, invoiceId: inv.id };

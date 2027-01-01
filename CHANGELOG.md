@@ -31,6 +31,9 @@ All notable releases of **Umair Autos ERP** (Web, PWA, and Windows Desktop Insta
 ## [1.0.0] - 2026-12-01
 - Initial Umair Autos wholesale radiator dealer ERP release covering 7 Karachi warehouses (`1FA`, `1FB`, `BSM`, `GSA–GSC`, `KRG`), weighted average costing, party khata, cash drawer Z-Reports, and offline IndexedDB backup vault.
 
+## [2.3.2] - 2027-01-01
+- Permanent fix for toLocaleString crash across all roles, root-level OTA auto-updater outside ErrorBoundary, universal numeric hydration, and CI guard
+
 ## [2.3.1] - 2027-01-01
 - Fix mobile 390px TopNav logo overlap by hiding the extra Sync pill below sm breakpoint and tightening logo max-width so UMAIR AUTOS, icons, Sign Out, and UA fit cleanly with zero overlap
 

@@ -3,6 +3,7 @@ import { WhatsappLogo } from '@phosphor-icons/react';
 import type { Customer, LedgerEntry } from '../../schemas/erpSchemas';
 import { computeCustomerBalance } from '../../engine/ledger';
 import { buildWhatsAppUrl } from '../../utils/whatsapp';
+import { fmtNum } from '../../utils/format';
 
 export const InvoiceAgingTab: React.FC<{
   customers: Customer[];
@@ -27,8 +28,8 @@ export const InvoiceAgingTab: React.FC<{
                   {c.name} <span className="font-normal text-[var(--text-muted)]">· {c.city}</span>
                 </div>
                 <div className="text-[11px] text-[var(--text-muted)] tabular-nums">
-                  Total billed Rs {bal.totalBilled.toLocaleString()} · Collected Rs{' '}
-                  {bal.totalPaid.toLocaleString()}
+                  Total billed Rs {fmtNum(bal.totalBilled)} · Collected Rs{' '}
+                  {fmtNum(bal.totalPaid)}
                 </div>
               </div>
               <div className="flex items-center gap-3">
@@ -39,12 +40,12 @@ export const InvoiceAgingTab: React.FC<{
                       : 'text-[var(--accent-emerald)]'
                   }`}
                 >
-                  Rs {bal.netReceivable.toLocaleString()}
+                  Rs {fmtNum(bal.netReceivable)}
                 </span>
                 {bal.netReceivable > 0 && (
                   <a
                     href={buildWhatsAppUrl(
-                      `Umair Autos (Karachi) Account Update (${c.name}): Open balance due is Rs ${bal.netReceivable.toLocaleString()}. Kindly arrange payment. — Umair Autos (Karachi)`
+                      `Umair Autos (Karachi) Account Update (${c.name}): Open balance due is Rs ${fmtNum(bal.netReceivable)}. Kindly arrange payment. — Umair Autos (Karachi)`
                     )}
                     target="_blank"
                     rel="noopener noreferrer"

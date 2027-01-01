@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import './index.css';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { VersionGate } from './components/VersionGate';
 import { initGlobalErrorTelemetry } from './utils/telemetry';
 import App from './App';
 
@@ -68,6 +69,7 @@ const queryClient = new QueryClient({
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
+    <VersionGate />
     <ErrorBoundary>
       <QueryClientProvider client={queryClient}>
         <App />

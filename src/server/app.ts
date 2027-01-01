@@ -69,6 +69,7 @@ import {
   VoidDocumentSchema,
 } from '../schemas/erpSchemas.js';
 import { getKarachiTodayIso } from '../utils/date.js';
+import { fmtNum } from '../utils/format.js';
 import {
   emitOwnerAlert,
   type RequestActorContext,
@@ -499,7 +500,7 @@ export function createErpApp() {
           return {
             ok: false as const,
             status: 409 as const,
-            error: `Overpayment blocked: Rs ${parsed.data.amount.toLocaleString()} exceeds due Rs ${remaining.toLocaleString()}.`,
+            error: `Overpayment blocked: Rs ${fmtNum(parsed.data.amount)} exceeds due Rs ${fmtNum(remaining)}.`,
           };
         }
         await tx
@@ -541,7 +542,7 @@ export function createErpApp() {
           return {
             ok: false as const,
             status: 409 as const,
-            error: `Overpayment blocked: Rs ${parsed.data.amount.toLocaleString()} exceeds balance due Rs ${bal.netReceivable.toLocaleString()}.`,
+            error: `Overpayment blocked: Rs ${fmtNum(parsed.data.amount)} exceeds balance due Rs ${fmtNum(bal.netReceivable)}.`,
           };
         }
       }
@@ -575,7 +576,7 @@ export function createErpApp() {
         actorRole: actor.role,
         actorName: actor.userName,
         title: `Payment received · ${customer.name}`,
-        detail: `Rs ${parsed.data.amount.toLocaleString()} (${parsed.data.method})`,
+        detail: `Rs ${fmtNum(parsed.data.amount)} (${parsed.data.method})`,
         refId: entryId,
         idempotencyKey: `pay:${entryId}`,
       });
@@ -644,7 +645,7 @@ export function createErpApp() {
         actorRole: actor.role,
         actorName: actor.userName,
         title: `Expense entered · ${parsed.data.title}`,
-        detail: `Rs ${parsed.data.amount.toLocaleString()} (${parsed.data.category})`,
+        detail: `Rs ${fmtNum(parsed.data.amount)} (${parsed.data.category})`,
         refId: id,
         idempotencyKey: `exp:${id}`,
       });
@@ -744,7 +745,7 @@ export function createErpApp() {
         actorRole: actor.role,
         actorName: actor.userName,
         title: `Shift closed · ${parsed.data.operatorName}`,
-        detail: `Counted Rs ${parsed.data.countedCash.toLocaleString()}`,
+        detail: `Counted Rs ${fmtNum(parsed.data.countedCash)}`,
         refId: shiftId,
         idempotencyKey: `shf:${shiftId}`,
       });
@@ -791,7 +792,7 @@ export function createErpApp() {
         actorRole: actor.role,
         actorName: actor.userName,
         title: `Opening stock updated (${parsed.data.godam})`,
-        detail: `${prod.brand} ${prod.name}: ${parsed.data.qty} pcs @ Rs ${parsed.data.avgCost.toLocaleString()}`,
+        detail: `${prod.brand} ${prod.name}: ${parsed.data.qty} pcs @ Rs ${fmtNum(parsed.data.avgCost)}`,
         refId: prod.id,
       });
     });
@@ -1986,7 +1987,7 @@ export function createErpApp() {
         actorRole: actor.role,
         actorName: actor.userName,
         title: 'Opening balances updated',
-        detail: `Cash Rs ${d.openingCash.toLocaleString()} · Bank Rs ${d.openingBank.toLocaleString()}`,
+        detail: `Cash Rs ${fmtNum(d.openingCash)} · Bank Rs ${fmtNum(d.openingBank)}`,
         refId: 'default',
       });
     });
@@ -2038,7 +2039,7 @@ export function createErpApp() {
         actorRole: actor.role,
         actorName: actor.userName,
         title: `Supplier added · ${d.vendorName}`,
-        detail: `${d.city || 'Karachi'}${d.openingPayable > 0 ? ` · Opening Rs ${d.openingPayable.toLocaleString()}` : ''}`,
+        detail: `${d.city || 'Karachi'}${d.openingPayable > 0 ? ` · Opening Rs ${fmtNum(d.openingPayable)}` : ''}`,
         refId: supId,
       });
     });
@@ -2152,7 +2153,7 @@ export function createErpApp() {
         return {
           ok: false as const,
           status: 409 as const,
-          error: `Overpayment blocked: Rs ${d.amount.toLocaleString()} exceeds payable Rs ${payable.toLocaleString()}.`,
+          error: `Overpayment blocked: Rs ${fmtNum(d.amount)} exceeds payable Rs ${fmtNum(payable)}.`,
         };
       }
       const ledId = sanitizeIdempotencyId('SPY', idemKey ?? undefined);

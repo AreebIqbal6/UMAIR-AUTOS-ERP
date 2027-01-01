@@ -31,6 +31,7 @@ import { SlidingTabs } from '../components/SlidingTabs';
 import { addDaysToIso, getKarachiTodayIso } from '../utils/date';
 import { exportProfitReportPdf } from '../utils/exportPdf';
 import { escapeCsvField, triggerBlobDownload } from '../utils/exportSafe';
+import { fmtNum } from '../utils/format';
 
 export const ReportingView: React.FC<{ onShowToast: (msg: string) => void }> = ({
   onShowToast,
@@ -322,10 +323,10 @@ export const ReportingView: React.FC<{ onShowToast: (msg: string) => void }> = (
             <span>Net Profit ({plReport.periodLabel})</span>
           </div>
           <div className="text-[26px] font-semibold tracking-[-0.03em] tabular-nums my-2">
-            {!showProfit ? 'Hidden' : `Rs ${plReport.netProfit.toLocaleString()}`}
+            {!showProfit ? 'Hidden' : `Rs ${fmtNum(plReport.netProfit)}`}
           </div>
           <span className="inline-flex w-fit px-2.5 py-0.5 rounded-full bg-[var(--bg-kpi-hero-chip)] text-[10.5px] font-medium tabular-nums">
-            {!showProfit ? 'Restricted' : `Gross Rs ${plReport.grossProfit.toLocaleString()}`}
+            {!showProfit ? 'Restricted' : `Gross Rs ${fmtNum(plReport.grossProfit)}`}
           </span>
         </article>
 
@@ -335,7 +336,7 @@ export const ReportingView: React.FC<{ onShowToast: (msg: string) => void }> = (
             <span>Overall Stock Evaluation</span>
           </div>
           <div className="text-[26px] font-semibold tracking-[-0.03em] tabular-nums my-2">
-            {!showProfit ? 'Hidden' : `Rs ${summary.stockEvaluation.toLocaleString()}`}
+            {!showProfit ? 'Hidden' : `Rs ${fmtNum(summary.stockEvaluation)}`}
           </div>
           <span className="inline-flex w-fit px-2.5 py-0.5 rounded-full bg-[var(--bg-kpi-accent-chip)] text-[10.5px] font-medium">
             {warehouses.length} Godowns
@@ -351,7 +352,7 @@ export const ReportingView: React.FC<{ onShowToast: (msg: string) => void }> = (
             {!showProfit ? 'Hidden' : `${plReport.grossMarginPct.toFixed(1)}%`}
           </div>
           <div className="text-[11px] text-[var(--text-muted)] tabular-nums">
-            Sales Rs {plReport.revenue.toLocaleString()}
+            Sales Rs {fmtNum(plReport.revenue)}
           </div>
         </article>
 
@@ -361,10 +362,10 @@ export const ReportingView: React.FC<{ onShowToast: (msg: string) => void }> = (
             <span>Receivable vs Payable</span>
           </div>
           <div className="text-[22px] font-semibold tracking-[-0.03em] text-[var(--accent-emerald)] tabular-nums my-2">
-            Rs {summary.totalReceivables.toLocaleString()}
+            Rs {fmtNum(summary.totalReceivables)}
           </div>
           <div className="text-[11px] text-[var(--text-muted)] font-medium tabular-nums">
-            Payable to Suppliers: Rs {summary.totalPayables.toLocaleString()}
+            Payable to Suppliers: Rs {fmtNum(summary.totalPayables)}
           </div>
         </article>
       </div>
@@ -420,7 +421,7 @@ export const ReportingView: React.FC<{ onShowToast: (msg: string) => void }> = (
                         {avg.label}
                       </div>
                       <div className={`text-[14px] font-bold tabular-nums mt-0.5 ${avg.cls}`}>
-                        Rs {avg.val.toLocaleString()}
+                        Rs {fmtNum(avg.val)}
                       </div>
                     </div>
                   ))}
@@ -450,16 +451,16 @@ export const ReportingView: React.FC<{ onShowToast: (msg: string) => void }> = (
                             {row.invoiceCount} ({row.unitsSold} pcs)
                           </td>
                           <td className="py-2.5 pr-3 text-right text-[var(--text-secondary)]">
-                            Rs {row.totalCost.toLocaleString()}
+                            Rs {fmtNum(row.totalCost)}
                           </td>
                           <td className="py-2.5 pr-3 text-right font-medium text-[var(--text-primary)]">
-                            Rs {row.totalSales.toLocaleString()}
+                            Rs {fmtNum(row.totalSales)}
                           </td>
                           <td className="py-2.5 pr-3 text-right font-semibold text-[var(--accent-emerald)]">
-                            Rs {row.grossProfit.toLocaleString()}
+                            Rs {fmtNum(row.grossProfit)}
                           </td>
                           <td className="py-2.5 pr-3 text-right text-[var(--brand-crimson)]">
-                            Rs {row.expenses.toLocaleString()}
+                            Rs {fmtNum(row.expenses)}
                           </td>
                           <td
                             className={`py-2.5 pr-3 text-right font-bold ${
@@ -468,7 +469,7 @@ export const ReportingView: React.FC<{ onShowToast: (msg: string) => void }> = (
                                 : 'text-[var(--brand-crimson)]'
                             }`}
                           >
-                            Rs {row.netProfit.toLocaleString()}
+                            Rs {fmtNum(row.netProfit)}
                           </td>
                           <td className="py-2.5 text-right font-semibold text-[var(--text-secondary)]">
                             {row.marginPct.toFixed(1)}%
@@ -493,19 +494,19 @@ export const ReportingView: React.FC<{ onShowToast: (msg: string) => void }> = (
                             {periodSeries.totals.invoiceCount} ({periodSeries.totals.unitsSold} pcs)
                           </td>
                           <td className="py-2.5 pr-3 text-right">
-                            Rs {periodSeries.totals.totalCost.toLocaleString()}
+                            Rs {fmtNum(periodSeries.totals.totalCost)}
                           </td>
                           <td className="py-2.5 pr-3 text-right">
-                            Rs {periodSeries.totals.totalSales.toLocaleString()}
+                            Rs {fmtNum(periodSeries.totals.totalSales)}
                           </td>
                           <td className="py-2.5 pr-3 text-right text-[var(--accent-emerald)]">
-                            Rs {periodSeries.totals.grossProfit.toLocaleString()}
+                            Rs {fmtNum(periodSeries.totals.grossProfit)}
                           </td>
                           <td className="py-2.5 pr-3 text-right text-[var(--brand-crimson)]">
-                            Rs {periodSeries.totals.expenses.toLocaleString()}
+                            Rs {fmtNum(periodSeries.totals.expenses)}
                           </td>
                           <td className="py-2.5 pr-3 text-right text-[var(--brand-navy)]">
-                            Rs {periodSeries.totals.netProfit.toLocaleString()}
+                            Rs {fmtNum(periodSeries.totals.netProfit)}
                           </td>
                           <td className="py-2.5 text-right">
                             {periodSeries.totals.marginPct.toFixed(1)}%
@@ -554,7 +555,7 @@ export const ReportingView: React.FC<{ onShowToast: (msg: string) => void }> = (
             <MarginGauge
               valuePct={!showProfit ? 0 : grossMarginPct}
               label={!showProfit ? 'Margin Hidden' : 'Current Gross Margin'}
-              sub={`Expenses Rs ${summary.expenses.toLocaleString()} · ${summary.hotProducts.length} active SKUs`}
+              sub={`Expenses Rs ${fmtNum(summary.expenses)} · ${summary.hotProducts.length} active SKUs`}
             />
           </section>
         </div>
@@ -649,33 +650,33 @@ export const ReportingView: React.FC<{ onShowToast: (msg: string) => void }> = (
                       <span className="text-[var(--text-secondary)]">
                         Gross Sales Revenue ({plReport.invoiceCount} bills · {plReport.unitsSold} pcs)
                       </span>
-                      <strong className="text-[var(--text-primary)]">Rs {plReport.revenue.toLocaleString()}</strong>
+                      <strong className="text-[var(--text-primary)]">Rs {fmtNum(plReport.revenue)}</strong>
                     </div>
                     <div className="px-4 py-2.5 flex justify-between">
                       <span className="text-[var(--text-secondary)]">Less: Customer Returns</span>
                       <span className="text-[var(--brand-crimson)] font-medium">
-                        −Rs {plReport.returnsAmount.toLocaleString()}
+                        −Rs {fmtNum(plReport.returnsAmount)}
                       </span>
                     </div>
                     <div className="px-4 py-2.5 flex justify-between bg-[var(--bg-surface-subtle)]/70 font-semibold">
                       <span>Net Sales Revenue</span>
-                      <span>Rs {(plReport.revenue - plReport.returnsAmount).toLocaleString()}</span>
+                      <span>Rs {fmtNum(plReport.revenue - plReport.returnsAmount)}</span>
                     </div>
                     <div className="px-4 py-2.5 flex justify-between">
                       <span className="text-[var(--text-secondary)]">Less: Cost of Goods Sold (COGS)</span>
-                      <span className="text-[var(--brand-crimson)] font-medium">−Rs {plReport.cogs.toLocaleString()}</span>
+                      <span className="text-[var(--brand-crimson)] font-medium">−Rs {fmtNum(plReport.cogs)}</span>
                     </div>
                     <div className="px-4 py-2.5 flex justify-between bg-[var(--bg-surface-subtle)] font-semibold">
                       <span>Gross Profit ({plReport.grossMarginPct.toFixed(1)}% margin)</span>
-                      <span className="text-[var(--accent-emerald)]">Rs {plReport.grossProfit.toLocaleString()}</span>
+                      <span className="text-[var(--accent-emerald)]">Rs {fmtNum(plReport.grossProfit)}</span>
                     </div>
                     <div className="px-4 py-2.5 flex justify-between">
                       <span className="text-[var(--text-secondary)]">Less: Operating Expenses (Cash &amp; Bank)</span>
-                      <span className="text-[var(--brand-crimson)] font-medium">−Rs {plReport.totalExpenses.toLocaleString()}</span>
+                      <span className="text-[var(--brand-crimson)] font-medium">−Rs {fmtNum(plReport.totalExpenses)}</span>
                     </div>
                     <div className="px-4 py-3 flex justify-between bg-[var(--brand-navy)] text-white font-bold text-[13px]">
                       <span>Net Profit ({plReport.netMarginPct.toFixed(1)}% net margin)</span>
-                      <span>Rs {plReport.netProfit.toLocaleString()}</span>
+                      <span>Rs {fmtNum(plReport.netProfit)}</span>
                     </div>
                   </div>
                 </div>
@@ -689,7 +690,7 @@ export const ReportingView: React.FC<{ onShowToast: (msg: string) => void }> = (
                       <div key={ex.category} className="flex justify-between tabular-nums">
                         <span className="text-[var(--text-secondary)]">{ex.category}</span>
                         <span className="font-semibold text-[var(--brand-crimson)]">
-                          Rs {ex.amount.toLocaleString()}
+                          Rs {fmtNum(ex.amount)}
                         </span>
                       </div>
                     ))}
@@ -715,16 +716,16 @@ export const ReportingView: React.FC<{ onShowToast: (msg: string) => void }> = (
                       <tr key={b.periodKey}>
                         <td className="py-2 pr-3 font-semibold text-[var(--text-primary)]">{b.periodKey}</td>
                         <td className="py-2 pr-3 text-right text-[var(--text-muted)]">{b.invoiceCount}</td>
-                        <td className="py-2 pr-3 text-right">Rs {b.revenue.toLocaleString()}</td>
-                        <td className="py-2 pr-3 text-right text-[var(--text-secondary)]">Rs {b.cogs.toLocaleString()}</td>
+                        <td className="py-2 pr-3 text-right">Rs {fmtNum(b.revenue)}</td>
+                        <td className="py-2 pr-3 text-right text-[var(--text-secondary)]">Rs {fmtNum(b.cogs)}</td>
                         <td className="py-2 pr-3 text-right text-[var(--accent-emerald)]">
-                          Rs {b.grossProfit.toLocaleString()}
+                          Rs {fmtNum(b.grossProfit)}
                         </td>
                         <td className="py-2 pr-3 text-right text-[var(--brand-crimson)]">
-                          Rs {b.expenses.toLocaleString()}
+                          Rs {fmtNum(b.expenses)}
                         </td>
                         <td className="py-2 text-right font-bold text-[var(--text-primary)]">
-                          Rs {b.netProfit.toLocaleString()}
+                          Rs {fmtNum(b.netProfit)}
                         </td>
                       </tr>
                     ))}
@@ -768,8 +769,8 @@ export const ReportingView: React.FC<{ onShowToast: (msg: string) => void }> = (
                 >
                   <CheckCircle size={13} weight="fill" />
                   {trialBalance.isBalanced
-                    ? `BALANCED · Dr = Cr (Rs ${trialBalance.totalDebits.toLocaleString()})`
-                    : `IMBALANCE: Rs ${Math.abs(trialBalance.imbalance).toLocaleString()}`}
+                    ? `BALANCED · Dr = Cr (Rs ${fmtNum(trialBalance.totalDebits)})`
+                    : `IMBALANCE: Rs ${fmtNum(Math.abs(trialBalance.imbalance))}`}
                 </span>
               </div>
 
@@ -796,13 +797,13 @@ export const ReportingView: React.FC<{ onShowToast: (msg: string) => void }> = (
                         </td>
                         <td className="py-2 px-3 text-[var(--text-secondary)]">{row.type}</td>
                         <td className="py-2 px-3 text-right">
-                          Rs {row.debit.toLocaleString()}
+                          Rs {fmtNum(row.debit)}
                         </td>
                         <td className="py-2 px-3 text-right">
-                          Rs {row.credit.toLocaleString()}
+                          Rs {fmtNum(row.credit)}
                         </td>
                         <td className="py-2 px-3 text-right font-semibold text-[var(--text-primary)]">
-                          Rs {row.netBalance.toLocaleString()}
+                          Rs {fmtNum(row.netBalance)}
                         </td>
                       </tr>
                     ))}
@@ -813,10 +814,10 @@ export const ReportingView: React.FC<{ onShowToast: (msg: string) => void }> = (
                         Trial Balance Totals
                       </td>
                       <td className="py-2.5 px-3 text-right">
-                        Rs {trialBalance.totalDebits.toLocaleString()}
+                        Rs {fmtNum(trialBalance.totalDebits)}
                       </td>
                       <td className="py-2.5 px-3 text-right">
-                        Rs {trialBalance.totalCredits.toLocaleString()}
+                        Rs {fmtNum(trialBalance.totalCredits)}
                       </td>
                       <td className="py-2.5 px-3 text-right">
                         {trialBalance.isBalanced ? 'Dr = Cr ✓' : `Δ Rs ${trialBalance.imbalance}`}
@@ -883,12 +884,12 @@ export const ReportingView: React.FC<{ onShowToast: (msg: string) => void }> = (
                     </span>
                     <span className="tabular-nums text-[var(--text-secondary)]">
                       <strong className="text-[var(--text-primary)]">{row.unitsSold} pcs</strong> · Rs{' '}
-                      {row.revenue.toLocaleString()}
+                      {fmtNum(row.revenue)}
                       {showProfit && (
                         <>
                           {' '}
                           · Profit{' '}
-                          <strong className="text-[var(--accent-emerald)]">Rs {row.profit.toLocaleString()}</strong>
+                          <strong className="text-[var(--accent-emerald)]">Rs {fmtNum(row.profit)}</strong>
                         </>
                       )}
                     </span>
@@ -937,10 +938,10 @@ export const ReportingView: React.FC<{ onShowToast: (msg: string) => void }> = (
                       {row.invoiceCount}
                     </td>
                     <td className="py-3 pr-3 text-right font-medium text-[var(--text-primary)]">
-                      Rs {row.revenue.toLocaleString()}
+                      Rs {fmtNum(row.revenue)}
                     </td>
                     <td className="py-3 pr-3 text-right font-semibold text-[var(--accent-emerald)]">
-                      {!showProfit ? 'Hidden' : `Rs ${row.profit.toLocaleString()}`}
+                      {!showProfit ? 'Hidden' : `Rs ${fmtNum(row.profit)}`}
                     </td>
                     <td className="py-3 text-right font-semibold text-[var(--text-primary)]">
                       {!showProfit ? '—' : `${row.marginPct}%`}

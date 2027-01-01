@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import type { Invoice, LedgerEntry, Product, Warehouse } from '../schemas/erpSchemas';
 import { useErpStore } from '../store/useErpStore';
+import { fmtNum } from '../utils/format';
 
 interface HeatmapCell {
   date: string;
@@ -81,7 +82,7 @@ export const DispatchActivityHeatmap: React.FC<{ invoices: Invoice[] }> = ({ inv
             key={cell.date}
             onMouseEnter={() => setHovered(cell)}
             onMouseLeave={() => setHovered(null)}
-            title={`${cell.date}: ${cell.count} bills · Rs ${cell.amount.toLocaleString()}`}
+            title={`${cell.date}: ${cell.count} bills · Rs ${fmtNum(cell.amount)}`}
             className={`w-3.5 h-3.5 rounded-[2.5px] transition-transform hover:scale-125 ${bgByLevel[cell.level]}`}
           />
         ))}
@@ -90,7 +91,7 @@ export const DispatchActivityHeatmap: React.FC<{ invoices: Invoice[] }> = ({ inv
       {hovered && (
         <div className="mt-1.5 text-[11px] font-medium text-[var(--text-secondary)] tabular-nums">
           {hovered.date}: <strong className="text-[var(--text-primary)]">{hovered.count} bills</strong> ·{' '}
-          Rs {hovered.amount.toLocaleString()}
+          Rs {fmtNum(hovered.amount)}
         </div>
       )}
     </div>
@@ -180,7 +181,7 @@ export const PartyPaymentDots: React.FC<{
         return (
           <span
             key={entry.id}
-            title={`${entry.date} · ${entry.entryType} Rs ${(isCredit ? entry.credit : entry.debit).toLocaleString()}`}
+            title={`${entry.date} · ${entry.entryType} Rs ${fmtNum(isCredit ? entry.credit : entry.debit)}`}
             className={`w-2 h-2 rounded-[2px] ${
               isCredit ? 'bg-[var(--accent-emerald)]' : 'bg-[var(--brand-crimson)]'
             }`}

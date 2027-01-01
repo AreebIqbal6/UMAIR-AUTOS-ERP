@@ -1,6 +1,7 @@
 import type { Invoice, ShopSettings } from '../schemas/erpSchemas';
 import { amountToWordsPkr } from './currency';
 import { isTauriDesktop } from './updater';
+import { fmtNum } from './format';
 
 const PRINTER_STORAGE_KEY = 'umair_autos_lan_printer_v1';
 const LINE_WIDTH = 42;
@@ -106,18 +107,18 @@ export function buildEscPosReceiptLines(
     lines.push(label.slice(0, LINE_WIDTH));
     const detail =
       line.unitMode === 'kg'
-        ? `  ${line.qty} pc (${line.weightKg} kg) x ${line.sellRate.toLocaleString()}`
-        : `  ${line.qty} pc x ${line.sellRate.toLocaleString()}`;
-    lines.push(padTwoCol(detail, `Rs ${line.lineTotal.toLocaleString()}`));
+        ? `  ${line.qty} pc (${line.weightKg} kg) x ${fmtNum(line.sellRate)}`
+        : `  ${line.qty} pc x ${fmtNum(line.sellRate)}`;
+    lines.push(padTwoCol(detail, `Rs ${fmtNum(line.lineTotal)}`));
   }
 
   lines.push(sep);
   lines.push(padTwoCol('Total Pieces', `${totalPieces} pcs`));
-  lines.push(padTwoCol('GRAND TOTAL', `Rs ${invoice.subtotal.toLocaleString()}`));
+  lines.push(padTwoCol('GRAND TOTAL', `Rs ${fmtNum(invoice.subtotal)}`));
   if (invoice.paymentMethod === 'Credit') {
     const due = Math.max(0, invoice.subtotal - invoice.paidAmount);
-    lines.push(padTwoCol('Paid', `Rs ${invoice.paidAmount.toLocaleString()}`));
-    if (due > 0) lines.push(padTwoCol('Balance Due', `Rs ${due.toLocaleString()}`));
+    lines.push(padTwoCol('Paid', `Rs ${fmtNum(invoice.paidAmount)}`));
+    if (due > 0) lines.push(padTwoCol('Balance Due', `Rs ${fmtNum(due)}`));
   }
   lines.push(amountToWordsPkr(invoice.subtotal));
   if (invoice.comment?.trim()) {

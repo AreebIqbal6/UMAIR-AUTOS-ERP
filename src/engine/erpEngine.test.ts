@@ -111,7 +111,7 @@ import {
 } from '../utils/thermalPrint';
 import { compareVersions, CURRENT_APP_VERSION, isVersionOutdated } from '../utils/versionEnforcer';
 import { useErpStore } from '../store/useErpStore';
-import { formatPkr, formatRowsLabel, pluralize } from '../utils/format';
+import { fmtNum, formatPkr, formatRowsLabel, pluralize } from '../utils/format';
 import { erpApp, isTrustedRequestOrigin } from '../server/app';
 import { resolveDatabaseUrl } from '../db';
 
@@ -2696,5 +2696,145 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
     // 5. resetBootstrapEtagCache is safe and callable
     expect(() => resetBootstrapEtagCache()).not.toThrow();
     await clearSyncQueue();
+  });
+
+  it('guards against any unguarded .toLocaleString() calls across src/', () => {
+    const srcRoot = path.resolve(process.cwd(), 'src');
+    const offenders: string[] = [];
+    const scan = (dir: string) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          scan(full);
+          continue;
+        }
+        if (!/\.(ts|tsx)$/.test(entry.name)) continue;
+        if (entry.name.includes('.test.')) continue;
+        if (full.endsWith(path.join('utils', 'format.ts'))) continue;
+        const content = fs.readFileSync(full, 'utf8');
+        if (/\.toLocaleString\s*\(/.test(content)) {
+          offenders.push(path.relative(process.cwd(), full));
+        }
+      }
+    };
+    scan(srcRoot);
+    expect(offenders).toEqual([]);
+  });
+
+  it('formats undefined, null, NaN, and valid numbers safely via fmtNum and formatPkr', () => {
+    expect(fmtNum(undefined)).toBe('0');
+    expect(fmtNum(null)).toBe('0');
+    expect(fmtNum(Number.NaN)).toBe('0');
+    expect(fmtNum(15000)).toBe('15,000');
+    expect(formatPkr(undefined)).toBe('Rs 0');
+    expect(formatPkr(null)).toBe('Rs 0');
+    expect(formatPkr(Number.NaN)).toBe('Rs 0');
+    expect(formatPkr(-2500)).toBe('-Rs 2,500');
+  });
+
+  it('normalizes undefined numeric fields across all collections during hydrateFromCloud', () => {
+    useErpStore.setState({ pendingSyncCount: 0 });
+    const s = useErpStore.getState();
+    const baseProd = s.products[0];
+    const baseCust = s.customers[0];
+    const baseSup = s.suppliers[0];
+    const baseBank = s.bankAccounts[0];
+    useErpStore.getState().hydrateFromCloud({
+      products: [
+        {
+          ...baseProd,
+          avgCost: undefined as unknown as number,
+          sellPrice: undefined as unknown as number,
+          stockByGodam: { '1FA': undefined as unknown as number },
+        },
+      ],
+      customers: [{ ...baseCust, openingReceivable: undefined as unknown as number }],
+      suppliers: [
+        {
+          ...baseSup,
+          totalBilled: undefined as unknown as number,
+          totalPaid: undefined as unknown as number,
+        },
+      ],
+      ledgerEntries: [
+        {
+          id: 'LED-NULL-TEST',
+          date: '2027-01-01',
+          partyId: baseCust.id,
+          partyName: baseCust.name,
+          partyType: 'Customer',
+          entryType: 'Bill',
+          method: 'Ledger',
+          debit: undefined as unknown as number,
+          credit: undefined as unknown as number,
+          note: 'null check',
+        },
+      ],
+      expenses: [
+        {
+          id: 'EX-NULL-TEST',
+          date: '2027-01-01',
+          title: 'Tea',
+          category: 'Rent & Overhead',
+          amount: undefined as unknown as number,
+          method: 'Cash',
+        },
+      ],
+      shifts: [
+        {
+          id: 'SH-NULL-TEST',
+          date: '2027-01-01',
+          operatorName: 'Cashier',
+          expectedCash: undefined as unknown as number,
+          countedCash: undefined as unknown as number,
+          variance: undefined as unknown as number,
+          bankTotal: undefined as unknown as number,
+          note: '',
+        },
+      ],
+      receivingBatches: [
+        {
+          id: 'RCV-NULL-TEST',
+          date: '2027-01-01',
+          supplierName: 'Test Supplier',
+          godam: '1FA',
+          totalQty: undefined as unknown as number,
+          totalCost: undefined as unknown as number,
+          lines: [
+            {
+              productId: baseProd.id,
+              sku: baseProd.sku,
+              brand: baseProd.brand,
+              productName: baseProd.name,
+              size: baseProd.size,
+              qty: undefined as unknown as number,
+              unitCost: undefined as unknown as number,
+              lineTotal: undefined as unknown as number,
+            },
+          ],
+        },
+      ],
+      bankAccounts: [{ ...baseBank, openingBalance: undefined as unknown as number }],
+      openingCash: Number.NaN,
+      openingBank: Number.NaN,
+      openingPayable: Number.NaN,
+    });
+    const after = useErpStore.getState();
+    expect(after.products[0].avgCost).toBe(0);
+    expect(after.products[0].sellPrice).toBe(0);
+    expect(after.products[0].stockByGodam['1FA']).toBe(0);
+    expect(after.customers[0].openingReceivable).toBe(0);
+    expect(after.suppliers[0].totalBilled).toBe(0);
+    expect(after.suppliers[0].totalPaid).toBe(0);
+    expect(after.ledgerEntries[0].debit).toBe(0);
+    expect(after.ledgerEntries[0].credit).toBe(0);
+    expect(after.expenses[0].amount).toBe(0);
+    expect(after.shifts[0].countedCash).toBe(0);
+    expect(after.receivingBatches[0].totalCost).toBe(0);
+    expect(after.receivingBatches[0].lines[0].unitCost).toBe(0);
+    expect(after.bankAccounts[0].openingBalance).toBe(0);
+    expect(after.openingCash).toBe(0);
+    expect(after.openingBank).toBe(0);
+    expect(after.openingPayable).toBe(0);
   });
 });

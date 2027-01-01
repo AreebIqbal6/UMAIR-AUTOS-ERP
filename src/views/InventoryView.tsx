@@ -38,6 +38,7 @@ import { SlidingTabs } from '../components/SlidingTabs';
 import { BulkRateEditorModal } from './inventory/BulkRateEditorModal';
 import { AmountInWordsHint } from '../components/AmountInWordsHint';
 import { getKarachiTodayIso } from '../utils/date';
+import { fmtNum } from '../utils/format';
 
 interface InventoryViewProps {
   initialSubTab?: 'stock' | 'godams' | 'intake' | 'new-sku';
@@ -268,7 +269,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
         header: 'Avg Cost',
         cell: ({ row }) => (
           <div className="text-right font-medium text-[var(--text-primary)]">
-            Rs {(row.original.avgCost ?? 0).toLocaleString()}
+            Rs {fmtNum(row.original.avgCost ?? 0)}
           </div>
         ),
       });
@@ -1019,7 +1020,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                       />
                       {prod && (
                         <span className="block text-[9.5px] text-[var(--text-muted)] mt-0.5 tabular-nums">
-                          Avg: Rs {(prod.avgCost ?? 0).toLocaleString()}
+                          Avg: Rs {fmtNum(prod.avgCost ?? 0)}
                         </span>
                       )}
                       <AmountInWordsHint value={line.unitCost} />
@@ -1028,7 +1029,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                       <div>
                         <div className="text-[10px] text-[var(--text-muted)]">Subtotal</div>
                         <div className="font-semibold text-[var(--text-primary)] tabular-nums">
-                          Rs {lineTotal.toLocaleString()}
+                          Rs {fmtNum(lineTotal)}
                         </div>
                       </div>
                       {batchLines.length > 1 && (
@@ -1055,7 +1056,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                   Total Pieces: <strong className="text-[var(--text-primary)]">{batchSummary.totalPieces} pcs</strong>
                 </span>
                 <span>
-                  Invoice Total: <strong className="text-[var(--brand-navy)]">Rs {batchSummary.totalAmount.toLocaleString()}</strong>
+                  Invoice Total: <strong className="text-[var(--brand-navy)]">Rs {fmtNum(batchSummary.totalAmount)}</strong>
                 </span>
               </div>
               <div className="flex gap-2">
@@ -1111,7 +1112,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                     </div>
                     <div className="flex items-center gap-3">
                       <span className="font-bold text-[var(--text-primary)] tabular-nums">
-                        Rs {(b.totalCost ?? 0).toLocaleString()}
+                        Rs {fmtNum(b.totalCost ?? 0)}
                       </span>
                       <button
                         type="button"
@@ -1165,7 +1166,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                 <span>Units on Hand</span>
               </div>
               <div className="text-[26px] leading-none font-semibold tracking-[-0.03em] tabular-nums my-2">
-                {valuation.totalUnits.toLocaleString()}
+                {fmtNum(valuation.totalUnits)}
               </div>
               <span className="inline-flex w-fit items-center px-2.5 py-0.5 rounded-full bg-[var(--bg-kpi-accent-chip)] text-[10.5px] font-medium">
                 Across {warehouses.length} Warehouses
@@ -1438,7 +1439,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                           <div className="text-[11px] tabular-nums text-[var(--text-muted)]">
                             Avg Cost: Rs{' '}
                             <strong className="text-[var(--text-primary)]">
-                              {(p.avgCost ?? 0).toLocaleString()}
+                              {fmtNum(p.avgCost ?? 0)}
                             </strong>
                           </div>
                         )}

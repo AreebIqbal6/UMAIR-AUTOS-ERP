@@ -1,4 +1,5 @@
 import type { Invoice, Product, Warehouse } from '../schemas/erpSchemas';
+import { fmtNum } from './format';
 
 /**
  * Normalizes Pakistani phone numbers (e.g. 0333-3018956 -> 923333018956) for wa.me links.
@@ -26,9 +27,9 @@ export function generateInvoiceWhatsAppText(
     .map((line, idx) => {
       const unitDetail =
         line.unitMode === 'kg'
-          ? `${line.qty} pc (${line.weightKg} kg) @ Rs ${line.sellRate.toLocaleString()}/kg`
-          : `${line.qty} pc @ Rs ${line.sellRate.toLocaleString()}/pc`;
-      return `${idx + 1}. *${line.brand} ${line.productName}*\n   ${unitDetail} = *Rs ${line.lineTotal.toLocaleString()}*`;
+          ? `${line.qty} pc (${line.weightKg} kg) @ Rs ${fmtNum(line.sellRate)}/kg`
+          : `${line.qty} pc @ Rs ${fmtNum(line.sellRate)}/pc`;
+      return `${idx + 1}. *${line.brand} ${line.productName}*\n   ${unitDetail} = *Rs ${fmtNum(line.lineTotal)}*`;
     })
     .join('\n');
 
@@ -45,9 +46,9 @@ export function generateInvoiceWhatsAppText(
     `--------------------------------`,
     lines,
     `--------------------------------`,
-    `*Grand Total:* Rs ${invoice.subtotal.toLocaleString()}`,
+    `*Grand Total:* Rs ${fmtNum(invoice.subtotal)}`,
     ...(netLedgerDue !== undefined
-      ? [`*Balance Due:* Rs ${netLedgerDue.toLocaleString()}`]
+      ? [`*Balance Due:* Rs ${fmtNum(netLedgerDue)}`]
       : []),
     ...(invoice.comment ? [`*Note:* ${invoice.comment}`] : []),
     `\n_Madina Plaza, Shop # G-11, M.A. Jinnah Road, Near Saeed Manzil, Karachi_`,
@@ -132,12 +133,12 @@ export function generateDailyOwnerDigestText(input: {
   return [
     `*UMAIR AUTOS — DAILY CLOSING SUMMARY (${input.date})*`,
     `--------------------------------`,
-    `*Today Sales:* Rs ${input.salesToday.toLocaleString()}`,
-    `*Cash Collected:* Rs ${input.cashCollectedToday.toLocaleString()}`,
-    `*Bank Received:* Rs ${input.bankCollectedToday.toLocaleString()}`,
-    `*New Udhaar (Credit):* Rs ${(input.newUdhaarToday ?? 0).toLocaleString()}`,
-    `*Cash Expenses:* Rs ${input.cashExpensesToday.toLocaleString()}`,
-    `*Cash in Drawer Now:* Rs ${input.cashInDrawer.toLocaleString()}`,
+    `*Today Sales:* Rs ${fmtNum(input.salesToday)}`,
+    `*Cash Collected:* Rs ${fmtNum(input.cashCollectedToday)}`,
+    `*Bank Received:* Rs ${fmtNum(input.bankCollectedToday)}`,
+    `*New Udhaar (Credit):* Rs ${fmtNum(input.newUdhaarToday ?? 0)}`,
+    `*Cash Expenses:* Rs ${fmtNum(input.cashExpensesToday)}`,
+    `*Cash in Drawer Now:* Rs ${fmtNum(input.cashInDrawer)}`,
     `*Pending Device Approvals:* ${input.pendingApprovalsCount}`,
     `--------------------------------`,
     `_Umair Autos ERP · Madina Plaza, Karachi_`,
@@ -154,16 +155,16 @@ export function generateLedgerWhatsAppText(input: {
 }): string {
   const statusLine =
     input.advanceCredit > 0
-      ? `*Advance Balance:* Rs ${input.advanceCredit.toLocaleString()}`
-      : `*Balance Due:* Rs ${input.netReceivable.toLocaleString()}`;
+      ? `*Advance Balance:* Rs ${fmtNum(input.advanceCredit)}`
+      : `*Balance Due:* Rs ${fmtNum(input.netReceivable)}`;
 
   return [
     `*UMAIR AUTOS — KARACHI*`,
     `*CUSTOMER ACCOUNT SUMMARY*`,
     `--------------------------------`,
     `*Party:* ${input.partyName} (${input.city})`,
-    `*Total Billed:* Rs ${input.totalBilled.toLocaleString()}`,
-    `*Total Paid:* Rs ${input.totalPaid.toLocaleString()}`,
+    `*Total Billed:* Rs ${fmtNum(input.totalBilled)}`,
+    `*Total Paid:* Rs ${fmtNum(input.totalPaid)}`,
     statusLine,
     `--------------------------------`,
     `_Madina Plaza, Shop # G-11, M.A. Jinnah Road, Karachi_`,
