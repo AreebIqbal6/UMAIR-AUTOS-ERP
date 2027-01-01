@@ -12,7 +12,14 @@ import {
   txCreateInvoice,
   txVoidInvoice,
 } from '../src/server/services/erpTransactions.js';
+import { getKarachiTodayIso } from '../src/utils/date.js';
 import type { ErpDatabase } from '../src/db/index.js';
+
+function shiftIsoDate(isoDate: string, deltaDays: number): string {
+  const dt = new Date(`${isoDate}T12:00:00Z`);
+  dt.setUTCDate(dt.getUTCDate() + deltaDays);
+  return dt.toISOString().slice(0, 10);
+}
 
 function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error(`Postgres integration assertion failed: ${msg}`);
@@ -117,12 +124,16 @@ async function main() {
     assert(a2Prod?.avgCost === 15000, `Admin2 should see avgCost=15000, got ${a2Prod?.avgCost}`);
     assert(!cProd?.avgCost, `Counter MUST NOT receive avgCost, got ${String(cProd?.avgCost)}`);
 
+    const todayIso = getKarachiTodayIso();
+    const yesterdayIso = shiftIsoDate(todayIso, -1);
+    const tenDaysAgoIso = shiftIsoDate(todayIso, -10);
+
     // 4. Verify ACID invoice create -> stock decrement -> void -> stock rollback
     const created = await txCreateInvoice(db, {
       customerId: 'ci-c1',
       paymentMethod: 'Cash',
       paidAmount: 44000,
-      date: '2026-12-31',
+      date: todayIso,
       lines: [{ productId: 'ci-p1', godam: '1FA', unitMode: 'pc', qty: 2, weightKg: 10, sellRate: 22000 }],
       deviceName: 'CI Runner',
       actorRole: 'admin1',
@@ -150,7 +161,7 @@ async function main() {
       customerId: 'ci-c1',
       paymentMethod: 'Cash',
       paidAmount: 22000,
-      date: '2026-12-20',
+      date: tenDaysAgoIso,
       lines: [{ productId: 'ci-p1', godam: '1FA', unitMode: 'pc', qty: 1, weightKg: 5, sellRate: 22000 }],
       deviceName: 'Office PC',
       actorRole: 'admin2',
@@ -173,7 +184,7 @@ async function main() {
         customerId: 'ci-c1',
         paymentMethod: 'Cash',
         paidAmount: 25000,
-        date: '2026-12-31',
+        date: todayIso,
         lines: [{ productId: 'ci-p-race', godam: '1FA', unitMode: 'pc', qty: 1, weightKg: 6, sellRate: 25000 }],
         deviceName: 'Counter PC',
         actorRole: 'counter',
@@ -184,7 +195,7 @@ async function main() {
         customerId: 'ci-c1',
         paymentMethod: 'Cash',
         paidAmount: 25000,
-        date: '2026-12-31',
+        date: todayIso,
         lines: [{ productId: 'ci-p-race', godam: '1FA', unitMode: 'pc', qty: 1, weightKg: 6, sellRate: 25000 }],
         deviceName: 'Office PC',
         actorRole: 'admin2',
@@ -207,7 +218,7 @@ async function main() {
       customerId: 'ci-c1',
       paymentMethod: 'Credit',
       paidAmount: 0,
-      date: '2026-12-31',
+      date: todayIso,
       lines: [{ productId: 'ci-p1', godam: '1FA', unitMode: 'pc', qty: 1, weightKg: 5, sellRate: 10000 }],
       deviceName: 'CI Runner',
       actorRole: 'admin1',
@@ -239,14 +250,14 @@ async function main() {
     // 7. Verify fiscal period lock rejects posting on or before locked date
     await db
       .update(schema.openingSettings)
-      .set({ booksLockedUntil: '2026-12-31' })
+      .set({ booksLockedUntil: todayIso })
       .where(sql`id = 'default'`);
 
     const blocked = await txCreateInvoice(db, {
       customerId: 'ci-c1',
       paymentMethod: 'Cash',
       paidAmount: 22000,
-      date: '2026-12-30',
+      date: yesterdayIso,
       lines: [{ productId: 'ci-p1', godam: '1FA', unitMode: 'pc', qty: 1, weightKg: 5, sellRate: 22000 }],
       deviceName: 'CI Runner',
       actorRole: 'admin1',
