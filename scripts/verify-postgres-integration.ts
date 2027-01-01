@@ -331,8 +331,63 @@ async function main() {
       .where(eq(schema.warehouses.id, 'TST'));
     assert(remainingTst.length === 0, 'TST warehouse must be deleted');
 
+    // 9. Verify ACID Price Change Approval create -> approve -> undo round-trip
+    await db
+      .insert(schema.approvals)
+      .values({
+        id: 'ci-apr-price-1',
+        refCode: 'PRC-CI01',
+        type: 'Price Change',
+        title: 'CI Sell Rate Update',
+        numericAmount: 24500,
+        amountLabel: 'Rs 22,000 → Rs 24,500',
+        targetPartyOrGodam: 'KI-2625-CI',
+        reason: 'CI approval sync test',
+        requestedBy: 'Cashier',
+        requesterRole: 'counter',
+        requestedAtLabel: 'Just now',
+        createdDate: todayIso,
+        status: 'pending',
+        productId: 'ci-p1',
+        previousCost: 15000,
+        previousSellPrice: 22000,
+        requestedCost: 15000,
+        requestedSellPrice: 24500,
+      })
+      .onConflictDoUpdate({
+        target: schema.approvals.id,
+        set: { status: 'pending', decidedAt: null },
+      });
+
+    await db.transaction(async (tx) => {
+      await tx.update(schema.products).set({ sellPrice: 24500 }).where(eq(schema.products.id, 'ci-p1'));
+      await tx
+        .update(schema.approvals)
+        .set({ status: 'approved', decidedAt: todayIso })
+        .where(eq(schema.approvals.id, 'ci-apr-price-1'));
+    });
+    const [prodApproved] = await db
+      .select()
+      .from(schema.products)
+      .where(eq(schema.products.id, 'ci-p1'));
+    assert(prodApproved.sellPrice === 24500, `Expected sellPrice=24500 after approve, got ${prodApproved.sellPrice}`);
+
+    await db.transaction(async (tx) => {
+      await tx.update(schema.products).set({ sellPrice: 22000 }).where(eq(schema.products.id, 'ci-p1'));
+      await tx
+        .update(schema.approvals)
+        .set({ status: 'pending', decidedAt: null })
+        .where(eq(schema.approvals.id, 'ci-apr-price-1'));
+    });
+    const [prodUndone] = await db
+      .select()
+      .from(schema.products)
+      .where(eq(schema.products.id, 'ci-p1'));
+    assert(prodUndone.sellPrice === 22000, `Expected sellPrice=22000 after undo, got ${prodUndone.sellPrice}`);
+    await db.delete(schema.approvals).where(eq(schema.approvals.id, 'ci-apr-price-1'));
+
     process.stdout.write(
-      'PASS: PostgreSQL 17 integration (idempotent schema, 4-role provisioning & RBAC strip, ACID void rollback, concurrent double-sell & double-pay locks, period lock, atomic remove godown)\n'
+      'PASS: PostgreSQL 17 integration (idempotent schema, 4-role provisioning & RBAC strip, ACID void rollback, concurrent double-sell & double-pay locks, period lock, atomic remove godown, approval approve/undo)\n'
     );
   } finally {
     await pool.end();

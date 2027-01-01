@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { type Context, Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { cors } from 'hono/cors';
@@ -173,8 +173,15 @@ export function createErpApp() {
         return getAllowedOrigins().includes(origin) ? origin : '';
       },
       allowMethods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
-      allowHeaders: ['Content-Type', 'Authorization', 'X-Device-Name', 'Idempotency-Key', 'X-Request-Id'],
-      exposeHeaders: ['X-Request-Id', 'set-auth-token'],
+      allowHeaders: [
+        'Content-Type',
+        'Authorization',
+        'X-Device-Name',
+        'Idempotency-Key',
+        'X-Request-Id',
+        'If-None-Match',
+      ],
+      exposeHeaders: ['X-Request-Id', 'set-auth-token', 'ETag'],
       credentials: true,
     })
   );
@@ -303,7 +310,7 @@ export function createErpApp() {
 
   // Protected ERP API namespace (origin-guarded, rate limited + authenticated)
   const erp = new Hono<{ Variables: AppVariables }>();
-  erp.use('*', rateLimit(150, 60_000));
+  erp.use('*', rateLimit(300, 60_000));
   erp.use('*', requireTrustedOrigin());
   erp.use('*', requireAuthenticatedOperator);
 
@@ -311,7 +318,14 @@ export function createErpApp() {
     const db = c.get('db');
     const actor = c.get('actor');
     const snapshot = await fetchBootstrapSnapshot(db, actor.role);
-    return c.json({ ok: true, data: snapshot });
+    const body = JSON.stringify({ ok: true, data: snapshot });
+    const etag = `W/"${createHash('sha256').update(body).digest('hex').slice(0, 20)}"`;
+    c.header('ETag', etag);
+    const ifNoneMatch = c.req.header('if-none-match');
+    if (ifNoneMatch && ifNoneMatch.trim() === etag) {
+      return c.body(null, 304);
+    }
+    return c.body(body, 200, { 'Content-Type': 'application/json; charset=utf-8' });
   });
 
   erp.post('/invoices', requireRoles('admin1', 'admin2', 'counter'), async (c) => {
@@ -1215,35 +1229,58 @@ export function createErpApp() {
       'Write-off': 'WRF',
       Transfer: 'TRF',
     } as const;
-    const refCode = `${prefixMap[d.type]}-${String(Date.now()).slice(-4)}`;
+    const refCode = d.refCode || `${prefixMap[d.type]}-${String(Date.now()).slice(-4)}`;
 
-    await db
-      .insert(approvals)
-      .values({
-        id: approvalId,
-        refCode,
-        type: d.type,
-        title: d.title,
-        numericAmount: d.numericAmount,
-        amountLabel: d.amountLabel,
-        targetPartyOrGodam: d.targetPartyOrGodam,
-        reason: d.reason,
-        requestedBy: d.requestedBy,
-        requesterRole: actor.role,
-        requestedAtLabel: 'Just now',
-        createdDate: getKarachiTodayIso(),
-        status: 'pending',
-        productId: d.productId ?? null,
-        godam: d.godam ?? null,
-        toGodam: d.toGodam ?? null,
-        qty: d.qty ?? null,
-        previousCost: d.previousCost ?? null,
-        previousSellPrice: d.previousSellPrice ?? null,
-        requestedCost: d.requestedCost ?? null,
-        requestedSellPrice: d.requestedSellPrice ?? null,
-        expenseCategory: d.expenseCategory ?? null,
-      })
-      .onConflictDoNothing();
+    await db.transaction(async (tx) => {
+      await tx
+        .insert(approvals)
+        .values({
+          id: approvalId,
+          refCode,
+          type: d.type,
+          title: d.title,
+          numericAmount: d.numericAmount,
+          amountLabel: d.amountLabel,
+          targetPartyOrGodam: d.targetPartyOrGodam,
+          reason: d.reason,
+          requestedBy: d.requestedBy,
+          requesterRole: actor.role,
+          requestedAtLabel: 'Just now',
+          createdDate: getKarachiTodayIso(),
+          status: 'pending',
+          productId: d.productId ?? null,
+          godam: d.godam ?? null,
+          toGodam: d.toGodam ?? null,
+          qty: d.qty ?? null,
+          previousCost: d.previousCost ?? null,
+          previousSellPrice: d.previousSellPrice ?? null,
+          requestedCost: d.requestedCost ?? null,
+          requestedSellPrice: d.requestedSellPrice ?? null,
+          expenseCategory: d.expenseCategory ?? null,
+        })
+        .onConflictDoNothing();
+
+      await emitOwnerAlert(tx, {
+        category: 'approval',
+        severity: 'warning',
+        deviceName: actor.deviceName,
+        actorRole: actor.role,
+        actorName: actor.userName,
+        title: `Approval requested: ${d.type}`,
+        detail: `${d.title} (${d.amountLabel})`,
+        refId: approvalId,
+      });
+
+      await logServerAudit(tx, {
+        actorName: actor.userName,
+        actorRole: actor.role,
+        deviceName: actor.deviceName,
+        action: 'create',
+        entityType: 'approval',
+        entityId: refCode,
+        summary: `Requested ${refCode}: ${d.title}`,
+      });
+    });
 
     return c.json({ ok: true, id: approvalId, refCode }, 201);
   });
@@ -1289,24 +1326,95 @@ export function createErpApp() {
         .update(approvals)
         .set({ status: decision, decidedAt: today })
         .where(eq(approvals.id, approvalId));
+
+      await logServerAudit(tx, {
+        actorName: actor.userName,
+        actorRole: actor.role,
+        deviceName: actor.deviceName,
+        action: decision === 'approved' ? 'approve' : 'reject',
+        entityType: 'approval',
+        entityId: item.refCode,
+        summary: `${decision === 'approved' ? 'Approved' : 'Rejected'} ${item.refCode}: ${item.title}`,
+      });
     });
 
     return c.json({ ok: true, status: decision }, 200);
   };
 
-  erp.post('/approvals/:id/decide', requireRoles('admin1', 'admin2'), async (c) => {
+  erp.post('/approvals/:id/decide', requireRoles('admin1'), async (c) => {
     const parsed = await parseBody(c.req.raw, DecideApprovalSchema);
     if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
     return handleApprovalDecision(c, c.req.param('id') ?? '', parsed.data.decision);
   });
 
-  erp.post('/approvals/decide', requireRoles('admin1', 'admin2'), async (c) => {
+  erp.post('/approvals/decide', requireRoles('admin1'), async (c) => {
     const raw = (await c.req.json().catch(() => null)) as { id?: string; decision?: unknown } | null;
     const parsed = DecideApprovalSchema.safeParse({ decision: raw?.decision });
     if (!raw?.id || !parsed.success) {
       return c.json({ ok: false, error: 'Invalid approval decision payload' }, 400);
     }
     return handleApprovalDecision(c, raw.id, parsed.data.decision);
+  });
+
+  erp.post('/approvals/undo', requireRoles('admin1'), async (c) => {
+    const raw = (await c.req.json().catch(() => null)) as { id?: string } | null;
+    const approvalId = typeof raw?.id === 'string' ? raw.id.trim() : '';
+    if (!approvalId) {
+      return c.json({ ok: false, error: 'Missing approval ID' }, 400);
+    }
+    const db = c.get('db');
+    const actor = c.get('actor');
+    const [item] = await db.select().from(approvals).where(eq(approvals.id, approvalId));
+    if (!item) return c.json({ ok: false, error: 'Approval request not found' }, 404);
+    if (item.status === 'pending') {
+      return c.json({ ok: true, status: 'pending' }, 200);
+    }
+
+    await db.transaction(async (tx) => {
+      if (item.status === 'approved') {
+        if (item.type === 'Price Change' && item.productId) {
+          const patch: { avgCost?: number; sellPrice?: number; updatedAt: Date } = {
+            updatedAt: new Date(),
+          };
+          if (item.previousCost != null) patch.avgCost = item.previousCost;
+          if (item.previousSellPrice != null) patch.sellPrice = item.previousSellPrice;
+          await tx.update(products).set(patch).where(eq(products.id, item.productId));
+        } else if (item.type === 'Expense') {
+          await tx.delete(expenses).where(eq(expenses.id, `ex-apr-${item.id}`));
+        }
+      }
+      await tx
+        .update(approvals)
+        .set({ status: 'pending', decidedAt: null })
+        .where(eq(approvals.id, approvalId));
+
+      await logServerAudit(tx, {
+        actorName: actor.userName,
+        actorRole: actor.role,
+        deviceName: actor.deviceName,
+        action: 'edit',
+        entityType: 'approval',
+        entityId: item.refCode,
+        summary: `Reopened ${item.refCode}`,
+      });
+    });
+
+    return c.json({ ok: true, status: 'pending' }, 200);
+  });
+
+  erp.post('/alerts/read', requireRoles('admin1', 'admin2'), async (c) => {
+    const raw = (await c.req.json().catch(() => null)) as { id?: string } | null;
+    const alertId = typeof raw?.id === 'string' ? raw.id.trim() : '';
+    if (!alertId) return c.json({ ok: false, error: 'Missing alert ID' }, 400);
+    const db = c.get('db');
+    await db.update(ownerAlerts).set({ read: true }).where(eq(ownerAlerts.id, alertId));
+    return c.json({ ok: true });
+  });
+
+  erp.post('/alerts/read-all', requireRoles('admin1', 'admin2'), async (c) => {
+    const db = c.get('db');
+    await db.update(ownerAlerts).set({ read: true });
+    return c.json({ ok: true });
   });
 
   erp.post('/alerts/:id/read', requireRoles('admin1', 'admin2'), async (c) => {

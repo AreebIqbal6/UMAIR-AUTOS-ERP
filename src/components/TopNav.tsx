@@ -5,6 +5,7 @@ import { computeInvoiceAgingSummary } from '../engine/analytics';
 import { canSeeModule, isAnyAdmin, isMainAdmin, ROLE_LABELS } from '../schemas/erpSchemas';
 import { CURRENT_APP_VERSION } from '../utils/versionEnforcer';
 import {
+  ArrowsClockwise,
   Bell,
   BookOpen,
   ChartLineUp,
@@ -47,6 +48,11 @@ interface TopNavProps {
   onSignOut?: () => void;
   cloudSessionEmail?: string | null;
   cloudRoleLocked?: boolean;
+  isCloudMode?: boolean;
+  syncFetching?: boolean;
+  pendingSyncCount?: number;
+  lastSyncAt?: number | null;
+  onManualSyncNow?: () => void;
 }
 
 export const TopNav: React.FC<TopNavProps> = ({
@@ -62,6 +68,11 @@ export const TopNav: React.FC<TopNavProps> = ({
   onSignOut,
   cloudSessionEmail,
   cloudRoleLocked = false,
+  isCloudMode = false,
+  syncFetching = false,
+  pendingSyncCount = 0,
+  lastSyncAt = null,
+  onManualSyncNow,
 }) => {
   const {
     warehouses,
@@ -227,6 +238,54 @@ export const TopNav: React.FC<TopNavProps> = ({
             <span>New Invoice</span>
           </button>
         )}
+
+        {isCloudMode && onManualSyncNow && (() => {
+          const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
+          const timeLabel = lastSyncAt
+            ? new Date(lastSyncAt).toLocaleTimeString('en-PK', {
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit',
+              })
+            : 'connecting';
+          const statusTitle = isOffline
+            ? 'Offline — changes queued locally. Click to retry.'
+            : pendingSyncCount > 0
+              ? `${pendingSyncCount} change(s) pending cloud sync. Click to sync now.`
+              : `Live cloud sync every 5s · Last synced ${timeLabel}. Click to sync now.`;
+          return (
+            <button
+              type="button"
+              onClick={onManualSyncNow}
+              title={statusTitle}
+              aria-label={statusTitle}
+              className={`inline-flex items-center gap-1 h-8 px-2 rounded-full border text-[10px] font-semibold cursor-pointer btn-press whitespace-nowrap ${
+                isOffline
+                  ? 'bg-[var(--brand-crimson-soft)] border-[var(--brand-crimson)]/40 text-[var(--brand-crimson)]'
+                  : pendingSyncCount > 0
+                    ? 'bg-[var(--accent-amber)]/15 border-[var(--accent-amber)]/40 text-[var(--accent-amber)]'
+                    : 'bg-[var(--accent-emerald-soft)] border-[var(--accent-emerald)]/30 text-[var(--accent-emerald)]'
+              }`}
+            >
+              {syncFetching || pendingSyncCount > 0 ? (
+                <ArrowsClockwise size={12} weight="bold" className="animate-spin shrink-0" />
+              ) : (
+                <span
+                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                    isOffline ? 'bg-[var(--brand-crimson)]' : 'bg-[var(--accent-emerald)]'
+                  }`}
+                />
+              )}
+              <span className="hidden sm:inline tabular-nums">
+                {isOffline
+                  ? 'Offline'
+                  : pendingSyncCount > 0
+                    ? `${pendingSyncCount} pending`
+                    : 'Live 5s'}
+              </span>
+            </button>
+          );
+        })()}
 
         <button
           type="button"

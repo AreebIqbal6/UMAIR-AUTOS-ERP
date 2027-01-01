@@ -85,6 +85,7 @@ import {
   getPendingSyncQueue,
   KIND_ENDPOINT_MAP,
 } from '../utils/safeSync';
+import { resetBootstrapEtagCache } from '../lib/apiClient';
 import { amountToWordsPkr, formatAmountInWordsReadable } from '../utils/currency';
 import { generateInvoiceSql, getBackupSnapshots, parseFullErpJsonBackup, recordRollingSnapshot } from '../utils/autoBackup';
 import { getKarachiTodayIso } from '../utils/date';
@@ -2612,5 +2613,83 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
     expect(aging.currentDueCount).toBe(0);
     expect(aging.overdueAmount).toBe(80000);
     expect(aging.overdueCount).toBe(3);
+  });
+
+  it('syncs POST_DRAFT_INVOICE, APPROVAL_UNDO, ALERT_READ, ALERTS_READ_ALL and resets bootstrap ETag cache cleanly', async () => {
+    // 1. KIND_ENDPOINT_MAP covers all new v2.2.6 live sync endpoints
+    expect(KIND_ENDPOINT_MAP.POST_DRAFT_INVOICE).toBe('/api/erp/invoices/post');
+    expect(KIND_ENDPOINT_MAP.APPROVAL_UNDO).toBe('/api/erp/approvals/undo');
+    expect(KIND_ENDPOINT_MAP.ALERT_READ).toBe('/api/erp/alerts/read');
+    expect(KIND_ENDPOINT_MAP.ALERTS_READ_ALL).toBe('/api/erp/alerts/read-all');
+
+    await clearSyncQueue();
+    const store = useErpStore.getState();
+    store.resetDemoData();
+    useErpStore.setState({ operatorRole: 'admin1', pendingSyncCount: 0 });
+
+    // 2. postDraftInvoice enqueues POST_DRAFT_INVOICE instead of duplicate INVOICE
+    const s0 = useErpStore.getState();
+    const cust = s0.customers.find((c) => !c.isWalking)!;
+    const prod = s0.products.find((p) => Object.values(p.stockByGodam).some((q) => q >= 2))!;
+    const wh = pickBestGodam(prod, s0.warehouses);
+    const draftRes = store.createInvoice({
+      customerId: cust.id,
+      status: 'draft',
+      paymentMethod: 'Credit',
+      paidAmount: 0,
+      date: getKarachiTodayIso(),
+      lines: [{ productId: prod.id, godam: wh, unitMode: 'pc', qty: 1, weightKg: 0, sellRate: 25000 }],
+    });
+    expect(draftRes.ok).toBe(true);
+    const draftId = draftRes.ok ? draftRes.invoice!.id : '';
+    expect(draftId).toBeTruthy();
+    await clearSyncQueue();
+
+    const postRes = useErpStore.getState().postDraftInvoice(draftId);
+    expect(postRes.ok).toBe(true);
+    await new Promise((r) => setTimeout(r, 30));
+    const qAfterPost = await getPendingSyncQueue();
+    expect(qAfterPost.some((m) => m.kind === 'POST_DRAFT_INVOICE')).toBe(true);
+    expect(qAfterPost.some((m) => m.kind === 'INVOICE')).toBe(false);
+
+    // 3. undoApprovalDecision enqueues APPROVAL_UNDO
+    await clearSyncQueue();
+    const reqRes = useErpStore.getState().createApprovalRequest({
+      type: 'Price Change',
+      title: `Rate test ${prod.sku}`,
+      numericAmount: 29000,
+      amountLabel: 'Rs 25,000 → Rs 29,000',
+      targetPartyOrGodam: prod.sku,
+      reason: 'Sync undo verification',
+      requestedBy: 'Cashier',
+      requesterRole: 'counter',
+      productId: prod.id,
+      previousCost: prod.avgCost,
+      previousSellPrice: prod.sellPrice,
+      requestedCost: prod.avgCost,
+      requestedSellPrice: 29000,
+    });
+    expect(reqRes.ok).toBe(true);
+    const aprId = useErpStore.getState().approvals[0].id;
+    useErpStore.getState().decideApproval(aprId, 'approved');
+    await clearSyncQueue();
+    const undoRes = useErpStore.getState().undoApprovalDecision(aprId);
+    expect(undoRes.ok).toBe(true);
+    await new Promise((r) => setTimeout(r, 30));
+    const qAfterUndo = await getPendingSyncQueue();
+    expect(qAfterUndo.some((m) => m.kind === 'APPROVAL_UNDO')).toBe(true);
+
+    // 4. markAlertRead & markAllAlertsRead enqueue cloud sync mutations
+    await clearSyncQueue();
+    useErpStore.getState().markAlertRead('alr-test-1');
+    useErpStore.getState().markAllAlertsRead();
+    await new Promise((r) => setTimeout(r, 30));
+    const qAfterAlerts = await getPendingSyncQueue();
+    expect(qAfterAlerts.some((m) => m.kind === 'ALERT_READ')).toBe(true);
+    expect(qAfterAlerts.some((m) => m.kind === 'ALERTS_READ_ALL')).toBe(true);
+
+    // 5. resetBootstrapEtagCache is safe and callable
+    expect(() => resetBootstrapEtagCache()).not.toThrow();
+    await clearSyncQueue();
   });
 });

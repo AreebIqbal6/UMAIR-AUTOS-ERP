@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  ArrowCounterClockwise,
   Check,
   Desktop,
   Eye,
@@ -42,15 +43,31 @@ export const ApprovalsView: React.FC<{ onShowToast: (msg: string) => void }> = (
     registeredDevices,
     currentDeviceId,
     profileVisibility,
+    approvals,
     requestNewDeviceAccess,
     decideDeviceAccess,
     deleteDevice,
+    decideApproval,
+    undoApprovalDecision,
     updateProfileVisibility,
     changeProfilePassword,
   } = useErpStore();
 
   const isAdmin1 = canApproveDevices(operatorRole);
-  const [tab, setTab] = useState<'devices' | 'permissions'>('devices');
+  const pendingRequests = useMemo(
+    () => approvals.filter((a) => a.status === 'pending'),
+    [approvals]
+  );
+  const decidedRequests = useMemo(
+    () => approvals.filter((a) => a.status !== 'pending'),
+    [approvals]
+  );
+  const [tab, setTab] = useState<'devices' | 'requests' | 'permissions'>(() =>
+    approvals.some((a) => a.status === 'pending') &&
+    !registeredDevices.some((d) => d.status === 'pending')
+      ? 'requests'
+      : 'devices'
+  );
   const [showRequestForm, setShowRequestForm] = useState(false);
   const [reqDeviceName, setReqDeviceName] = useState('');
   const [reqBy, setReqBy] = useState('');
@@ -148,7 +165,8 @@ export const ApprovalsView: React.FC<{ onShowToast: (msg: string) => void }> = (
             activeId={tab}
             onChange={setTab}
             items={[
-              { id: 'devices', label: 'Active & Pending Devices', badge: pendingDevices.length },
+              { id: 'devices', label: 'Devices', badge: pendingDevices.length },
+              { id: 'requests', label: 'Price & Requests', badge: pendingRequests.length },
               { id: 'permissions', label: 'Profile Permissions' },
             ]}
           />
@@ -192,11 +210,14 @@ export const ApprovalsView: React.FC<{ onShowToast: (msg: string) => void }> = (
             <ShieldCheck size={18} weight="bold" />
           </div>
           <div>
-            <div className="text-[11.5px] font-medium text-[var(--text-muted)]">Pending Approval</div>
+            <div className="text-[11.5px] font-medium text-[var(--text-muted)]">Pending Approvals</div>
             <div className="text-[26px] font-bold text-[var(--text-primary)] tabular-nums leading-tight mt-0.5">
-              {pendingDevices.length}
+              {pendingDevices.length + pendingRequests.length}
             </div>
-            <div className="text-[11px] text-[var(--text-muted)] mt-0.5">Blocked until Owner signs off</div>
+            <div className="text-[11px] text-[var(--text-muted)] mt-0.5 tabular-nums">
+              {pendingDevices.length} device{pendingDevices.length === 1 ? '' : 's'} ·{' '}
+              {pendingRequests.length} request{pendingRequests.length === 1 ? '' : 's'}
+            </div>
           </div>
         </article>
 
@@ -268,7 +289,152 @@ export const ApprovalsView: React.FC<{ onShowToast: (msg: string) => void }> = (
         </form>
       )}
 
-      {tab === 'devices' ? (
+      {tab === 'requests' ? (
+        <div className="space-y-4">
+          <section className="cadra-card p-5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-[14px] font-bold text-[var(--text-primary)]">
+                Pending Price &amp; Action Requests ({pendingRequests.length})
+              </h2>
+              <span className="text-[11px] text-[var(--text-muted)]">
+                Synced live every 5s across Counter &amp; Admin
+              </span>
+            </div>
+            {pendingRequests.length === 0 ? (
+              <div className="py-8 text-center text-[12.5px] text-[var(--text-muted)] bg-[var(--bg-surface-subtle)] rounded-2xl border border-dashed border-[var(--border-subtle)]">
+                No pending price change or expense approval requests.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {pendingRequests.map((req) => (
+                  <article
+                    key={req.id}
+                    className="p-4 rounded-2xl bg-[var(--bg-surface-subtle)] border border-[var(--brand-gold)]/40 space-y-2.5"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="px-2 py-0.5 rounded-full bg-[var(--brand-navy)] text-white text-[10px] font-bold font-mono">
+                            {req.refCode}
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full bg-[var(--accent-amber)]/20 text-[var(--accent-amber)] text-[10px] font-bold">
+                            {req.type}
+                          </span>
+                        </div>
+                        <div className="font-bold text-[13.5px] text-[var(--text-primary)] mt-1">
+                          {req.title}
+                        </div>
+                      </div>
+                      <span className="text-[12px] font-bold text-[var(--brand-crimson)] tabular-nums shrink-0">
+                        {req.amountLabel}
+                      </span>
+                    </div>
+                    <div className="text-[11.5px] text-[var(--text-secondary)] space-y-0.5">
+                      <div>
+                        Target: <strong className="text-[var(--text-primary)]">{req.targetPartyOrGodam}</strong>
+                      </div>
+                      <div>Reason: {req.reason}</div>
+                      <div className="text-[10.5px] text-[var(--text-muted)]">
+                        Requested by <strong>{req.requestedBy}</strong> ({req.requesterRole}) ·{' '}
+                        {req.createdDate}
+                      </div>
+                    </div>
+                    {isAdmin1 && (
+                      <div className="flex items-center gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const res = decideApproval(req.id, 'approved');
+                            onShowToast(res.ok ? res.message : res.error);
+                          }}
+                          className="flex-1 py-1.5 rounded-full bg-[var(--accent-emerald)] text-white text-[11.5px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
+                        >
+                          <Check size={13} weight="bold" /> Approve
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const res = decideApproval(req.id, 'rejected');
+                            onShowToast(res.ok ? res.message : res.error);
+                          }}
+                          className="px-4 py-1.5 rounded-full border border-[var(--brand-crimson)]/40 text-[11.5px] font-semibold text-[var(--brand-crimson)] cursor-pointer"
+                        >
+                          Reject
+                        </button>
+                      </div>
+                    )}
+                  </article>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {decidedRequests.length > 0 && (
+            <section className="cadra-card p-5 space-y-3">
+              <h2 className="text-[14px] font-bold text-[var(--text-primary)]">
+                Recent Approval History ({decidedRequests.length})
+              </h2>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-[12px]">
+                  <thead>
+                    <tr className="border-b border-[var(--border-subtle)] text-[10.5px] uppercase tracking-wider text-[var(--text-muted)]">
+                      <th className="py-2 pr-2">Ref</th>
+                      <th className="py-2 px-2">Request</th>
+                      <th className="py-2 px-2">Amount</th>
+                      <th className="py-2 px-2">Status</th>
+                      {isAdmin1 && <th className="py-2 pl-2 text-right">Action</th>}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--border-subtle)]">
+                    {decidedRequests.map((req) => (
+                      <tr key={req.id}>
+                        <td className="py-2.5 pr-2 font-mono font-semibold text-[11px] whitespace-nowrap">
+                          {req.refCode}
+                        </td>
+                        <td className="py-2.5 px-2">
+                          <div className="font-semibold text-[var(--text-primary)]">{req.title}</div>
+                          <div className="text-[10.5px] text-[var(--text-muted)]">
+                            {req.type} · {req.requestedBy} · {req.decidedAt || req.createdDate}
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-2 tabular-nums whitespace-nowrap font-semibold">
+                          {req.amountLabel}
+                        </td>
+                        <td className="py-2.5 px-2 whitespace-nowrap">
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10.5px] font-bold uppercase ${
+                              req.status === 'approved'
+                                ? 'bg-[var(--accent-emerald-soft)] text-[var(--accent-emerald)]'
+                                : 'bg-[var(--brand-crimson-soft)] text-[var(--brand-crimson)]'
+                            }`}
+                          >
+                            {req.status}
+                          </span>
+                        </td>
+                        {isAdmin1 && (
+                          <td className="py-2.5 pl-2 text-right whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const res = undoApprovalDecision(req.id);
+                                onShowToast(res.ok ? res.message : res.error);
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-[var(--border-subtle)] text-[11px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                            >
+                              <ArrowCounterClockwise size={12} weight="bold" />
+                              <span>Undo</span>
+                            </button>
+                          </td>
+                        )}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
+        </div>
+      ) : tab === 'devices' ? (
         <div className="space-y-4">
 
           {pendingDevices.length > 0 && (

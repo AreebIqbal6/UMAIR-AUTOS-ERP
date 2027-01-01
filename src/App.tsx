@@ -9,6 +9,7 @@ import {
   fetchAuthSession,
   fetchCloudBootstrap,
   getDesktopAuthHeaders,
+  resetBootstrapEtagCache,
   resolveApiUrl,
   setDesktopSessionToken,
 } from './lib/apiClient';
@@ -78,6 +79,8 @@ export function App() {
     products,
     customers,
     ledgerEntries,
+    approvals,
+    pendingSyncCount,
     registeredDevices,
     currentDeviceId,
     operatorRole,
@@ -121,14 +124,19 @@ export function App() {
     staleTime: 30_000,
   });
 
-  const { data: cloudSnapshot } = useQuery({
+  const {
+    data: cloudSnapshot,
+    isFetching: bootstrapFetching,
+    dataUpdatedAt: bootstrapUpdatedAt,
+    refetch: refetchCloudBootstrap,
+  } = useQuery({
     queryKey: ['cloud-bootstrap', authSession?.email ?? 'anon', authSession?.role ?? 'none'],
     queryFn: fetchCloudBootstrap,
     enabled: isCloudMode && Boolean(authSession?.email),
-    staleTime: 10_000,
-    refetchInterval: 15_000,
-    refetchOnWindowFocus: true,
-    refetchOnReconnect: true,
+    staleTime: 0,
+    refetchInterval: 5_000,
+    refetchOnWindowFocus: 'always',
+    refetchOnReconnect: 'always',
     refetchIntervalInBackground: false,
   });
 
@@ -138,8 +146,8 @@ export function App() {
     }
   }, [cloudSnapshot, hydrateFromCloud]);
 
-  // Live 12s poll for device registration/approvals across terminals
-  const { data: liveDevices } = useQuery({
+  // Live 5s poll for device registration/approvals across terminals
+  const { data: liveDevices, refetch: refetchLiveDevices } = useQuery({
     queryKey: ['live-devices'],
     queryFn: async () => {
       const res = await fetch(resolveApiUrl('/api/erp/devices'), {
@@ -155,7 +163,8 @@ export function App() {
       return json.ok && Array.isArray(json.devices) ? json.devices : null;
     },
     enabled: isCloudMode && Boolean(authSession?.email),
-    refetchInterval: 12_000,
+    staleTime: 0,
+    refetchInterval: 5_000,
     refetchIntervalInBackground: false,
   });
 
@@ -180,9 +189,15 @@ export function App() {
         toast(`Role synced to ${role.replace('_', ' ')} (${fromDevice})`);
       },
       onSessionRevoked: (reason) => {
+        resetBootstrapEtagCache();
         void refetchAuthSession();
         void queryClient.invalidateQueries({ queryKey: ['cloud-bootstrap'] });
         toast(reason);
+      },
+      onRemoteStateMutation: () => {
+        resetBootstrapEtagCache();
+        void queryClient.invalidateQueries({ queryKey: ['cloud-bootstrap'] });
+        void queryClient.invalidateQueries({ queryKey: ['live-devices'] });
       },
     });
   }, [queryClient, refetchAuthSession]);
@@ -243,15 +258,23 @@ export function App() {
   useEffect(() => {
     registerSyncFlushListener((res) => {
       useErpStore.setState({ pendingSyncCount: res.remaining });
+      if (res.authExpired) {
+        void refetchAuthSession();
+        toast('Session expired — please sign in again to resume cloud sync.');
+      }
       if (res.droppedConflicts && res.droppedConflicts.length > 0) {
+        resetBootstrapEtagCache();
         void queryClient.invalidateQueries({ queryKey: ['cloud-bootstrap'] });
+        void queryClient.invalidateQueries({ queryKey: ['live-devices'] });
         toast(`Sync refreshed from server: ${res.droppedConflicts[0].reason}`);
       } else if (res.flushed > 0) {
+        resetBootstrapEtagCache();
         void queryClient.invalidateQueries({ queryKey: ['cloud-bootstrap'] });
+        void queryClient.invalidateQueries({ queryKey: ['live-devices'] });
       }
     });
     return () => registerSyncFlushListener(null);
-  }, [queryClient]);
+  }, [queryClient, refetchAuthSession]);
 
   useEffect(() => {
     void refreshSyncCount();
@@ -259,10 +282,15 @@ export function App() {
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
       const latestInvoices = useErpStore.getState().invoices;
       void sweepUnbackedInvoices(latestInvoices);
-      if (typeof navigator === 'undefined' || navigator.onLine) {
+      if (
+        (typeof navigator === 'undefined' || navigator.onLine) &&
+        useErpStore.getState().pendingSyncCount > 0
+      ) {
         void runSyncFlush().then((res) => {
           if (res.flushed > 0) {
+            resetBootstrapEtagCache();
             void queryClient.invalidateQueries({ queryKey: ['cloud-bootstrap'] });
+            void queryClient.invalidateQueries({ queryKey: ['live-devices'] });
           }
         });
       }
@@ -272,10 +300,12 @@ export function App() {
       if (document.visibilityState === 'visible') handleAutoSync();
     };
     window.addEventListener('online', handleAutoSync);
+    window.addEventListener('focus', handleAutoSync);
     document.addEventListener('visibilitychange', handleVisibility);
-    const interval = window.setInterval(handleAutoSync, 60_000);
+    const interval = window.setInterval(handleAutoSync, 5_000);
     return () => {
       window.removeEventListener('online', handleAutoSync);
+      window.removeEventListener('focus', handleAutoSync);
       document.removeEventListener('visibilitychange', handleVisibility);
       window.clearInterval(interval);
     };
@@ -354,6 +384,7 @@ export function App() {
         // continue local clear
       }
       await setDesktopSessionToken(null, false);
+      resetBootstrapEtagCache();
       queryClient.removeQueries({ queryKey: ['cloud-bootstrap'] });
       queryClient.removeQueries({ queryKey: ['live-devices'] });
       queryClient.setQueryData(['auth-session'], { email: null, role: null, name: null });
@@ -449,9 +480,24 @@ export function App() {
   );
 
   const pendingApprovalsCount = useMemo(
-    () => registeredDevices.filter((d) => d.status === 'pending').length,
-    [registeredDevices]
+    () =>
+      registeredDevices.filter((d) => d.status === 'pending').length +
+      approvals.filter((a) => a.status === 'pending').length,
+    [registeredDevices, approvals]
   );
+
+  const handleManualSyncNow = useCallback(async () => {
+    const flushed = await runSyncFlush();
+    resetBootstrapEtagCache();
+    await Promise.all([refetchCloudBootstrap(), refetchLiveDevices()]);
+    if (flushed.status === 'offline') {
+      toast('Offline mode — bills are saved locally in IndexedDB.');
+    } else if (flushed.remaining > 0) {
+      toast(`Synced cloud data · ${flushed.remaining} change(s) pending retry.`);
+    } else {
+      toast('Cloud synced across all devices.');
+    }
+  }, [refetchCloudBootstrap, refetchLiveDevices, runSyncFlush]);
 
   const currentDevice = useMemo(
     () => registeredDevices.find((d) => d.id === currentDeviceId),
@@ -590,6 +636,7 @@ export function App() {
         <LoginView
           isCloudMode={isCloudMode}
           onSuccess={(role, email) => {
+            resetBootstrapEtagCache();
             useErpStore.setState({ operatorRole: role, authenticatedLocally: true });
             if (email) {
               queryClient.setQueryData(['auth-session'], { email, role });
@@ -717,6 +764,11 @@ export function App() {
         onSignOut={() => void handleSignOut()}
         cloudSessionEmail={authSession?.email ?? null}
         cloudRoleLocked={Boolean(authSession?.email)}
+        isCloudMode={isCloudMode}
+        syncFetching={bootstrapFetching}
+        pendingSyncCount={pendingSyncCount}
+        lastSyncAt={bootstrapUpdatedAt || null}
+        onManualSyncNow={() => void handleManualSyncNow()}
       />
 
       {/* Mobile & Tablet Horizontal Capsule Strip covering role-allowed routes */}

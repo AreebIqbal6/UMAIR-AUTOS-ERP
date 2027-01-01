@@ -930,13 +930,21 @@ export const useErpStore = create<ErpState>()(
           return { ok: true, message: `Deleted device "${target.deviceName}"` };
         },
 
-        markAlertRead: (id) =>
+        markAlertRead: (id) => {
           set((s) => ({
             ownerAlerts: s.ownerAlerts.map((a) => (a.id === id ? { ...a, read: true } : a)),
-          })),
+          }));
+          void enqueueSyncMutation('ALERT_READ', `Mark alert read`, { id }).then((count) =>
+            set({ pendingSyncCount: count })
+          );
+        },
 
-        markAllAlertsRead: () =>
-          set((s) => ({ ownerAlerts: s.ownerAlerts.map((a) => ({ ...a, read: true })) })),
+        markAllAlertsRead: () => {
+          set((s) => ({ ownerAlerts: s.ownerAlerts.map((a) => ({ ...a, read: true })) }));
+          void enqueueSyncMutation('ALERTS_READ_ALL', 'Mark all alerts read', {}).then((count) =>
+            set({ pendingSyncCount: count })
+          );
+        },
 
         refreshSyncCount: async () => {
           const q = await getPendingSyncQueue();
@@ -1994,29 +2002,37 @@ export const useErpStore = create<ErpState>()(
             ].slice(0, 60),
           });
 
-          void enqueueSyncMutation(
-            'INVOICE',
-            `${invoiceId} · ${resolvedCustomerName} · ${formatPkr(subtotal)}`,
-            {
-              customerId,
-              walkInName: cleanWalkIn,
-              comment: newInvoice.comment,
-              status: 'posted',
-              paymentMethod,
-              bankAccountId: resolvedBankId,
-              paidAmount: effectivePaid,
-              date,
-              dueDate: newInvoice.dueDate,
-              lines: builtLines.map((l) => ({
-                productId: l.productId,
-                godam: l.godam,
-                unitMode: l.unitMode,
-                qty: l.qty,
-                weightKg: l.weightKg,
-                sellRate: l.sellRate,
-              })),
-            }
-          ).then((count) => set({ pendingSyncCount: count }));
+          if (draftId) {
+            void enqueueSyncMutation(
+              'POST_DRAFT_INVOICE',
+              `${invoiceId} · Post draft`,
+              { invoiceId: draftId }
+            ).then((count) => set({ pendingSyncCount: count }));
+          } else {
+            void enqueueSyncMutation(
+              'INVOICE',
+              `${invoiceId} · ${resolvedCustomerName} · ${formatPkr(subtotal)}`,
+              {
+                customerId,
+                walkInName: cleanWalkIn,
+                comment: newInvoice.comment,
+                status: 'posted',
+                paymentMethod,
+                bankAccountId: resolvedBankId,
+                paidAmount: effectivePaid,
+                date,
+                dueDate: newInvoice.dueDate,
+                lines: builtLines.map((l) => ({
+                  productId: l.productId,
+                  godam: l.godam,
+                  unitMode: l.unitMode,
+                  qty: l.qty,
+                  weightKg: l.weightKg,
+                  sellRate: l.sellRate,
+                })),
+              }
+            ).then((count) => set({ pendingSyncCount: count }));
+          }
 
           const updatedState = get();
           void recordRollingSnapshot({
@@ -2885,6 +2901,7 @@ export const useErpStore = create<ErpState>()(
           void enqueueSyncMutation('CREATE_APPROVAL', `${refCode} · ${item.title}`, {
             ...parsed.data,
             id: item.id,
+            refCode,
           }).then((count) => set({ pendingSyncCount: count }));
           return { ok: true, message: `Submitted ${refCode} for Owner approval.` };
         },
@@ -2950,6 +2967,9 @@ export const useErpStore = create<ErpState>()(
             ),
             auditLogs: appendAudit('edit', 'approval', item.refCode, `Reopened ${item.refCode}`),
           });
+          void enqueueSyncMutation('APPROVAL_UNDO', `Undo ${item.refCode}`, { id }).then((count) =>
+            set({ pendingSyncCount: count })
+          );
           return { ok: true, message: `Restored ${item.refCode} to pending queue.` };
         },
 

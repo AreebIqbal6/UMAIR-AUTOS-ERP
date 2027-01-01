@@ -178,17 +178,40 @@ export async function fetchAuthSession(): Promise<{
   }
 }
 
-export async function fetchCloudBootstrap(): Promise<Record<string, unknown> | null> {
+let lastBootstrapEtag: string | null = null;
+let lastBootstrapSnapshot: Record<string, unknown> | null = null;
+
+export function resetBootstrapEtagCache(): void {
+  lastBootstrapEtag = null;
+  lastBootstrapSnapshot = null;
+}
+
+export async function fetchCloudBootstrap(
+  options?: { force?: boolean } | Record<string, unknown>
+): Promise<Record<string, unknown> | null> {
   try {
+    const force = Boolean(options && 'force' in options && options.force === true);
     const authHeaders = await getDesktopAuthHeaders();
+    const headers: Record<string, string> = { ...authHeaders };
+    if (!force && lastBootstrapEtag) {
+      headers['If-None-Match'] = lastBootstrapEtag;
+    }
     const res = await fetchWithTimeout(resolveApiUrl('/api/erp/bootstrap'), {
       cache: 'no-store',
       credentials: 'include',
-      headers: authHeaders,
+      headers,
     });
+    if (res.status === 304) {
+      return lastBootstrapSnapshot;
+    }
     if (!res.ok) return null;
     const json = (await res.json()) as { ok?: boolean; data?: Record<string, unknown> };
-    return json.ok && json.data ? json.data : null;
+    if (json.ok && json.data) {
+      lastBootstrapEtag = res.headers.get('etag');
+      lastBootstrapSnapshot = json.data;
+      return json.data;
+    }
+    return null;
   } catch {
     return null;
   }

@@ -1,7 +1,7 @@
 {
   "name": "umair-autos-erp",
   "private": true,
-  "version": "2.2.5",
+  "version": "2.2.6",
   "description": "Umair Autos — Wholesale Radiator Dealer ERP (Madina Plaza & Korangi, Karachi): 7-warehouse inventory, weighted average costing, dual-unit billing, party accounts, cash drawer & profit reports.",
   "type": "module",
   "scripts": {

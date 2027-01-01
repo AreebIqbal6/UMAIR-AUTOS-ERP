@@ -1,5 +1,11 @@
 import { idbGet, idbSet } from './idbStorage';
-import { fetchApiHealth, postErpMutation } from '../lib/apiClient';
+import {
+  fetchApiHealth,
+  getRegisteredDeviceName,
+  postErpMutation,
+  resetBootstrapEtagCache,
+} from '../lib/apiClient';
+import { broadcastSecurityEvent } from './authSecurity';
 
 export interface OfflineSyncMutation {
   id: string;
@@ -28,6 +34,9 @@ export interface OfflineSyncMutation {
     | 'RECEIVE_BATCH'
     | 'CREATE_APPROVAL'
     | 'APPROVAL_DECIDE'
+    | 'APPROVAL_UNDO'
+    | 'ALERT_READ'
+    | 'ALERTS_READ_ALL'
     | 'LEDGER_ADJUSTMENT'
     | 'INVOICE_RETURN'
     | 'SUPPLIER_PAYMENT'
@@ -69,6 +78,7 @@ export type SyncFlushResult = {
   remaining: number;
   status: 'synced' | 'offline' | 'local-only';
   droppedConflicts?: SyncConflict[];
+  authExpired?: boolean;
 };
 
 let activeFlushPromise: Promise<SyncFlushResult> | null = null;
@@ -155,6 +165,9 @@ export const KIND_ENDPOINT_MAP: Record<OfflineSyncMutation['kind'], string> = {
   RECEIVE_BATCH: '/api/erp/receiving-batches',
   CREATE_APPROVAL: '/api/erp/approvals',
   APPROVAL_DECIDE: '/api/erp/approvals/decide',
+  APPROVAL_UNDO: '/api/erp/approvals/undo',
+  ALERT_READ: '/api/erp/alerts/read',
+  ALERTS_READ_ALL: '/api/erp/alerts/read-all',
   LEDGER_ADJUSTMENT: '/api/erp/ledger-adjustments',
   INVOICE_RETURN: '/api/erp/returns',
   SUPPLIER_PAYMENT: '/api/erp/supplier-payments',
@@ -184,6 +197,7 @@ async function performFlush(): Promise<SyncFlushResult> {
   }
 
   let flushed = 0;
+  let authExpired = false;
   const completedIds = new Set<string>();
   const droppedConflicts: SyncConflict[] = [];
   const failureUpdates = new Map<string, { retryCount: number; lastError: string }>();
@@ -197,6 +211,9 @@ async function performFlush(): Promise<SyncFlushResult> {
         flushed++;
         completedIds.add(item.id);
         continue;
+      }
+      if (res.status === 401) {
+        authExpired = true;
       }
       // Drop deterministic 4xx conflicts/rejections (400/403/404/409) so stale queued mutations
       // never freeze cloud sync or drift balances across Admin 1 / Admin 2 / Accountant / Cashier.
@@ -235,7 +252,22 @@ async function performFlush(): Promise<SyncFlushResult> {
     return updated.length;
   });
 
-  return { flushed, remaining: remainingCount, status: 'synced', droppedConflicts };
+  if (flushed > 0 || droppedConflicts.length > 0) {
+    resetBootstrapEtagCache();
+    broadcastSecurityEvent({
+      type: 'STATE_MUTATED',
+      deviceName: getRegisteredDeviceName(),
+      ts: Date.now(),
+    });
+  }
+
+  return {
+    flushed,
+    remaining: remainingCount,
+    status: 'synced',
+    droppedConflicts,
+    ...(authExpired ? { authExpired: true } : {}),
+  };
 }
 
 export async function flushSyncQueue(): Promise<SyncFlushResult> {

@@ -897,6 +897,7 @@ export type ApprovalStatus = 'pending' | 'approved' | 'rejected';
 
 export const CreateApprovalSchema = z.object({
   id: z.string().trim().min(1).max(64).optional(),
+  refCode: z.string().trim().min(1).max(32).optional(),
   type: z.enum(APPROVAL_TYPES),
   title: z.string().trim().min(3, 'Enter request summary').max(120),
   numericAmount: z.number().nonnegative().max(100000000),

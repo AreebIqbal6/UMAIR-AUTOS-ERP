@@ -1,6 +1,6 @@
 {
-  "version": "2.2.5",
-  "minRequiredVersion": "2.2.5",
-  "releaseNotes": "Fix role-switch toLocaleString crash and reconcile Cashier/Admin aging totals (INV-1045, customer bank ledger, and residual debits)",
-  "updatedAt": "2027-01-01T18:01:46.468Z"
+  "version": "2.2.6",
+  "minRequiredVersion": "2.2.6",
+  "releaseNotes": "Live 5-second multi-terminal sync with ETag/304, cross-tab instant updates, Price & Requests Approvals tab with synced Undo, alert read sync, POST_DRAFT_INVOICE fix, and Live 5s Sync Now pill",
+  "updatedAt": "2027-01-01T18:12:46.707Z"
 }
