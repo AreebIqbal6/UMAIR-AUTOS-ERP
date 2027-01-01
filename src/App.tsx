@@ -4,7 +4,14 @@ import { Toaster, toast } from 'sonner';
 import { useErpStore } from './store/useErpStore';
 import { getTotalStock } from './engine/inventory';
 import { computeCustomerBalance } from './engine/ledger';
-import { fetchApiHealth, fetchAuthSession, fetchCloudBootstrap, resolveApiUrl } from './lib/apiClient';
+import {
+  fetchApiHealth,
+  fetchAuthSession,
+  fetchCloudBootstrap,
+  getDesktopAuthHeaders,
+  resolveApiUrl,
+  setDesktopSessionToken,
+} from './lib/apiClient';
 import { sweepUnbackedInvoices, type FullErpBackupPayload } from './utils/autoBackup';
 import { subscribeCrossTabSecurity } from './utils/authSecurity';
 import {
@@ -135,7 +142,11 @@ export function App() {
   const { data: liveDevices } = useQuery({
     queryKey: ['live-devices'],
     queryFn: async () => {
-      const res = await fetch('/api/erp/devices', { cache: 'no-store', credentials: 'include' });
+      const res = await fetch(resolveApiUrl('/api/erp/devices'), {
+        cache: 'no-store',
+        credentials: 'include',
+        headers: await getDesktopAuthHeaders(),
+      });
       if (!res.ok) return null;
       const json = (await res.json()) as {
         ok?: boolean;
@@ -336,18 +347,21 @@ export function App() {
       try {
         await fetch(resolveApiUrl('/api/auth/sign-out'), {
           method: 'POST',
+          headers: await getDesktopAuthHeaders(),
           credentials: 'include',
         });
       } catch {
         // continue local clear
       }
+      await setDesktopSessionToken(null, false);
+      queryClient.setQueryData(['auth-session'], { email: null, role: null, name: null });
       await refetchAuthSession();
     }
     signOutLocalProfile();
     window.history.replaceState({}, '', '/login');
     setPathname('/login');
     toast('Signed out cleanly');
-  }, [isCloudMode, refetchAuthSession, signOutLocalProfile]);
+  }, [isCloudMode, queryClient, refetchAuthSession, signOutLocalProfile]);
 
   useEffect(() => {
     if (!isSignedIn) return;
@@ -573,8 +587,11 @@ export function App() {
         <VersionGate />
         <LoginView
           isCloudMode={isCloudMode}
-          onSuccess={(role) => {
+          onSuccess={(role, email) => {
             useErpStore.setState({ operatorRole: role, authenticatedLocally: true });
+            if (email) {
+              queryClient.setQueryData(['auth-session'], { email, role });
+            }
             const home = getDefaultRouteForRole(role);
             if (home.invoiceTab) {
               setInvoiceInitialTab(home.invoiceTab);

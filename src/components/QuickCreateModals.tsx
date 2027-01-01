@@ -10,6 +10,7 @@ import {
   type SupplierPayable,
 } from '../schemas/erpSchemas';
 import { getBrandInitialCode } from '../data/inventoryCatalog';
+import { getDesktopAuthHeaders, resolveApiUrl } from '../lib/apiClient';
 import { useFocusTrap } from '../hooks/useFocusTrap';
 import { AmountInWordsHint } from './AmountInWordsHint';
 
@@ -182,9 +183,12 @@ export const QuickCreateModals: React.FC<QuickCreateModalsProps> = ({
       });
       setImagePreviewUrl(dataUrl);
       const base64 = dataUrl.split(',')[1] ?? '';
-      const res = await fetch('/api/erp/brands/extract-image', {
+      const res = await fetch(resolveApiUrl('/api/erp/brands/extract-image'), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(await getDesktopAuthHeaders()),
+        },
         credentials: 'include',
         body: JSON.stringify({ imageBase64: base64, mimeType: file.type }),
       });

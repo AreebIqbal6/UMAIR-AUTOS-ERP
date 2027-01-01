@@ -1,7 +1,50 @@
+import { idbGet, idbSet } from '../utils/idbStorage';
 import { getCloudApiBaseUrl, isTauriDesktop } from '../utils/updater';
 
 const DEVICE_STORAGE_KEY = 'umair_autos_device_terminal_name';
+const DESKTOP_TOKEN_IDB_KEY = 'umair_desktop_session_token_v1';
 const DEFAULT_DEVICE_NAME = 'Madina Plaza Counter PC';
+
+let desktopBearerToken: string | null = null;
+let desktopTokenHydrated = false;
+
+export async function hydrateDesktopSessionToken(): Promise<string | null> {
+  if (!isTauriDesktop()) return null;
+  if (desktopTokenHydrated) return desktopBearerToken;
+  desktopTokenHydrated = true;
+  try {
+    const saved = await idbGet<string | null>(DESKTOP_TOKEN_IDB_KEY, null);
+    desktopBearerToken = typeof saved === 'string' && saved.trim() ? saved.trim() : null;
+  } catch {
+    desktopBearerToken = null;
+  }
+  return desktopBearerToken;
+}
+
+export async function setDesktopSessionToken(
+  token: string | null,
+  persist = true
+): Promise<void> {
+  if (!isTauriDesktop()) return;
+  const clean = typeof token === 'string' && token.trim() ? token.trim() : null;
+  desktopBearerToken = clean;
+  desktopTokenHydrated = true;
+  try {
+    if (clean && persist) {
+      await idbSet(DESKTOP_TOKEN_IDB_KEY, clean);
+    } else {
+      await idbSet(DESKTOP_TOKEN_IDB_KEY, null);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export async function getDesktopAuthHeaders(): Promise<Record<string, string>> {
+  if (!isTauriDesktop()) return {};
+  const token = await hydrateDesktopSessionToken();
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
 
 export function resolveApiUrl(path: string): string {
   if (!path.startsWith('/')) return path;
@@ -87,11 +130,13 @@ export async function postErpMutation(
   payload: Record<string, unknown> | unknown[],
   idempotencyKey?: string
 ): Promise<{ ok: boolean; status: number; error?: string }> {
+  const authHeaders = await getDesktopAuthHeaders();
   const res = await fetchWithTimeout(resolveApiUrl(endpoint), {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       'X-Device-Name': getRegisteredDeviceName(),
+      ...authHeaders,
       ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
     },
     credentials: 'include',
@@ -110,28 +155,36 @@ export async function postErpMutation(
 export async function fetchAuthSession(): Promise<{
   email: string | null;
   role: string | null;
+  name?: string | null;
 }> {
   try {
+    const authHeaders = await getDesktopAuthHeaders();
     const res = await fetchWithTimeout(resolveApiUrl('/api/auth/get-session'), {
       cache: 'no-store',
       credentials: 'include',
+      headers: authHeaders,
     });
-    if (!res.ok) return { email: null, role: null };
-    const data = (await res.json()) as { user?: { email?: string; role?: string } } | null;
+    if (!res.ok) return { email: null, role: null, name: null };
+    const data = (await res.json()) as {
+      user?: { email?: string; role?: string; name?: string };
+    } | null;
     return {
       email: data?.user?.email ?? null,
       role: data?.user?.role ?? null,
+      name: data?.user?.name ?? null,
     };
   } catch {
-    return { email: null, role: null };
+    return { email: null, role: null, name: null };
   }
 }
 
 export async function fetchCloudBootstrap(): Promise<Record<string, unknown> | null> {
   try {
+    const authHeaders = await getDesktopAuthHeaders();
     const res = await fetchWithTimeout(resolveApiUrl('/api/erp/bootstrap'), {
       cache: 'no-store',
       credentials: 'include',
+      headers: authHeaders,
     });
     if (!res.ok) return null;
     const json = (await res.json()) as { ok?: boolean; data?: Record<string, unknown> };

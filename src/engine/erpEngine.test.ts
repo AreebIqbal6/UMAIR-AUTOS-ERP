@@ -2331,6 +2331,12 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
     ).toBe(true);
     expect(
       isTrustedRequestOrigin('POST', {
+        origin: 'https://tauri.localhost',
+        secFetchSite: 'cross-site',
+      }).ok
+    ).toBe(true);
+    expect(
+      isTrustedRequestOrigin('POST', {
         origin: 'https://evil.example.com',
         secFetchSite: 'cross-site',
       }).ok

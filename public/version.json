@@ -1,6 +1,6 @@
 {
-  "version": "2.2.3",
-  "minRequiredVersion": "2.2.3",
-  "releaseNotes": "Mobile responsiveness fixes: fit TopNav cleanly on 360-390px phones without clipping UA button, role-aware MobileBottomNav without label clipping, non-colliding mobile invoice table, bottom nav clearance, and clean Home Quick Access labels",
-  "updatedAt": "2026-12-31T18:58:50.839Z"
+  "version": "2.2.4",
+  "minRequiredVersion": "2.2.4",
+  "releaseNotes": "Fix Windows Desktop App sign-in: Better Auth bearer tokens + Tauri-origin SameSite=None Partitioned cookies + desktop API URLs for device polling and brand image upload",
+  "updatedAt": "2027-01-01T17:12:10.546Z"
 }

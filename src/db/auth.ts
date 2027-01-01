@@ -1,4 +1,5 @@
 import { betterAuth } from 'better-auth';
+import { bearer } from 'better-auth/plugins';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import { getDb } from './index.js';
 import * as schema from './schema.js';
@@ -21,6 +22,7 @@ function createAuthInstance() {
     appName: 'Umair Autos ERP (Karachi)',
     baseURL,
     secret: process.env.BETTER_AUTH_SECRET,
+    plugins: [bearer()],
     database: drizzleAdapter(db, {
       provider: 'pg',
       schema,
@@ -53,6 +55,7 @@ function createAuthInstance() {
       'http://localhost:4173',
       'https://umairautoserp.vercel.app',
       'http://tauri.localhost',
+      'https://tauri.localhost',
       'tauri://localhost',
       ...(process.env.VERCEL_URL ? [`https://${process.env.VERCEL_URL}`] : []),
     ],

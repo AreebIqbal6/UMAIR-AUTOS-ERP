@@ -7,7 +7,11 @@ import { ensureErpSchema, isSchemaReady } from '../../db/ensureSchema.js';
 const RATE_BUCKETS = new Map<string, { count: number; resetAt: number }>();
 const STATE_CHANGING_METHODS = new Set(['POST', 'PATCH', 'PUT', 'DELETE']);
 
-export const TAURI_ORIGINS = ['http://tauri.localhost', 'tauri://localhost'];
+export const TAURI_ORIGINS = [
+  'http://tauri.localhost',
+  'https://tauri.localhost',
+  'tauri://localhost',
+];
 
 export function getAllowedOrigins(): string[] {
   return [

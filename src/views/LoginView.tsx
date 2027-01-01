@@ -1,6 +1,10 @@
 import React, { useState } from 'react';
 import { Eye, EyeSlash, Lock } from '@phosphor-icons/react';
-import { resolveApiUrl } from '../lib/apiClient';
+import {
+  getDesktopAuthHeaders,
+  resolveApiUrl,
+  setDesktopSessionToken,
+} from '../lib/apiClient';
 import {
   LEGACY_CLOUD_EMAIL_FALLBACKS,
   normalizeOperatorRole,
@@ -8,12 +12,12 @@ import {
   resolveLoginEmail,
 } from '../schemas/erpSchemas';
 import { useErpStore } from '../store/useErpStore';
-import { getRuntimeLabel } from '../utils/updater';
+import { getRuntimeLabel, isTauriDesktop } from '../utils/updater';
 import { CURRENT_APP_VERSION } from '../utils/versionEnforcer';
 
 interface LoginViewProps {
   isCloudMode: boolean;
-  onSuccess: (role: OperatorRole) => void;
+  onSuccess: (role: OperatorRole, email?: string) => void;
 }
 
 const REMEMBER_KEY = 'umair_autos_remembered_user';
@@ -112,20 +116,37 @@ export const LoginView: React.FC<LoginViewProps> = ({ isCloudMode, onSuccess }) 
           setError(data?.message || 'Invalid username/email or password.');
           return;
         }
+        const loginJson = (await res.json().catch(() => null)) as {
+          token?: string;
+          user?: { email?: string; role?: string; name?: string };
+        } | null;
+        if (isTauriDesktop()) {
+          const token = res.headers.get('set-auth-token') || loginJson?.token || null;
+          await setDesktopSessionToken(token, rememberMe);
+        }
+        const sessHeaders = await getDesktopAuthHeaders();
         const sessRes = await fetch(resolveApiUrl('/api/auth/get-session'), {
           cache: 'no-store',
           credentials: 'include',
+          headers: sessHeaders,
         });
         const sessJson = (await sessRes.json().catch(() => null)) as {
-          user?: { role?: string; name?: string };
+          user?: { email?: string; role?: string; name?: string };
         } | null;
-        const role = normalizeOperatorRole(sessJson?.user?.role ?? resolveRoleFromIdentifier(trimmed));
+        if (!sessRes.ok || !sessJson?.user?.email) {
+          if (isTauriDesktop()) await setDesktopSessionToken(null, false);
+          setError(
+            'Sign-in succeeded, but session verification failed. Please retry or check your connection.'
+          );
+          return;
+        }
+        const role = normalizeOperatorRole(sessJson.user.role ?? resolveRoleFromIdentifier(trimmed));
         useErpStore.setState({
           operatorRole: role,
-          operatorName: sessJson?.user?.name || trimmed,
+          operatorName: sessJson.user.name || trimmed,
           authenticatedLocally: true,
         });
-        onSuccess(role);
+        onSuccess(role, sessJson.user.email);
         return;
       }
 

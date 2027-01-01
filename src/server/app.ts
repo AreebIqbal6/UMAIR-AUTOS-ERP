@@ -79,6 +79,7 @@ import {
   rateLimit,
   requireTrustedOrigin,
   sanitizeIdempotencyId,
+  TAURI_ORIGINS,
   timingSafeBearerMatch,
 } from './middleware/security.js';
 export { isTrustedRequestOrigin };
@@ -173,7 +174,7 @@ export function createErpApp() {
       },
       allowMethods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
       allowHeaders: ['Content-Type', 'Authorization', 'X-Device-Name', 'Idempotency-Key', 'X-Request-Id'],
-      exposeHeaders: ['X-Request-Id'],
+      exposeHeaders: ['X-Request-Id', 'set-auth-token'],
       credentials: true,
     })
   );
@@ -254,7 +255,34 @@ export function createErpApp() {
         503
       );
     }
-    return auth.handler(c.req.raw);
+    const authRes = await auth.handler(c.req.raw);
+    const reqOrigin = c.req.header('origin') ?? '';
+    if (TAURI_ORIGINS.includes(reqOrigin)) {
+      const headers = new Headers(authRes.headers);
+      const getSetCookie = (headers as Headers & { getSetCookie?: () => string[] }).getSetCookie;
+      const rawCookies =
+        typeof getSetCookie === 'function'
+          ? getSetCookie.call(headers)
+          : headers.get('set-cookie')
+            ? [headers.get('set-cookie')!]
+            : [];
+      if (rawCookies.length > 0) {
+        headers.delete('set-cookie');
+        for (const cookie of rawCookies) {
+          let rewritten = cookie.replace(/;\s*SameSite=Lax/gi, '; SameSite=None; Partitioned');
+          if (!/;\s*Secure\b/i.test(rewritten)) {
+            rewritten += '; Secure';
+          }
+          headers.append('set-cookie', rewritten);
+        }
+      }
+      return new Response(authRes.body, {
+        status: authRes.status,
+        statusText: authRes.statusText,
+        headers,
+      });
+    }
+    return authRes;
   });
 
   // Cron trigger for overdue due-date scan (timing-safe CRON_SECRET verification)
