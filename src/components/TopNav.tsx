@@ -174,7 +174,7 @@ export const TopNav: React.FC<TopNavProps> = ({
           alt="Umair Autos — Wholesale Radiator Dealer"
           width={222}
           height={32}
-          className="h-5.5 sm:h-8 max-w-[140px] sm:max-w-none w-auto object-contain object-left transition-transform duration-150 group-active:scale-95"
+          className="h-5 sm:h-8 max-w-[116px] sm:max-w-none w-auto object-contain object-left transition-transform duration-150 group-active:scale-95"
         />
       </button>
 
@@ -259,7 +259,7 @@ export const TopNav: React.FC<TopNavProps> = ({
               onClick={onManualSyncNow}
               title={statusTitle}
               aria-label={statusTitle}
-              className={`inline-flex items-center gap-1 h-8 px-2 rounded-full border text-[10px] font-semibold cursor-pointer btn-press whitespace-nowrap ${
+              className={`hidden sm:inline-flex items-center gap-1 h-8 px-2 rounded-full border text-[10px] font-semibold cursor-pointer btn-press whitespace-nowrap ${
                 isOffline
                   ? 'bg-[var(--brand-crimson-soft)] border-[var(--brand-crimson)]/40 text-[var(--brand-crimson)]'
                   : pendingSyncCount > 0

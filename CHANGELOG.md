@@ -31,6 +31,9 @@ All notable releases of **Umair Autos ERP** (Web, PWA, and Windows Desktop Insta
 ## [1.0.0] - 2026-12-01
 - Initial Umair Autos wholesale radiator dealer ERP release covering 7 Karachi warehouses (`1FA`, `1FB`, `BSM`, `GSA–GSC`, `KRG`), weighted average costing, party khata, cash drawer Z-Reports, and offline IndexedDB backup vault.
 
+## [2.3.1] - 2027-01-01
+- Fix mobile 390px TopNav logo overlap by hiding the extra Sync pill below sm breakpoint and tightening logo max-width so UMAIR AUTOS, icons, Sign Out, and UA fit cleanly with zero overlap
+
 ## [2.3.0] - 2027-01-01
 - Client-ready release: visible Sign Out button, zero developer jargon (removed System Health & Diagnostics), real Shop Profile & Bank/Wallet Accounts UI, real cloud Password Change & Backup Restore endpoints, cold-start password preservation, money consolidated to Home/Ledger/Reports, operational Bills & Stock screens, auto-selected latest bill, Unpaid filter fix, Post Draft Bill, Void Expense, Edit/Archive SKU, and Edit/Delete Supplier
 

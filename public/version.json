@@ -1,6 +1,6 @@
 {
-  "version": "2.3.0",
-  "minRequiredVersion": "2.3.0",
-  "releaseNotes": "Client-ready polish: visible Sign Out button, zero technical jargon, real Shop Profile & Bank Accounts UI, cloud password & backup restore, money consolidated to Home/Ledger/Reports, and full end-to-end button wiring",
-  "updatedAt": "2027-01-01T18:27:00.038Z"
+  "version": "2.3.1",
+  "minRequiredVersion": "2.3.1",
+  "releaseNotes": "Fix 390px mobile TopNav logo spacing so UMAIR AUTOS, Sign Out, and all header buttons sit cleanly with zero overlap",
+  "updatedAt": "2027-01-01T18:35:58.950Z"
 }
