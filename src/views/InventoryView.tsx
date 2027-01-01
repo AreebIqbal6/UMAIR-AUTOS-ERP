@@ -265,7 +265,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
         header: 'Avg Cost',
         cell: ({ row }) => (
           <div className="text-right font-medium text-[var(--text-primary)]">
-            Rs {row.original.avgCost.toLocaleString()}
+            Rs {(row.original.avgCost ?? 0).toLocaleString()}
           </div>
         ),
       });
@@ -1014,7 +1014,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                       />
                       {prod && (
                         <span className="block text-[9.5px] text-[var(--text-muted)] mt-0.5 tabular-nums">
-                          Avg: Rs {prod.avgCost.toLocaleString()}
+                          Avg: Rs {(prod.avgCost ?? 0).toLocaleString()}
                         </span>
                       )}
                       <AmountInWordsHint value={line.unitCost} />
@@ -1106,7 +1106,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                     </div>
                     <div className="flex items-center gap-3">
                       <span className="font-bold text-[var(--text-primary)] tabular-nums">
-                        Rs {b.totalCost.toLocaleString()}
+                        Rs {(b.totalCost ?? 0).toLocaleString()}
                       </span>
                       <button
                         type="button"
@@ -1480,7 +1480,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                           <div className="text-[11px] tabular-nums text-[var(--text-muted)]">
                             Avg Cost: Rs{' '}
                             <strong className="text-[var(--text-primary)]">
-                              {p.avgCost.toLocaleString()}
+                              {(p.avgCost ?? 0).toLocaleString()}
                             </strong>
                           </div>
                         )}

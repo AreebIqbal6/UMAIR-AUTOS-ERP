@@ -520,7 +520,7 @@ export const InvoiceBuilderTab: React.FC<InvoiceBuilderTabProps> = ({
                     </div>
                     {canShowProfit && (
                       <div className="text-[10.5px] text-[var(--accent-emerald)] font-medium">
-                        Cost Rs {prod?.avgCost.toLocaleString()} · +Rs{' '}
+                        Cost Rs {(prod?.avgCost ?? 0).toLocaleString()} · +Rs{' '}
                         {amounts.lineProfit.toLocaleString()}
                       </div>
                     )}

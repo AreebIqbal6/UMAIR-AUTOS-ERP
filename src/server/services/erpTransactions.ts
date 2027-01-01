@@ -311,7 +311,12 @@ export async function fetchBootstrapSnapshot(
   }
 
   const filteredLedger = isCounter
-    ? ledgerRows.filter((l) => l.partyType !== 'Supplier' && l.method !== 'Bank')
+    ? ledgerRows
+        .filter((l) => l.partyType !== 'Supplier')
+        .map((l) => ({
+          ...l,
+          bankAccountId: undefined,
+        }))
     : ledgerRows;
   const filteredExpenses = isCounter
     ? expenseRows.filter((e) => e.method === 'Cash')

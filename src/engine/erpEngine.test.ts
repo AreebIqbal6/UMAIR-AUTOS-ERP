@@ -2471,4 +2471,146 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
     expect(updatedProd.stockByGodam['1FA']).toBe(orig1Fa);
     expect(updatedProd.stockByGodam['TST']).toBeUndefined();
   });
+
+  it('normalizes Cashier-stripped undefined cost/profit fields during hydrateFromCloud', () => {
+    const store = useErpStore.getState();
+    store.resetDemoData();
+    useErpStore.setState({ pendingSyncCount: 0 });
+    const s0 = useErpStore.getState();
+    const sampleProd = s0.products[0];
+    const sampleInv = s0.invoices[0];
+
+    const strippedProd = { ...sampleProd, avgCost: undefined as unknown as number };
+    const strippedInv = {
+      ...sampleInv,
+      totalProfit: undefined as unknown as number,
+      lines: sampleInv.lines.map((l) => ({
+        ...l,
+        avgCostSnapshot: undefined as unknown as number,
+        lineProfit: undefined as unknown as number,
+      })),
+    };
+
+    useErpStore.getState().hydrateFromCloud({
+      products: [strippedProd],
+      invoices: [strippedInv],
+    });
+
+    const after = useErpStore.getState();
+    expect(after.products[0].avgCost).toBe(0);
+    expect(() => after.products[0].avgCost.toLocaleString()).not.toThrow();
+    expect(Number.isFinite(getStockValuation(after.products).totalAmount)).toBe(true);
+    expect(after.invoices[0].totalProfit).toBe(0);
+    expect(() => after.invoices[0].totalProfit.toLocaleString()).not.toThrow();
+    expect(after.invoices[0].lines[0].avgCostSnapshot).toBe(0);
+    expect(after.invoices[0].lines[0].lineProfit).toBe(0);
+  });
+
+  it('reconciles aging totals with legacy paid invoices without ledger Bill rows and residual debits', () => {
+    const customers = [
+      {
+        id: 'c-kor',
+        name: 'Korangi Radiator Works',
+        phone: '',
+        city: 'Karachi',
+        isWalking: false,
+        openingReceivable: 68000,
+      },
+      {
+        id: 'c-sher',
+        name: 'Shershah Heavy Fleet',
+        phone: '',
+        city: 'Karachi',
+        isWalking: false,
+        openingReceivable: 0,
+      },
+    ];
+    const invoices: Invoice[] = [
+      {
+        id: 'INV-1045',
+        date: '2026-11-30',
+        customerId: 'c-kor',
+        customerName: 'Korangi Radiator Works',
+        isWalking: false,
+        status: 'posted',
+        paymentMethod: 'Cash',
+        paidAmount: 395000,
+        subtotal: 395000,
+        totalProfit: 50000,
+        deviceName: 'Counter',
+        lines: [],
+      },
+      {
+        id: 'INV-1042',
+        date: '2026-11-29',
+        customerId: 'c-sher',
+        customerName: 'Shershah Heavy Fleet',
+        isWalking: false,
+        status: 'posted',
+        paymentMethod: 'Credit',
+        paidAmount: 258000,
+        subtotal: 265000,
+        totalProfit: 20000,
+        deviceName: 'Counter',
+        lines: [],
+      },
+    ];
+    const ledgerEntries: LedgerEntry[] = [
+      {
+        id: 'l-bill-1042',
+        date: '2026-11-29',
+        partyId: 'c-sher',
+        partyName: 'Shershah Heavy Fleet',
+        partyType: 'Customer',
+        entryType: 'Bill',
+        method: 'Ledger',
+        debit: 265000,
+        credit: 0,
+        note: 'INV-1042',
+      },
+      {
+        id: 'l-pay-1042',
+        date: '2026-12-01',
+        partyId: 'c-sher',
+        partyName: 'Shershah Heavy Fleet',
+        partyType: 'Customer',
+        entryType: 'Payment',
+        method: 'Bank',
+        debit: 0,
+        credit: 258000,
+        note: 'Settlement against INV-1042',
+      },
+      {
+        id: 'l-rev-sher',
+        date: '2026-12-20',
+        partyId: 'c-sher',
+        partyName: 'Shershah Heavy Fleet',
+        partyType: 'Customer',
+        entryType: 'Cash Reversal',
+        method: 'Cash',
+        debit: 5000,
+        credit: 0,
+        note: 'Cash reversal',
+      },
+    ];
+
+    const aging = computeInvoiceAgingSummary({
+      invoices,
+      customers,
+      ledgerEntries,
+      referenceDate: '2027-01-01',
+    });
+
+    // Legacy INV-1045 without a ledger Bill entry respects paidAmount -> paid (0 due)
+    expect(aging.invoiceStatuses['INV-1045'].status).toBe('paid');
+    expect(aging.invoiceStatuses['INV-1045'].balanceDue).toBe(0);
+    // Shershah: 7,000 from INV-1042 + 5,000 Cash Reversal (12 days old -> overdue)
+    // Korangi: 68,000 opening receivable -> overdue
+    expect(aging.totalUnpaid).toBe(80000);
+    expect(aging.overdueAmount + aging.currentDueAmount).toBe(aging.totalUnpaid);
+    expect(aging.currentDueAmount).toBe(0);
+    expect(aging.currentDueCount).toBe(0);
+    expect(aging.overdueAmount).toBe(80000);
+    expect(aging.overdueCount).toBe(3);
+  });
 });

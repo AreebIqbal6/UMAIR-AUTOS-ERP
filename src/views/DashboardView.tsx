@@ -789,11 +789,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 </div>
                 <div className="text-right tabular-nums shrink-0">
                   <div className="font-bold text-[var(--text-primary)]">
-                    Rs {inv.subtotal.toLocaleString()}
+                    Rs {(inv.subtotal ?? 0).toLocaleString()}
                   </div>
                   {showProfit && (
                     <span className="text-[10px] font-semibold text-[var(--accent-emerald)]">
-                      +Rs {inv.totalProfit.toLocaleString()}
+                      +Rs {(inv.totalProfit ?? 0).toLocaleString()}
                     </span>
                   )}
                 </div>
@@ -901,7 +901,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     <td className="py-2 px-3 text-[var(--text-primary)]">{p.size}</td>
                     <td className="py-2 px-3 text-[var(--text-muted)]">{rowsFin}</td>
                     <td className="py-2 px-3 text-right font-semibold text-[var(--text-primary)]">
-                      {showProfit ? `Rs ${p.avgCost.toLocaleString()}` : 'Hidden'}
+                      {showProfit ? `Rs ${(p.avgCost ?? 0).toLocaleString()}` : 'Hidden'}
                     </td>
                     <td className="py-2 px-3 text-right font-semibold text-[var(--accent-blue)]">
                       {getTotalStock(p)} pc

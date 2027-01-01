@@ -31,6 +31,9 @@ All notable releases of **Umair Autos ERP** (Web, PWA, and Windows Desktop Insta
 ## [1.0.0] - 2026-12-01
 - Initial Umair Autos wholesale radiator dealer ERP release covering 7 Karachi warehouses (`1FA`, `1FB`, `BSM`, `GSA–GSC`, `KRG`), weighted average costing, party khata, cash drawer Z-Reports, and offline IndexedDB backup vault.
 
+## [2.2.5] - 2027-01-01
+- Eliminate role-switch `toLocaleString` crash by normalizing Cashier-stripped cost/profit fields on cloud hydration & IndexedDB rehydration, clearing React Query bootstrap cache on sign-out, and reconciling Cashier/Admin aging totals (`INV-1045`, customer bank ledger entries, and residual debits)
+
 ## [2.2.4] - 2026-12-31
 - Fix Windows Desktop App sign-in: Better Auth bearer tokens + Tauri-origin SameSite=None Partitioned cookies + desktop API URLs for device polling and brand image upload
 

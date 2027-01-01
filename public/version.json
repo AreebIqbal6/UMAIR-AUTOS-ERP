@@ -1,6 +1,6 @@
 {
-  "version": "2.2.4",
-  "minRequiredVersion": "2.2.4",
-  "releaseNotes": "Fix Windows Desktop App sign-in: Better Auth bearer tokens + Tauri-origin SameSite=None Partitioned cookies + desktop API URLs for device polling and brand image upload",
-  "updatedAt": "2027-01-01T17:12:10.546Z"
+  "version": "2.2.5",
+  "minRequiredVersion": "2.2.5",
+  "releaseNotes": "Fix role-switch toLocaleString crash and reconcile Cashier/Admin aging totals (INV-1045, customer bank ledger, and residual debits)",
+  "updatedAt": "2027-01-01T18:01:46.468Z"
 }

@@ -478,6 +478,48 @@ interface ErpState {
   resetDemoData: () => void;
 }
 
+function toSafeNum(val: unknown): number {
+  const n = Number(val ?? 0);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function normalizeHydratedProducts(products: Product[]): Product[] {
+  return products.map((p) => ({
+    ...p,
+    avgCost: toSafeNum(p.avgCost),
+    sellPrice: toSafeNum(p.sellPrice),
+    kgPerPc: toSafeNum(p.kgPerPc),
+    reorderPoint: toSafeNum(p.reorderPoint),
+    batches: Array.isArray(p.batches)
+      ? p.batches.map((b) => ({
+          ...b,
+          qty: toSafeNum(b.qty),
+          unitCost: toSafeNum(b.unitCost),
+        }))
+      : [],
+  }));
+}
+
+function normalizeHydratedInvoices(invoices: Invoice[]): Invoice[] {
+  return invoices.map((inv) => ({
+    ...inv,
+    subtotal: toSafeNum(inv.subtotal),
+    paidAmount: toSafeNum(inv.paidAmount),
+    totalProfit: toSafeNum(inv.totalProfit),
+    lines: Array.isArray(inv.lines)
+      ? inv.lines.map((l) => ({
+          ...l,
+          qty: toSafeNum(l.qty),
+          weightKg: toSafeNum(l.weightKg),
+          sellRate: toSafeNum(l.sellRate),
+          lineTotal: toSafeNum(l.lineTotal),
+          avgCostSnapshot: toSafeNum(l.avgCostSnapshot),
+          lineProfit: toSafeNum(l.lineProfit),
+        }))
+      : [],
+  }));
+}
+
 export const useErpStore = create<ErpState>()(
   persist(
     (set, get) => {
@@ -2972,7 +3014,9 @@ export const useErpStore = create<ErpState>()(
               snapshot.profileVisibility ?? s.profileVisibility
             ),
             products:
-              snapshot.products && snapshot.products.length > 0 ? snapshot.products : s.products,
+              snapshot.products && snapshot.products.length > 0
+                ? normalizeHydratedProducts(snapshot.products)
+                : normalizeHydratedProducts(s.products),
             customers: Array.isArray(snapshot.customers) ? snapshot.customers : s.customers,
             suppliers: Array.isArray(snapshot.suppliers) ? snapshot.suppliers : s.suppliers,
             receivingBatches: Array.isArray(snapshot.receivingBatches)
@@ -2987,7 +3031,9 @@ export const useErpStore = create<ErpState>()(
                 : s.bankAccounts,
             shopSettings: snapshot.shopSettings ?? s.shopSettings,
             auditLogs: Array.isArray(snapshot.auditLogs) ? snapshot.auditLogs : s.auditLogs,
-            invoices: Array.isArray(snapshot.invoices) ? snapshot.invoices : s.invoices,
+            invoices: Array.isArray(snapshot.invoices)
+              ? normalizeHydratedInvoices(snapshot.invoices)
+              : normalizeHydratedInvoices(s.invoices),
             ledgerEntries: Array.isArray(snapshot.ledgerEntries)
               ? snapshot.ledgerEntries
               : s.ledgerEntries,
@@ -3115,10 +3161,14 @@ export const useErpStore = create<ErpState>()(
           profileVisibility: sanitizeProfileVisibility(p.profileVisibility),
           warehouses: Array.isArray(p.warehouses) ? p.warehouses : currentState.warehouses,
           brands: Array.isArray(p.brands) ? p.brands : currentState.brands,
-          products: Array.isArray(p.products) ? p.products : currentState.products,
+          products: normalizeHydratedProducts(
+            Array.isArray(p.products) ? p.products : currentState.products
+          ),
           customers: Array.isArray(p.customers) ? p.customers : currentState.customers,
           suppliers: Array.isArray(p.suppliers) ? p.suppliers : currentState.suppliers,
-          invoices: Array.isArray(p.invoices) ? p.invoices : currentState.invoices,
+          invoices: normalizeHydratedInvoices(
+            Array.isArray(p.invoices) ? p.invoices : currentState.invoices
+          ),
           ledgerEntries: Array.isArray(p.ledgerEntries)
             ? p.ledgerEntries
             : currentState.ledgerEntries,

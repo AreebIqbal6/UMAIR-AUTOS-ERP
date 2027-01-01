@@ -181,7 +181,7 @@ export const ProductSearchCombobox: React.FC<ProductSearchComboboxProps> = ({
                           : 'text-[var(--brand-crimson)]'
                     }`}
                   >
-                    {showCostHint ? `Cost Rs ${p.avgCost.toLocaleString()} · ` : ''}
+                    {showCostHint ? `Cost Rs ${(p.avgCost ?? 0).toLocaleString()} · ` : ''}
                     {total} pcs
                   </div>
                 </div>

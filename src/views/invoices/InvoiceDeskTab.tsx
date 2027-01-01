@@ -516,7 +516,7 @@ export const InvoiceDeskTab: React.FC<InvoiceDeskTabProps> = ({
                         </div>
                         <div className="text-[10.5px] text-[var(--text-muted)]">
                           Size {l.size}
-                          {canShowProfit && ` · Cost Rs ${l.avgCostSnapshot.toLocaleString()}`}
+                          {canShowProfit && ` · Cost Rs ${(l.avgCostSnapshot ?? 0).toLocaleString()}`}
                         </div>
                       </td>
                       <td className="py-2.5 px-2 whitespace-nowrap">
@@ -555,7 +555,7 @@ export const InvoiceDeskTab: React.FC<InvoiceDeskTabProps> = ({
                 <div className="flex items-center justify-between w-64 text-[var(--accent-emerald)]">
                   <span>Gross Trading Profit</span>
                   <span className="font-semibold">
-                    +Rs {selectedInvoice.totalProfit.toLocaleString()}
+                    +Rs {(selectedInvoice.totalProfit ?? 0).toLocaleString()}
                   </span>
                 </div>
               )}

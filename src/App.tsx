@@ -122,7 +122,7 @@ export function App() {
   });
 
   const { data: cloudSnapshot } = useQuery({
-    queryKey: ['cloud-bootstrap'],
+    queryKey: ['cloud-bootstrap', authSession?.email ?? 'anon', authSession?.role ?? 'none'],
     queryFn: fetchCloudBootstrap,
     enabled: isCloudMode && Boolean(authSession?.email),
     staleTime: 10_000,
@@ -354,6 +354,8 @@ export function App() {
         // continue local clear
       }
       await setDesktopSessionToken(null, false);
+      queryClient.removeQueries({ queryKey: ['cloud-bootstrap'] });
+      queryClient.removeQueries({ queryKey: ['live-devices'] });
       queryClient.setQueryData(['auth-session'], { email: null, role: null, name: null });
       await refetchAuthSession();
     }

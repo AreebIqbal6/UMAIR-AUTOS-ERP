@@ -83,8 +83,9 @@ export function getStockValuation(
 
   for (const p of products) {
     const qty = getTotalStock(p);
-    const valMultiplier = p.unitMode === 'kg' ? p.kgPerPc : 1;
-    const itemValue = Math.round(qty * valMultiplier * p.avgCost);
+    const valMultiplier = p.unitMode === 'kg' ? Number(p.kgPerPc) || 0 : 1;
+    const unitCost = Number(p.avgCost) || 0;
+    const itemValue = Math.round(qty * valMultiplier * unitCost);
 
     totalUnits += qty;
     totalAmount += itemValue;
@@ -100,7 +101,7 @@ export function getStockValuation(
           godamTotals[g] = { amount: 0, units: 0, skus: 0 };
         }
         godamTotals[g].units += gQty;
-        godamTotals[g].amount += Math.round(gQty * valMultiplier * p.avgCost);
+        godamTotals[g].amount += Math.round(gQty * valMultiplier * unitCost);
         godamTotals[g].skus += 1;
       }
     }
