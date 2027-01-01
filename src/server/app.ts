@@ -4,10 +4,12 @@ import { bodyLimit } from 'hono/body-limit';
 import { cors } from 'hono/cors';
 import { and, asc, eq, sql } from 'drizzle-orm';
 import type { z } from 'zod';
+import { hashPassword, verifyPassword } from 'better-auth/crypto';
 import { ensureErpSchema, ensureOperatorAccounts, isSchemaReady } from '../db/ensureSchema.js';
 import { type ErpDatabase, getDb, isDatabaseConfigured } from '../db/index.js';
 import { getAuth } from '../db/auth.js';
 import {
+  account,
   approvals,
   auditLogs,
   bankAccounts,
@@ -16,15 +18,18 @@ import {
   deviceTerminals,
   expenses,
   godamStock,
+  invoiceLines,
   invoices,
   ledgerEntries,
   openingSettings,
   ownerAlerts,
   products,
   profilePermissions,
+  session,
   shifts,
   shopSettings,
   suppliers,
+  user,
   warehouses,
 } from '../db/schema.js';
 import { computeCashDrawerSummary, computeCustomerBalance } from '../engine/ledger.js';
@@ -45,6 +50,7 @@ import {
   DecideApprovalSchema,
   DecideDeviceSchema,
   ExpenseEntrySchema,
+  FullErpBackupSchema,
   LedgerAdjustmentSchema,
   LedgerEntry,
   OpeningBalanceSchema,
@@ -59,6 +65,7 @@ import {
   TransferStockSchema,
   UpdateProfilePermissionsSchema,
   UpdateSupplierSchema,
+  UpdateUserPasswordSchema,
   VoidDocumentSchema,
 } from '../schemas/erpSchemas.js';
 import { getKarachiTodayIso } from '../utils/date.js';
@@ -1434,6 +1441,322 @@ export function createErpApp() {
       source: 'cloud-database',
       ...snapshot,
     });
+  });
+
+  erp.post('/backup/restore', requireRoles('admin1'), async (c) => {
+    const parsed = await parseBody(c.req.raw, FullErpBackupSchema);
+    if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
+    const db = c.get('db');
+    const actor = c.get('actor');
+    const d = parsed.data;
+
+    await db.transaction(async (tx) => {
+      if (d.openingCash !== undefined || d.openingBank !== undefined || d.openingPayable !== undefined || d.startDate) {
+        await tx
+          .insert(openingSettings)
+          .values({
+            id: 'default',
+            openingCash: Math.round(d.openingCash ?? 185000),
+            openingBank: Math.round(d.openingBank ?? 420000),
+            openingPayable: Math.round(d.openingPayable ?? 115000),
+            startDate: d.startDate ?? '2026-11-01',
+            updatedAt: new Date(),
+          })
+          .onConflictDoUpdate({
+            target: openingSettings.id,
+            set: {
+              ...(d.openingCash !== undefined ? { openingCash: Math.round(d.openingCash) } : {}),
+              ...(d.openingBank !== undefined ? { openingBank: Math.round(d.openingBank) } : {}),
+              ...(d.openingPayable !== undefined ? { openingPayable: Math.round(d.openingPayable) } : {}),
+              ...(d.startDate ? { startDate: d.startDate } : {}),
+              updatedAt: new Date(),
+            },
+          });
+      }
+
+      if (d.warehouses?.length) {
+        for (const w of d.warehouses) {
+          await tx
+            .insert(warehouses)
+            .values({
+              id: w.id,
+              code: w.code,
+              name: w.name,
+              subtitle: w.subtitle,
+              accentColor: w.accentColor,
+              capacityBins: w.capacityBins,
+              cols: w.cols,
+            })
+            .onConflictDoUpdate({
+              target: warehouses.id,
+              set: {
+                code: w.code,
+                name: w.name,
+                subtitle: w.subtitle,
+                accentColor: w.accentColor,
+                capacityBins: w.capacityBins,
+                cols: w.cols,
+              },
+            });
+        }
+      }
+
+      for (const p of d.products) {
+        await tx
+          .insert(products)
+          .values({
+            id: p.id,
+            sku: p.sku,
+            brand: p.brand,
+            name: p.name,
+            category: p.category,
+            size: p.size,
+            rows: p.rows ?? null,
+            unitMode: p.unitMode,
+            avgCost: Math.round(p.avgCost),
+            sellPrice: Math.round(p.sellPrice),
+            kgPerPc: String(p.kgPerPc),
+            reorderPoint: p.reorderPoint,
+            updatedAt: new Date(),
+          })
+          .onConflictDoUpdate({
+            target: products.id,
+            set: {
+              sku: p.sku,
+              brand: p.brand,
+              name: p.name,
+              category: p.category,
+              size: p.size,
+              rows: p.rows ?? null,
+              unitMode: p.unitMode,
+              avgCost: Math.round(p.avgCost),
+              sellPrice: Math.round(p.sellPrice),
+              kgPerPc: String(p.kgPerPc),
+              reorderPoint: p.reorderPoint,
+              updatedAt: new Date(),
+            },
+          });
+        for (const [gid, qty] of Object.entries(p.stockByGodam)) {
+          await tx
+            .insert(godamStock)
+            .values({
+              id: `${p.id}-${gid}`,
+              productId: p.id,
+              godamId: gid,
+              qty: Math.max(0, Math.round(qty)),
+              updatedAt: new Date(),
+            })
+            .onConflictDoUpdate({
+              target: [godamStock.productId, godamStock.godamId],
+              set: { qty: Math.max(0, Math.round(qty)), updatedAt: new Date() },
+            });
+        }
+      }
+
+      for (const cust of d.customers) {
+        await tx
+          .insert(customers)
+          .values({
+            id: cust.id,
+            name: cust.name,
+            city: cust.city,
+            phone: cust.phone ?? null,
+            isWalking: cust.isWalking,
+            openingReceivable: Math.round(cust.openingReceivable),
+          })
+          .onConflictDoUpdate({
+            target: customers.id,
+            set: {
+              name: cust.name,
+              city: cust.city,
+              phone: cust.phone ?? null,
+              isWalking: cust.isWalking,
+              openingReceivable: Math.round(cust.openingReceivable),
+            },
+          });
+      }
+
+      for (const sup of d.suppliers) {
+        await tx
+          .insert(suppliers)
+          .values({
+            id: sup.id,
+            vendorName: sup.vendorName,
+            city: sup.city,
+            phone: sup.phone ?? null,
+            totalBilled: Math.round(sup.totalBilled),
+            totalPaid: Math.round(sup.totalPaid),
+            note: sup.note,
+          })
+          .onConflictDoUpdate({
+            target: suppliers.id,
+            set: {
+              vendorName: sup.vendorName,
+              city: sup.city,
+              phone: sup.phone ?? null,
+              totalBilled: Math.round(sup.totalBilled),
+              totalPaid: Math.round(sup.totalPaid),
+              note: sup.note,
+            },
+          });
+      }
+
+      for (const inv of d.invoices) {
+        await tx
+          .insert(invoices)
+          .values({
+            id: inv.id,
+            date: inv.date,
+            dueDate: inv.dueDate ?? null,
+            customerId: inv.customerId,
+            customerName: inv.customerName,
+            walkInName: inv.walkInName ?? null,
+            comment: inv.comment ?? null,
+            isWalking: inv.isWalking,
+            paymentMethod: inv.paymentMethod,
+            paidAmount: Math.round(inv.paidAmount),
+            subtotal: Math.round(inv.subtotal),
+            totalProfit: Math.round(inv.totalProfit),
+            deviceName: inv.deviceName ?? actor.deviceName,
+          })
+          .onConflictDoNothing();
+        for (let idx = 0; idx < inv.lines.length; idx++) {
+          const l = inv.lines[idx];
+          await tx
+            .insert(invoiceLines)
+            .values({
+              id: `${inv.id}-L${idx + 1}`,
+              invoiceId: inv.id,
+              productId: l.productId,
+              productName: l.productName,
+              brand: l.brand,
+              size: l.size,
+              godamId: l.godam,
+              unitMode: l.unitMode,
+              qty: l.qty,
+              weightKg: String(l.weightKg),
+              sellRate: Math.round(l.sellRate),
+              avgCostSnapshot: Math.round(l.avgCostSnapshot),
+              lineTotal: Math.round(l.lineTotal),
+              lineProfit: Math.round(l.lineProfit),
+            })
+            .onConflictDoNothing();
+        }
+      }
+
+      for (const le of d.ledgerEntries) {
+        await tx
+          .insert(ledgerEntries)
+          .values({
+            id: le.id,
+            date: le.date,
+            partyId: le.partyId,
+            partyName: le.partyName,
+            partyType: le.partyType,
+            entryType: le.entryType,
+            method: le.method,
+            debit: Math.round(le.debit),
+            credit: Math.round(le.credit),
+            note: le.note,
+            deviceName: actor.deviceName,
+          })
+          .onConflictDoNothing();
+      }
+
+      for (const ex of d.expenses) {
+        if (ex.amount <= 0) continue;
+        await tx
+          .insert(expenses)
+          .values({
+            id: ex.id,
+            date: ex.date,
+            title: ex.title,
+            category: ex.category,
+            amount: Math.round(ex.amount),
+            method: ex.method,
+            deviceName: actor.deviceName,
+          })
+          .onConflictDoNothing();
+      }
+
+      for (const sh of d.shifts) {
+        await tx
+          .insert(shifts)
+          .values({
+            id: sh.id,
+            date: sh.date,
+            operatorName: sh.operatorName,
+            expectedCash: Math.round(sh.expectedCash),
+            countedCash: Math.round(sh.countedCash),
+            variance: Math.round(sh.variance),
+            bankTotal: Math.round(sh.bankTotal),
+            note: sh.note,
+            deviceName: actor.deviceName,
+          })
+          .onConflictDoNothing();
+      }
+
+      await logServerAudit(tx, {
+        actorName: actor.userName,
+        actorRole: actor.role,
+        deviceName: actor.deviceName,
+        action: 'settings',
+        entityType: 'backup',
+        entityId: 'restore',
+        summary: `Restored backup (${d.products.length} items, ${d.invoices.length} bills, ${d.customers.length} customers)`,
+      });
+    });
+
+    return c.json({ ok: true, message: 'Cloud backup restored cleanly.' }, 200);
+  });
+
+  erp.post('/users/password', requireRoles('admin1'), async (c) => {
+    const parsed = await parseBody(c.req.raw, UpdateUserPasswordSchema);
+    if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
+    const db = c.get('db');
+    const actor = c.get('actor');
+    const { targetRole, currentAdminPassword, newPassword } = parsed.data;
+
+    const [adminUser] = await db.select().from(user).where(eq(user.id, actor.userId));
+    if (!adminUser) return c.json({ ok: false, error: 'Admin account not found' }, 404);
+    const [adminCred] = await db
+      .select()
+      .from(account)
+      .where(and(eq(account.userId, adminUser.id), eq(account.providerId, 'credential')));
+    const valid = adminCred?.password
+      ? await verifyPassword({ hash: adminCred.password, password: currentAdminPassword }).catch(
+          () => false
+        )
+      : false;
+    if (!valid) {
+      return c.json({ ok: false, error: 'Current Admin 1 password is incorrect.' }, 401);
+    }
+
+    const [targetUser] = await db.select().from(user).where(eq(user.role, targetRole));
+    if (!targetUser) {
+      return c.json({ ok: false, error: `No user account found for role ${targetRole}` }, 404);
+    }
+    const newHash = await hashPassword(newPassword);
+    await db.transaction(async (tx) => {
+      await tx
+        .update(account)
+        .set({ password: newHash, updatedAt: new Date() })
+        .where(and(eq(account.userId, targetUser.id), eq(account.providerId, 'credential')));
+      if (targetRole !== 'admin1') {
+        await tx.delete(session).where(eq(session.userId, targetUser.id));
+      }
+      await logServerAudit(tx, {
+        actorName: actor.userName,
+        actorRole: actor.role,
+        deviceName: actor.deviceName,
+        action: 'settings',
+        entityType: 'settings',
+        entityId: targetRole,
+        summary: `Updated login password for ${targetRole}`,
+      });
+    });
+
+    return c.json({ ok: true, message: `Updated password for ${targetUser.name}.` }, 200);
   });
 
   erp.post('/ledger-adjustments', requireRoles('admin1', 'admin2', 'accountant'), async (c) => {

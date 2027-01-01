@@ -1353,6 +1353,11 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
       '/api/erp/pricing',
       '/api/erp/receiving-batches',
       '/api/erp/approvals',
+      '/api/erp/approvals/undo',
+      '/api/erp/alerts/read',
+      '/api/erp/alerts/read-all',
+      '/api/erp/users/password',
+      '/api/erp/backup/restore',
     ]) {
       const r = await erpApp.request(ep, {
         method: 'POST',

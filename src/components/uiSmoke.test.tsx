@@ -1,7 +1,10 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LoginView } from '../views/LoginView';
+import { SetupOpeningView } from '../views/SetupOpeningView';
+import { TopNav } from './TopNav';
 import { LiveReceiptPreview } from './LiveReceiptPreview';
 import { VersionGate } from './VersionGate';
 import { AppModals } from './AppModals';
@@ -161,5 +164,39 @@ describe('UI component security & UX smoke tests', () => {
     expect(cleaned.accountant.modules.ledgers).toBe(true);
     expect(cleaned.counter.modules.invoices).toBe(true);
     expect(cleaned.counter.viewProfitAndCost).toBe(false);
+  });
+
+  it('renders TopNav with visible Sign Out button and SetupOpeningView free of developer jargon', () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    useErpStore.setState({ operatorRole: 'admin1' });
+
+    render(
+      <QueryClientProvider client={qc}>
+        <div>
+          <TopNav
+            activeNav="setup"
+            onSelectNav={() => {}}
+            onQuickInvoice={() => {}}
+            lowStockCount={0}
+            openReceivablesCount={0}
+            pendingApprovalsCount={0}
+            theme="light"
+            onToggleTheme={() => {}}
+            onOpenSearch={() => {}}
+            onSignOut={() => {}}
+          />
+          <SetupOpeningView onShowToast={() => {}} />
+        </div>
+      </QueryClientProvider>
+    );
+
+    const text = container.textContent ?? '';
+    expect(text).toContain('Sign Out');
+    expect(text).toContain('Shop Profile');
+    expect(text).toContain('Bank & Mobile Wallet Accounts');
+    expect(text).not.toMatch(/Check API Health/i);
+    expect(text).not.toMatch(/neon-postgres/i);
+    expect(text).not.toMatch(/Diagnostics JSON/i);
+    expect(text).not.toMatch(/IndexedDB/i);
   });
 });

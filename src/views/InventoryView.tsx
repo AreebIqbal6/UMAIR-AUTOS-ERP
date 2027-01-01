@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowsLeftRight,
-  ChartPieSlice,
   Cube,
   FileText,
   Lock,
@@ -71,6 +70,8 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     receiveBatchInvoice,
     addProduct,
     updateProductPricing,
+    updateProductDetails,
+    archiveProduct,
   } = useErpStore();
   const canEdit = canEditRecords(operatorRole);
   const showProfit = canSeeProfit(operatorRole, profileVisibility);
@@ -83,10 +84,12 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   >('all');
   const stockTableRef = useRef<HTMLElement>(null);
 
-  // Quick Price Edit / Bulk Rate & Receiving Batch Modal state
+  // Quick Price Edit / Item Details / Archive modal state
   const [editingPriceProduct, setEditingPriceProduct] = useState<Product | null>(null);
   const [editCostInput, setEditCostInput] = useState('');
   const [editSellInput, setEditSellInput] = useState('');
+  const [editNameInput, setEditNameInput] = useState('');
+  const [editReorderInput, setEditReorderInput] = useState('');
   const [showBulkRates, setShowBulkRates] = useState(false);
   const [previewBatch, setPreviewBatch] = useState<ReceivingBatch | null>(null);
   const [mobilePage, setMobilePage] = useState(0);
@@ -333,11 +336,13 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                   setEditingPriceProduct(p);
                   setEditCostInput(String(p.avgCost));
                   setEditSellInput(String(p.sellPrice));
+                  setEditNameInput(p.name);
+                  setEditReorderInput(String(p.reorderPoint));
                 }}
                 className="px-2.5 py-1 rounded-full bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[10.5px] font-semibold text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] cursor-pointer inline-flex items-center gap-1 disabled:opacity-45 disabled:cursor-not-allowed"
               >
                 <PencilSimple size={11} />
-                <span>Edit Rate</span>
+                <span>Edit</span>
               </button>
               <button
                 type="button"
@@ -1127,31 +1132,31 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
 
       {effectiveSubTab === 'stock' && (
         <>
-          {/* 4 Interactive KPI Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          {/* 3 Operational Stock KPI Cards (Quantities Only — Money Lives on Home & Ledger) */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <button
               type="button"
-              onClick={() => activateStockKpi('high_value')}
-              className={`cadra-kpi-hero p-5 flex flex-col justify-between min-h-[120px] text-left cursor-pointer transition-[box-shadow,transform] hover:ring-2 hover:ring-[var(--brand-gold)]/60 active:scale-[0.99] ${
-                stockKpiMode === 'high_value' ? 'ring-2 ring-[var(--brand-gold)]' : ''
+              onClick={() => activateStockKpi('all')}
+              className={`cadra-kpi-hero p-5 flex flex-col justify-between min-h-[112px] text-left cursor-pointer transition-[box-shadow,transform] hover:ring-2 hover:ring-[var(--brand-gold)]/60 active:scale-[0.99] ${
+                stockKpiMode === 'all' ? 'ring-2 ring-[var(--brand-gold)]' : ''
               }`}
             >
               <div className="flex items-center gap-2 text-[12px] font-medium text-[var(--text-kpi-hero-muted)]">
                 <Package size={14} weight="bold" />
-                <span>Stock Evaluation (Total)</span>
+                <span>Total Items</span>
               </div>
               <div className="text-[26px] leading-none font-semibold tracking-[-0.03em] tabular-nums my-2">
-                {!showProfit ? 'Restricted' : `Rs ${valuation.totalAmount.toLocaleString()}`}
+                {valuation.totalSkus}
               </div>
-              <span className="inline-flex w-fit items-center px-2.5 py-0.5 rounded-full bg-[var(--bg-kpi-hero-chip)] text-[10.5px] font-medium tabular-nums">
-                {valuation.totalSkus} SKUs · Sort High Value &gt;
+              <span className="inline-flex w-fit items-center px-2.5 py-0.5 rounded-full bg-[var(--bg-kpi-hero-chip)] text-[10.5px] font-medium">
+                Active SKUs · Show all
               </span>
             </button>
 
             <button
               type="button"
               onClick={() => activateStockKpi('in_stock')}
-              className={`cadra-kpi-accent p-5 flex flex-col justify-between min-h-[120px] text-left cursor-pointer transition-[box-shadow,transform] hover:ring-2 hover:ring-[var(--brand-gold)]/60 active:scale-[0.99] ${
+              className={`cadra-kpi-accent p-5 flex flex-col justify-between min-h-[112px] text-left cursor-pointer transition-[box-shadow,transform] hover:ring-2 hover:ring-[var(--brand-gold)]/60 active:scale-[0.99] ${
                 stockKpiMode === 'in_stock' ? 'ring-2 ring-[var(--brand-gold)]' : ''
               }`}
             >
@@ -1163,14 +1168,14 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                 {valuation.totalUnits.toLocaleString()}
               </div>
               <span className="inline-flex w-fit items-center px-2.5 py-0.5 rounded-full bg-[var(--bg-kpi-accent-chip)] text-[10.5px] font-medium">
-                {warehouses.length} Warehouses · In Stock &gt;
+                Across {warehouses.length} Warehouses
               </span>
             </button>
 
             <button
               type="button"
               onClick={() => activateStockKpi('low_stock')}
-              className={`cadra-card p-5 flex flex-col justify-between min-h-[120px] text-left cursor-pointer transition-[border-color,box-shadow,transform] hover:border-[var(--accent-coral)] active:scale-[0.99] ${
+              className={`cadra-card p-5 flex flex-col justify-between min-h-[112px] text-left cursor-pointer transition-[border-color,box-shadow,transform] hover:border-[var(--accent-coral)] active:scale-[0.99] ${
                 stockKpiMode === 'low_stock' || stockKpiMode === 'out_of_stock'
                   ? 'border-[var(--accent-coral)] ring-2 ring-[var(--accent-coral)]/30'
                   : ''
@@ -1186,56 +1191,9 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
               <span className="inline-flex w-fit items-center px-2.5 py-0.5 rounded-full bg-[var(--accent-coral-soft)] text-[var(--accent-coral)] text-[10.5px] font-semibold">
                 {lowStockItems.length === 0
                   ? 'All healthy'
-                  : `${outOfStockItems.length} out · ${runningLowItems.length} low · View >`}
+                  : `${outOfStockItems.length} out · ${runningLowItems.length} low · View`}
               </span>
             </button>
-
-            <article className="cadra-card p-5 flex flex-col justify-between min-h-[120px]">
-              <div className="flex items-center gap-2 text-[12px] font-medium text-[var(--text-secondary)]">
-                <ChartPieSlice size={14} weight="bold" />
-                <span>Where the money sits</span>
-              </div>
-              <div className="h-3 rounded-full bg-[var(--bg-surface-muted)] p-0.5 flex gap-0.5 overflow-hidden my-2">
-                {valuation.byCategory.map((c) => (
-                  <button
-                    key={c.category}
-                    type="button"
-                    onClick={() => {
-                      setCategoryFilter((cur) => (cur === c.category ? 'All' : c.category));
-                      setShowAllSkusFlat(true);
-                      setMobilePage(0);
-                      window.setTimeout(() => {
-                        stockTableRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                      }, 60);
-                    }}
-                    title={`Filter ${c.category}: Rs ${c.amount.toLocaleString()} (${c.pct}%)`}
-                    style={{ width: `${Math.max(4, c.pct)}%`, backgroundColor: c.color }}
-                    className="h-full rounded-[3px] cursor-pointer hover:opacity-80 transition-opacity"
-                  />
-                ))}
-              </div>
-              <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[10.5px] text-[var(--text-muted)] tabular-nums">
-                {valuation.byCategory.slice(0, 4).map((c) => (
-                  <button
-                    key={c.category}
-                    type="button"
-                    onClick={() => {
-                      setCategoryFilter((cur) => (cur === c.category ? 'All' : c.category));
-                      setShowAllSkusFlat(true);
-                      setMobilePage(0);
-                      window.setTimeout(() => {
-                        stockTableRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                      }, 60);
-                    }}
-                    className={`cursor-pointer hover:text-[var(--text-primary)] hover:underline ${
-                      categoryFilter === c.category ? 'font-bold text-[var(--brand-crimson)]' : ''
-                    }`}
-                  >
-                    {c.category} {c.pct}%
-                  </button>
-                ))}
-              </div>
-            </article>
           </div>
 
           {/* Search & Multi-Faceted Filter Bar (Brand Name, Size, Categories, Godam) */}
@@ -1604,6 +1562,18 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
             </div>
 
             <div className="grid grid-cols-2 gap-3 text-[12.5px]">
+              <label className="col-span-2 block">
+                <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                  Item Name
+                </span>
+                <input
+                  type="text"
+                  required
+                  value={editNameInput}
+                  onChange={(e) => setEditNameInput(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
+                />
+              </label>
               <label className="block">
                 <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
                   Avg Cost (Rs/{editingPriceProduct.unitMode})
@@ -1631,22 +1601,60 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                 />
                 <AmountInWordsHint value={editSellInput} />
               </label>
+              <label className="col-span-2 block">
+                <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                  Reorder Alert Level (pcs)
+                </span>
+                <input
+                  type="number"
+                  min={0}
+                  value={editReorderInput}
+                  onChange={(e) => setEditReorderInput(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] tabular-nums"
+                />
+              </label>
             </div>
 
-            <div className="flex justify-end gap-2 pt-1">
+            <div className="flex items-center justify-between gap-2 pt-1">
               <button
                 type="button"
-                onClick={() => setEditingPriceProduct(null)}
-                className="px-4 py-1.5 rounded-full border border-[var(--border-subtle)] text-[12px] font-medium text-[var(--text-secondary)] cursor-pointer"
+                onClick={() => {
+                  const res = archiveProduct(editingPriceProduct.id, true);
+                  onShowToast(res.ok ? res.message : res.error);
+                  if (res.ok) setEditingPriceProduct(null);
+                }}
+                className="px-3 py-1.5 rounded-full border border-[var(--accent-coral)]/40 text-[11.5px] font-semibold text-[var(--accent-coral)] hover:bg-[var(--accent-coral-soft)] cursor-pointer"
               >
-                Cancel
+                Archive Item
               </button>
-              <button
-                type="submit"
-                className="px-4 py-1.5 rounded-full bg-[var(--brand-crimson)] hover:bg-[var(--brand-crimson-hover)] text-white text-[12px] font-semibold cursor-pointer btn-press"
-              >
-                Save Rate
-              </button>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingPriceProduct(null)}
+                  className="px-4 py-1.5 rounded-full border border-[var(--border-subtle)] text-[12px] font-medium text-[var(--text-secondary)] cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const detRes = updateProductDetails({
+                      productId: editingPriceProduct.id,
+                      name: editNameInput.trim() || editingPriceProduct.name,
+                      size: editingPriceProduct.size,
+                      rows: editingPriceProduct.rows,
+                      reorderPoint: Math.max(0, Math.round(Number(editReorderInput) || 0)),
+                      avgCost: Math.max(0, Math.round(Number(editCostInput) || 0)),
+                      sellPrice: Math.max(0, Math.round(Number(editSellInput) || 0)),
+                    });
+                    onShowToast(detRes.ok ? detRes.message : detRes.error);
+                    if (detRes.ok) setEditingPriceProduct(null);
+                  }}
+                  className="px-4 py-1.5 rounded-full bg-[var(--brand-crimson)] hover:bg-[var(--brand-crimson-hover)] text-white text-[12px] font-semibold cursor-pointer btn-press"
+                >
+                  Save Changes
+                </button>
+              </div>
             </div>
           </form>
         </div>

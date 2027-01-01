@@ -1044,6 +1044,7 @@ const BackupLedgerEntrySchema = z.object({
     'Loan',
     'Cash Reversal',
     'Return',
+    'Reversal',
   ]),
   method: z.enum(['Cash', 'Bank', 'Ledger']),
   debit: z.number().nonnegative(),
@@ -1128,4 +1129,10 @@ export const FullErpBackupSchema = z.object({
   openingBank: z.number().nonnegative().optional(),
   openingPayable: z.number().nonnegative().optional(),
   startDate: IsoDateSchema.optional(),
+});
+
+export const UpdateUserPasswordSchema = z.object({
+  targetRole: z.enum(['admin1', 'admin2', 'accountant', 'counter']),
+  currentAdminPassword: z.string().min(1, 'Enter your current Admin 1 password').max(128),
+  newPassword: z.string().min(6, 'New password must be at least 6 characters').max(128),
 });

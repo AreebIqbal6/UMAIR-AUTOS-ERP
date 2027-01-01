@@ -95,7 +95,12 @@ import {
   computeCustomerBalance,
   computeSupplierBalance,
 } from '../engine/ledger';
-import { getRegisteredDeviceName, setRegisteredDeviceName } from '../lib/apiClient';
+import {
+  fetchApiHealth,
+  getRegisteredDeviceName,
+  postErpMutation,
+  setRegisteredDeviceName,
+} from '../lib/apiClient';
 import {
   broadcastSecurityEvent,
   getOrCreateDeviceFingerprint,
@@ -600,12 +605,24 @@ export const useErpStore = create<ErpState>()(
 
         setDeviceName: (name) => {
           const clean = setRegisteredDeviceName(name);
-          set((s) => ({
+          const s = get();
+          set({
             deviceName: clean,
             registeredDevices: s.registeredDevices.map((d) =>
               d.id === s.currentDeviceId ? { ...d, deviceName: clean } : d
             ),
-          }));
+          });
+          const cur = s.registeredDevices.find((d) => d.id === s.currentDeviceId);
+          if (cur) {
+            void enqueueSyncMutation('DEVICE_REQUEST', `Rename device ${clean}`, {
+              id: cur.id,
+              deviceName: clean,
+              requestedRole: cur.requestedRole,
+              requestedBy: cur.requestedBy || s.operatorName,
+              fingerprint: cur.fingerprint,
+              browserInfo: cur.browserInfo,
+            }).then((count) => set({ pendingSyncCount: count }));
+          }
         },
 
         setCounterPrivacyHidden: (hidden) => set({ counterPrivacyHidden: hidden }),
@@ -650,6 +667,25 @@ export const useErpStore = create<ErpState>()(
           if (!isMainAdmin(get().operatorRole)) return { ok: false, error: ADMIN_ONLY_ERR };
           if (newPassword.trim().length < 6) {
             return { ok: false, error: 'New password must be at least 6 characters.' };
+          }
+          const health = await fetchApiHealth();
+          if (health.mode === 'neon-postgres') {
+            try {
+              const res = await postErpMutation('/api/erp/users/password', {
+                targetRole,
+                currentAdminPassword: adminPassword,
+                newPassword: newPassword.trim(),
+              });
+              if (!res.ok) {
+                return { ok: false, error: res.error || 'Could not update password on server.' };
+              }
+              return {
+                ok: true,
+                message: `Updated cloud password for ${ROLE_LABELS[targetRole]}.`,
+              };
+            } catch {
+              return { ok: false, error: 'Network error updating password. Please try again.' };
+            }
           }
           const valid = await get().verifyAdminPassword(adminPassword);
           if (!valid) return { ok: false, error: 'Current Owner password is incorrect.' };

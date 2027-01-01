@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { DownloadSimple, Plus } from '@phosphor-icons/react';
+import { DownloadSimple } from '@phosphor-icons/react';
 import { canEditRecords, canSeeProfit, GodamId, Invoice } from '../schemas/erpSchemas';
 import { useErpStore } from '../store/useErpStore';
 import { computeLineAmounts } from '../engine/costing';
@@ -37,6 +37,7 @@ export const InvoiceView: React.FC<{
     operatorRole,
     profileVisibility,
     createInvoice,
+    postDraftInvoice,
     recordPayment,
     processInvoiceReturn,
     voidInvoice,
@@ -52,6 +53,7 @@ export const InvoiceView: React.FC<{
   const [deskDateFrom, setDeskDateFrom] = useState('');
   const [deskDateTo, setDeskDateTo] = useState('');
   const [selectedInvoiceId, setSelectedInvoiceId] = useState<string>(initialInvoiceId || '');
+  const [userClosedPreview, setUserClosedPreview] = useState(false);
   const [activeReceipt, setActiveReceipt] = useState<Invoice | null>(null);
   const [receiptInitialLayout, setReceiptInitialLayout] = useState<'a4' | 'parchi'>('a4');
   const [receiptAutoPrint, setReceiptAutoPrint] = useState(false);
@@ -99,7 +101,7 @@ export const InvoiceView: React.FC<{
     const q = deskSearch.trim().toLowerCase();
     return invoices.filter((inv) => {
       const meta = aging.invoiceStatuses[inv.id];
-      if (deskFilter === 'overdue' && !(inv.isWalking && (meta?.balanceDue ?? 0) > 0)) {
+      if (deskFilter === 'overdue' && (meta?.balanceDue ?? 0) <= 0) {
         return false;
       }
       if (deskFilter === 'paid' && meta?.status !== 'paid') return false;
@@ -110,11 +112,14 @@ export const InvoiceView: React.FC<{
     });
   }, [invoices, aging.invoiceStatuses, deskFilter, deskSearch, deskDateFrom, deskDateTo]);
 
-  const selectedInvoice = selectedInvoiceId
-    ? (filteredDeskInvoices.find((i) => i.id === selectedInvoiceId) ??
-      invoices.find((i) => i.id === selectedInvoiceId) ??
-      null)
-    : null;
+  const selectedInvoice = userClosedPreview
+    ? null
+    : selectedInvoiceId
+      ? (filteredDeskInvoices.find((i) => i.id === selectedInvoiceId) ??
+        invoices.find((i) => i.id === selectedInvoiceId) ??
+        filteredDeskInvoices[0] ??
+        null)
+      : (filteredDeskInvoices[0] ?? null);
 
   const selectedStatusMeta = selectedInvoice ? aging.invoiceStatuses[selectedInvoice.id] : undefined;
   const selectedCustomerObj = selectedInvoice
@@ -460,14 +465,6 @@ export const InvoiceView: React.FC<{
             <DownloadSimple size={14} weight="bold" />
             <span>Export</span>
           </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('builder')}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[var(--brand-crimson)] hover:bg-[var(--brand-crimson-hover)] text-white text-[12px] font-semibold cursor-pointer btn-press shadow-[var(--shadow-pill)]"
-          >
-            <Plus size={14} weight="bold" />
-            <span>New invoice</span>
-          </button>
         </div>
       </div>
 
@@ -484,109 +481,6 @@ export const InvoiceView: React.FC<{
         />
       </div>
 
-      {/* Top Total Unpaid Summary Card (Interactive KPI Controls) */}
-      <section className="cadra-card p-5 space-y-4">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-[var(--border-subtle)]">
-          <button
-            type="button"
-            onClick={() => setActiveTab('aging')}
-            className="text-left group cursor-pointer rounded-xl p-1.5 -m-1.5 hover:bg-[var(--bg-surface-subtle)] transition-colors"
-          >
-            <div className="text-[11.5px] font-medium text-[var(--text-muted)] group-hover:text-[var(--text-primary)]">
-              Total unpaid khata · View Aging &gt;
-            </div>
-            <div className="text-[28px] sm:text-[32px] font-bold text-[var(--text-primary)] tabular-nums leading-tight mt-0.5">
-              Rs {aging.totalUnpaid.toLocaleString()}
-            </div>
-          </button>
-
-          <div className="flex-1 max-w-xl space-y-2">
-            <div className="h-2.5 w-full rounded-full bg-[var(--bg-surface-muted)] overflow-hidden flex">
-              <div
-                className="h-full bg-[var(--accent-emerald)]"
-                style={{ width: `${aging.segments.paidPct}%` }}
-                title={`Settled ${aging.segments.paidPct}%`}
-              />
-              <div
-                className="h-full bg-[var(--brand-navy)]"
-                style={{ width: `${aging.segments.currentPct}%` }}
-                title={`Current Khata ${aging.segments.currentPct}%`}
-              />
-              <div
-                className="h-full bg-[var(--accent-amber)]"
-                style={{ width: `${aging.segments.aging8to15Pct}%` }}
-                title={`8–15d ${aging.segments.aging8to15Pct}%`}
-              />
-              <div
-                className="h-full bg-[var(--brand-crimson)]"
-                style={{ width: `${aging.segments.overdue16PlusPct}%` }}
-                title={`16d+ Overdue ${aging.segments.overdue16PlusPct}%`}
-              />
-            </div>
-            <div className="flex flex-wrap items-center gap-4 text-[11px] text-[var(--text-muted)] tabular-nums">
-              <span className="inline-flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-[var(--accent-emerald)]" />
-                Settled ({aging.segments.paidPct}%)
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-[var(--brand-navy)]" />
-                Current ({aging.segments.currentPct}%)
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-[var(--accent-amber)]" />
-                8–15d ({aging.segments.aging8to15Pct}%)
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-[var(--brand-crimson)]" />
-                16d+ ({aging.segments.overdue16PlusPct}%)
-              </span>
-            </div>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-[12px] tabular-nums">
-          <button
-            type="button"
-            onClick={() => {
-              setActiveTab('desk');
-              setDeskFilter('overdue');
-            }}
-            className="text-left p-2.5 -m-2 rounded-xl hover:bg-[var(--brand-crimson-soft)]/50 transition-colors cursor-pointer"
-          >
-            <div className="text-[var(--text-muted)]">Overdue khata · Click to filter</div>
-            <div className="text-[20px] font-bold text-[var(--brand-crimson)] mt-0.5">
-              Rs {aging.overdueAmount.toLocaleString()}
-            </div>
-            <div className="text-[11px] text-[var(--text-muted)]">{aging.overdueCount} invoices</div>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setActiveTab('desk');
-              setDeskFilter('all');
-            }}
-            className="text-left p-2.5 -m-2 rounded-xl hover:bg-[var(--bg-surface-subtle)] transition-colors cursor-pointer"
-          >
-            <div className="text-[var(--text-muted)]">Open current bills · View all</div>
-            <div className="text-[20px] font-bold text-[var(--text-primary)] mt-0.5">
-              Rs {aging.currentDueAmount.toLocaleString()}
-            </div>
-            <div className="text-[11px] text-[var(--text-muted)]">{aging.currentDueCount} current</div>
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('aging')}
-            className="text-left p-2.5 -m-2 rounded-xl hover:bg-[var(--bg-surface-subtle)] transition-colors cursor-pointer"
-          >
-            <div className="text-[var(--text-muted)]">Avg days to settle · Party aging</div>
-            <div className="text-[20px] font-bold text-[var(--text-primary)] mt-0.5">
-              {aging.avgDaysToPay} days
-            </div>
-            <div className="text-[11px] text-[var(--accent-emerald)]">Karachi shop turnaround</div>
-          </button>
-        </div>
-      </section>
-
       {activeTab === 'desk' && (
         <InvoiceDeskTab
           warehouses={warehouses}
@@ -602,8 +496,14 @@ export const InvoiceView: React.FC<{
           onChangeDeskDateTo={setDeskDateTo}
           deskSearchRef={deskSearchRef}
           selectedInvoice={selectedInvoice}
-          onSelectInvoiceId={setSelectedInvoiceId}
-          onCloseInvoice={() => setSelectedInvoiceId('')}
+          onSelectInvoiceId={(id) => {
+            setUserClosedPreview(false);
+            setSelectedInvoiceId(id);
+          }}
+          onCloseInvoice={() => {
+            setUserClosedPreview(true);
+            setSelectedInvoiceId('');
+          }}
           invoiceStatuses={aging.invoiceStatuses}
           selectedStatusMeta={selectedStatusMeta}
           selectedCustomerObj={selectedCustomerObj}
@@ -619,6 +519,7 @@ export const InvoiceView: React.FC<{
           onChangeQuickPayMethod={setQuickPayMethod}
           onQuickSettle={handleQuickSettle}
           onProcessReturn={processInvoiceReturn}
+          onPostDraft={postDraftInvoice}
           onVoidInvoice={isAdmin1 ? voidInvoice : undefined}
           onOpenReceipt={(inv) => {
             setReceiptInitialLayout('a4');

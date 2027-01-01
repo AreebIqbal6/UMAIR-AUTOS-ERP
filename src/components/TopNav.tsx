@@ -15,11 +15,11 @@ import {
   Desktop,
   FileText,
   House,
-  LockKey,
   MagnifyingGlass,
   Moon,
   Package,
   Plus,
+  SignOut,
   Sun,
   UserCheck,
   Warning,
@@ -249,10 +249,10 @@ export const TopNav: React.FC<TopNavProps> = ({
               })
             : 'connecting';
           const statusTitle = isOffline
-            ? 'Offline — changes queued locally. Click to retry.'
+            ? 'Offline — changes saved on this device. Click to retry.'
             : pendingSyncCount > 0
-              ? `${pendingSyncCount} change(s) pending cloud sync. Click to sync now.`
-              : `Live cloud sync every 5s · Last synced ${timeLabel}. Click to sync now.`;
+              ? `${pendingSyncCount} change(s) pending sync. Click to refresh.`
+              : `Synced automatically every 5s · Last updated ${timeLabel}. Click to refresh.`;
           return (
             <button
               type="button"
@@ -281,7 +281,7 @@ export const TopNav: React.FC<TopNavProps> = ({
                   ? 'Offline'
                   : pendingSyncCount > 0
                     ? `${pendingSyncCount} pending`
-                    : 'Live 5s'}
+                    : 'Synced'}
               </span>
             </button>
           );
@@ -493,13 +493,10 @@ export const TopNav: React.FC<TopNavProps> = ({
             onClick={onSignOut}
             title={cloudSessionEmail ? `Signed in: ${cloudSessionEmail} — Sign out` : 'Sign out'}
             aria-label="Sign out"
-            className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full border shadow-[var(--shadow-pill)] flex items-center justify-center cursor-pointer btn-press ${
-              cloudSessionEmail
-                ? 'bg-[var(--accent-emerald-soft)] border-[var(--accent-emerald)]/40 text-[var(--accent-emerald)]'
-                : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-            }`}
+            className="inline-flex items-center gap-1 h-8 sm:h-9 px-2 sm:px-2.5 rounded-full border bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--brand-crimson)] hover:border-[var(--brand-crimson)]/40 shadow-[var(--shadow-pill)] text-[10.5px] sm:text-[11px] font-semibold cursor-pointer btn-press whitespace-nowrap"
           >
-            <LockKey size={14} weight={cloudSessionEmail ? 'fill' : 'regular'} />
+            <SignOut size={14} weight="bold" className="shrink-0" />
+            <span>Sign Out</span>
           </button>
         )}
 

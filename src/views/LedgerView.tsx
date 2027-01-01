@@ -5,8 +5,10 @@ import {
   CalendarBlank,
   Coins,
   FilePdf,
+  PencilSimple,
   Plus,
   ShareNetwork,
+  Trash,
   UserPlus,
   WhatsappLogo,
 } from '@phosphor-icons/react';
@@ -63,7 +65,13 @@ export const LedgerView: React.FC<{
     recordLedgerAdjustment,
     processInvoiceReturn,
     addCustomer,
+    updateSupplier,
+    deleteSupplier,
   } = useErpStore();
+  const [editingSupplierId, setEditingSupplierId] = useState<string | null>(null);
+  const [editSupName, setEditSupName] = useState('');
+  const [editSupCity, setEditSupCity] = useState('');
+  const [editSupPhone, setEditSupPhone] = useState('');
 
   const [ledgerTab, setLedgerTab] = useState<'flow' | 'receivables' | 'payables'>(
     initialTab ?? (initialPartyId !== 'ALL' ? 'receivables' : 'flow')
@@ -1344,30 +1352,115 @@ export const LedgerView: React.FC<{
                   {supplierBalances.map((b) => (
                     <div
                       key={b.supplier.id}
-                      className={`py-2 px-2 -mx-2 rounded-lg flex items-center justify-between gap-2 ${
+                      className={`py-2 px-2 -mx-2 rounded-lg space-y-2 ${
                         selectedSupplierId === b.supplier.id ? 'bg-[var(--bg-surface-subtle)]' : ''
                       }`}
                     >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSelectedSupplierId(b.supplier.id);
-                          setSupPayId(b.supplier.id);
-                        }}
-                        className="flex-1 text-left cursor-pointer"
-                      >
-                        <div className="font-semibold text-[var(--text-primary)]">{b.supplier.vendorName}</div>
-                        <div className="text-[10.5px] text-[var(--text-muted)]">
-                          {b.supplier.city} · Billed Rs {b.totalBilled.toLocaleString()} · Paid Rs {b.totalPaid.toLocaleString()}
+                      <div className="flex items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedSupplierId(b.supplier.id);
+                            setSupPayId(b.supplier.id);
+                          }}
+                          className="flex-1 text-left cursor-pointer min-w-0"
+                        >
+                          <div className="font-semibold text-[var(--text-primary)] truncate">
+                            {b.supplier.vendorName}
+                          </div>
+                          <div className="text-[10.5px] text-[var(--text-muted)]">
+                            {b.supplier.city} · Billed Rs {b.totalBilled.toLocaleString()} · Paid Rs {b.totalPaid.toLocaleString()}
+                          </div>
+                        </button>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span
+                            className={`font-semibold tabular-nums ${
+                              b.netPayable > 0 ? 'text-[var(--brand-crimson)]' : 'text-[var(--accent-emerald)]'
+                            }`}
+                          >
+                            Rs {b.netPayable.toLocaleString()}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingSupplierId(b.supplier.id);
+                              setEditSupName(b.supplier.vendorName);
+                              setEditSupCity(b.supplier.city);
+                              setEditSupPhone(b.supplier.phone || '');
+                            }}
+                            title="Edit supplier"
+                            aria-label={`Edit ${b.supplier.vendorName}`}
+                            className="p-1 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface)] cursor-pointer"
+                          >
+                            <PencilSimple size={12} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const res = deleteSupplier(b.supplier.id);
+                              onShowToast(res.ok ? res.message : res.error);
+                              if (res.ok && selectedSupplierId === b.supplier.id) {
+                                setSelectedSupplierId('ALL');
+                              }
+                            }}
+                            title="Delete supplier"
+                            aria-label={`Delete ${b.supplier.vendorName}`}
+                            className="p-1 rounded-full text-[var(--text-muted)] hover:text-[var(--brand-crimson)] hover:bg-[var(--brand-crimson-soft)] cursor-pointer"
+                          >
+                            <Trash size={12} />
+                          </button>
                         </div>
-                      </button>
-                      <span
-                        className={`font-semibold tabular-nums ${
-                          b.netPayable > 0 ? 'text-[var(--brand-crimson)]' : 'text-[var(--accent-emerald)]'
-                        }`}
-                      >
-                        Rs {b.netPayable.toLocaleString()}
-                      </span>
+                      </div>
+                      {editingSupplierId === b.supplier.id && (
+                        <div className="grid grid-cols-1 sm:grid-cols-4 gap-1.5 pt-1 text-[11px]">
+                          <input
+                            type="text"
+                            value={editSupName}
+                            onChange={(e) => setEditSupName(e.target.value)}
+                            placeholder="Vendor Name"
+                            className="px-2.5 py-1 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)]"
+                          />
+                          <input
+                            type="text"
+                            value={editSupCity}
+                            onChange={(e) => setEditSupCity(e.target.value)}
+                            placeholder="City"
+                            className="px-2.5 py-1 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)]"
+                          />
+                          <input
+                            type="text"
+                            value={editSupPhone}
+                            onChange={(e) => setEditSupPhone(e.target.value)}
+                            placeholder="Phone"
+                            className="px-2.5 py-1 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)]"
+                          />
+                          <div className="flex gap-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const res = updateSupplier({
+                                  id: b.supplier.id,
+                                  vendorName: editSupName,
+                                  city: editSupCity,
+                                  phone: editSupPhone || undefined,
+                                });
+                                onShowToast(res.ok ? res.message : res.error);
+                                if (res.ok) setEditingSupplierId(null);
+                              }}
+                              className="flex-1 px-2 py-1 rounded-full bg-[var(--brand-navy)] text-white font-semibold cursor-pointer"
+                            >
+                              Save
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingSupplierId(null)}
+                              className="px-2 py-1 rounded-full border border-[var(--border-subtle)] text-[var(--text-secondary)] cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   ))}
                   {suppliers.length === 0 && (

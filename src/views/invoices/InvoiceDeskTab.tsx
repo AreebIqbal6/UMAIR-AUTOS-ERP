@@ -63,6 +63,7 @@ interface InvoiceDeskTabProps {
     reason: string;
     isLeak: boolean;
   }) => { ok: boolean; message?: string; error?: string };
+  onPostDraft?: (invoiceId: string) => { ok: boolean; message?: string; error?: string };
   onVoidInvoice?: (invoiceId: string, reason: string) => { ok: boolean; message?: string; error?: string };
   onOpenReceipt: (inv: Invoice) => void;
   onPrintGodownParchi: (inv: Invoice) => void;
@@ -97,6 +98,7 @@ export const InvoiceDeskTab: React.FC<InvoiceDeskTabProps> = ({
   onChangeQuickPayMethod,
   onQuickSettle,
   onProcessReturn,
+  onPostDraft,
   onVoidInvoice,
   onOpenReceipt,
   onPrintGodownParchi,
@@ -175,11 +177,6 @@ export const InvoiceDeskTab: React.FC<InvoiceDeskTabProps> = ({
     (sum, inv) => sum + inv.lines.reduce((ls, l) => ls + l.qty, 0),
     0
   );
-  const totalFilteredBilled = filteredDeskInvoices.reduce((sum, inv) => sum + inv.subtotal, 0);
-  const totalFilteredDue = filteredDeskInvoices.reduce(
-    (sum, inv) => sum + (invoiceStatuses[inv.id]?.balanceDue ?? 0),
-    0
-  );
 
   const totalPieces = selectedInvoice
     ? selectedInvoice.lines.reduce((s, l) => s + l.qty, 0)
@@ -197,7 +194,7 @@ export const InvoiceDeskTab: React.FC<InvoiceDeskTabProps> = ({
             {(
               [
                 { id: 'all', label: 'All' },
-                { id: 'overdue', label: 'Overdue (Walk-In)' },
+                { id: 'overdue', label: 'Unpaid' },
                 { id: 'paid', label: 'Paid' },
               ] as { id: DeskFilter; label: string }[]
             ).map((f) => (
@@ -293,15 +290,9 @@ export const InvoiceDeskTab: React.FC<InvoiceDeskTabProps> = ({
               ariaLabel="Filter invoices to date"
             />
           </div>
-          <div className="px-3 py-1.5 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2 text-[11px] tabular-nums">
+          <div className="px-3 py-1.5 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] flex items-center justify-between gap-2 text-[11px] tabular-nums">
             <span className="font-semibold text-[var(--text-primary)]">
               {filteredDeskInvoices.length} Bills · {totalFilteredPcs} pcs
-            </span>
-            <span className="text-[var(--text-secondary)]">
-              Billed Rs {totalFilteredBilled.toLocaleString()} · Due{' '}
-              <strong className="text-[var(--brand-crimson)]">
-                Rs {totalFilteredDue.toLocaleString()}
-              </strong>
             </span>
           </div>
         </div>
@@ -845,6 +836,18 @@ export const InvoiceDeskTab: React.FC<InvoiceDeskTabProps> = ({
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
+                {onPostDraft && selectedInvoice.status === 'draft' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const res = onPostDraft(selectedInvoice.id);
+                      onShowToast(res.ok ? (res.message || 'Draft bill posted') : (res.error || 'Could not post draft'));
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[var(--accent-emerald)] text-white text-[11.5px] font-semibold cursor-pointer btn-press"
+                  >
+                    <span>Post Draft Bill</span>
+                  </button>
+                )}
                 {onProcessReturn && (
                   <button
                     type="button"

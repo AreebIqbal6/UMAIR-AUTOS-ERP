@@ -1,6 +1,6 @@
 {
-  "version": "2.2.6",
-  "minRequiredVersion": "2.2.6",
-  "releaseNotes": "Live 5-second multi-terminal sync with ETag/304, cross-tab instant updates, Price & Requests Approvals tab with synced Undo, alert read sync, POST_DRAFT_INVOICE fix, and Live 5s Sync Now pill",
-  "updatedAt": "2027-01-01T18:12:46.707Z"
+  "version": "2.3.0",
+  "minRequiredVersion": "2.3.0",
+  "releaseNotes": "Client-ready polish: visible Sign Out button, zero technical jargon, real Shop Profile & Bank Accounts UI, cloud password & backup restore, money consolidated to Home/Ledger/Reports, and full end-to-end button wiring",
+  "updatedAt": "2027-01-01T18:27:00.038Z"
 }

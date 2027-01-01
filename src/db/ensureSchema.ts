@@ -1,5 +1,5 @@
 import { betterAuth } from 'better-auth';
-import { hashPassword, verifyPassword } from 'better-auth/crypto';
+import { hashPassword } from 'better-auth/crypto';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import { and, eq, sql } from 'drizzle-orm';
 import type { ErpDatabase } from './index.js';
@@ -584,16 +584,11 @@ export async function ensureOperatorAccounts(db: ErpDatabase): Promise<void> {
                 eq(schema.account.providerId, 'credential')
               )
             );
-          if (cred) {
-            const matches = cred.password
-              ? await verifyPassword({ hash: cred.password, password: defaultPassword }).catch(() => false)
-              : false;
-            if (!matches) {
-              await db
-                .update(schema.account)
-                .set({ password: targetHash })
-                .where(eq(schema.account.id, cred.id));
-            }
+          if (cred && !cred.password) {
+            await db
+              .update(schema.account)
+              .set({ password: targetHash })
+              .where(eq(schema.account.id, cred.id));
           }
         }
       }

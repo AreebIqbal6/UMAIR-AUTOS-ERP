@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Info, Plus, Trash, Warehouse, WhatsappLogo, X } from '@phosphor-icons/react';
-import { canEditRecords, canSeeProfit, ProductCategory } from '../schemas/erpSchemas';
+import { canEditRecords, ProductCategory } from '../schemas/erpSchemas';
 import { useErpStore } from '../store/useErpStore';
 import { SlidingTabs } from '../components/SlidingTabs';
 import { buildWhatsAppUrl, generateWarehouseStockWhatsAppText } from '../utils/whatsapp';
@@ -12,9 +12,8 @@ const COLOR_OPTIONS = ['#0f2a4d', '#0d7a4e', '#9a6d16', '#b45309', '#6d28d9', '#
 export const GodamsView: React.FC<{ onShowToast?: (msg: string) => void }> = ({
   onShowToast,
 }) => {
-  const { warehouses, products, addWarehouse, removeWarehouse, operatorRole, profileVisibility } =
+  const { warehouses, products, addWarehouse, removeWarehouse, operatorRole } =
     useErpStore();
-  const showProfit = canSeeProfit(operatorRole, profileVisibility);
   const canRemoveGodown = canEditRecords(operatorRole);
   const [selectedBrandByGodown, setSelectedBrandByGodown] = useState<Record<string, string | null>>({});
   const [filter, setFilter] = useState<GodamCategoryFilter>('All');
@@ -240,7 +239,6 @@ export const GodamsView: React.FC<{ onShowToast?: (msg: string) => void }> = ({
             : itemsInGodam.slice(0, 4);
 
           const totalUnits = itemsInGodam.reduce((s, x) => s + x.units, 0);
-          const totalValue = itemsInGodam.reduce((s, x) => s + x.value, 0);
           const usedBins =
             totalUnits === 0
               ? 0
@@ -341,12 +339,6 @@ export const GodamsView: React.FC<{ onShowToast?: (msg: string) => void }> = ({
 
                   <div className="grid grid-cols-3 gap-2 mt-4">
                     <div className="rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] px-2.5 py-2">
-                      <div className="text-[10px] text-[var(--text-muted)]">Valuation</div>
-                      <div className="text-[12.5px] font-semibold text-[var(--text-primary)] tabular-nums mt-0.5">
-                        {!showProfit ? 'Restricted' : `Rs ${totalValue.toLocaleString()}`}
-                      </div>
-                    </div>
-                    <div className="rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] px-2.5 py-2">
                       <div className="text-[10px] text-[var(--text-muted)]">Units</div>
                       <div className="text-[12.5px] font-semibold text-[var(--text-primary)] tabular-nums mt-0.5">
                         {totalUnits}
@@ -356,6 +348,12 @@ export const GodamsView: React.FC<{ onShowToast?: (msg: string) => void }> = ({
                       <div className="text-[10px] text-[var(--text-muted)]">SKUs</div>
                       <div className="text-[12.5px] font-semibold text-[var(--text-primary)] tabular-nums mt-0.5">
                         {itemsInGodam.length}
+                      </div>
+                    </div>
+                    <div className="rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] px-2.5 py-2">
+                      <div className="text-[10px] text-[var(--text-muted)]">Brands</div>
+                      <div className="text-[12.5px] font-semibold text-[var(--text-primary)] tabular-nums mt-0.5">
+                        {brandSummary.length}
                       </div>
                     </div>
                   </div>

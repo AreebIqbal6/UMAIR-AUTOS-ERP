@@ -1,6 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { ArrowDownLeft, ArrowUpRight, CheckCircle, Coins, Plus, Printer, Receipt, ShieldCheck } from '@phosphor-icons/react';
-import { ExpenseRecord, ShiftClosing } from '../schemas/erpSchemas';
+import { ArrowDownLeft, ArrowUpRight, CheckCircle, Coins, Plus, Printer, Receipt, ShieldCheck, Trash } from '@phosphor-icons/react';
+import { canVoidDocuments, ExpenseRecord, ShiftClosing } from '../schemas/erpSchemas';
 import { useErpStore } from '../store/useErpStore';
 import { computeCashDrawerSummary } from '../engine/ledger';
 import { ZReportModal } from '../components/ZReportModal';
@@ -17,9 +17,14 @@ export const CashExpenseView: React.FC<{ onShowToast: (msg: string) => void }> =
     ledgerEntries,
     expenses,
     shifts,
+    operatorRole,
     recordExpense,
+    voidExpense,
     recordShiftClosing,
   } = useErpStore();
+  const canVoid = canVoidDocuments(operatorRole);
+  const [voidingExpenseId, setVoidingExpenseId] = useState<string | null>(null);
+  const [voidExpenseReason, setVoidExpenseReason] = useState('');
 
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState<ExpenseRecord['category']>('Factory Labor');
@@ -221,16 +226,73 @@ export const CashExpenseView: React.FC<{ onShowToast: (msg: string) => void }> =
           </div>
           <div className="divide-y divide-[var(--border-subtle)] text-[12px]">
             {cashExpensesList.map((ex) => (
-              <div key={ex.id} className="py-3 flex items-center justify-between gap-3">
-                <div>
-                  <div className="font-semibold text-[var(--text-primary)]">{ex.title}</div>
-                  <div className="text-[11px] text-[var(--text-muted)]">
-                    {ex.date} · {ex.category} · Cash Drawer
+              <div key={ex.id} className="py-3 space-y-2">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <div className={`font-semibold ${ex.status === 'void' ? 'line-through text-[var(--text-muted)]' : 'text-[var(--text-primary)]'}`}>
+                      {ex.title}
+                      {ex.status === 'void' && (
+                        <span className="ml-2 px-1.5 py-0.5 rounded-full bg-[var(--brand-crimson-soft)] text-[var(--brand-crimson)] text-[9.5px] font-bold uppercase no-underline inline-block">
+                          Voided
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[11px] text-[var(--text-muted)]">
+                      {ex.date} · {ex.category} · Cash Drawer
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className={`font-semibold tabular-nums ${ex.status === 'void' ? 'line-through text-[var(--text-muted)]' : 'text-[var(--accent-coral)]'}`}>
+                      −Rs {ex.amount.toLocaleString()}
+                    </span>
+                    {canVoid && ex.status !== 'void' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setVoidingExpenseId(ex.id);
+                          setVoidExpenseReason('');
+                        }}
+                        title="Void expense"
+                        aria-label={`Void expense ${ex.title}`}
+                        className="p-1.5 rounded-full text-[var(--text-muted)] hover:text-[var(--brand-crimson)] hover:bg-[var(--brand-crimson-soft)] cursor-pointer"
+                      >
+                        <Trash size={13} />
+                      </button>
+                    )}
                   </div>
                 </div>
-                <div className="font-semibold text-[var(--accent-coral)] tabular-nums">
-                  −Rs {ex.amount.toLocaleString()}
-                </div>
+                {voidingExpenseId === ex.id && (
+                  <div className="flex flex-wrap items-center gap-2 pl-2">
+                    <input
+                      type="text"
+                      value={voidExpenseReason}
+                      onChange={(e) => setVoidExpenseReason(e.target.value)}
+                      placeholder="Reason for voiding (min 3 chars)"
+                      className="flex-1 min-w-[160px] px-2.5 py-1 rounded-lg bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[11.5px]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const res = voidExpense(ex.id, voidExpenseReason);
+                        onShowToast(res.ok ? res.message : res.error);
+                        if (res.ok) {
+                          setVoidingExpenseId(null);
+                          setVoidExpenseReason('');
+                        }
+                      }}
+                      className="px-3 py-1 rounded-full bg-[var(--brand-crimson)] text-white text-[11px] font-semibold cursor-pointer"
+                    >
+                      Confirm Void
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setVoidingExpenseId(null)}
+                      className="px-2.5 py-1 rounded-full border border-[var(--border-subtle)] text-[11px] text-[var(--text-secondary)] cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                )}
               </div>
             ))}
             {cashExpensesList.length === 0 && (

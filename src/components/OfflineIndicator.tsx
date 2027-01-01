@@ -37,7 +37,7 @@ export const OfflineIndicator: React.FC = () => {
         className="fixed top-2 left-1/2 -translate-x-1/2 z-50 px-3.5 py-1.5 rounded-full bg-[var(--accent-emerald)] text-white text-[11.5px] font-semibold shadow-md inline-flex items-center gap-1.5 no-print"
       >
         <WifiHigh size={14} weight="bold" />
-        <span>Back Online — Local IndexedDB Synced</span>
+        <span>Back online — All changes synced</span>
       </div>
     );
   }
@@ -48,7 +48,7 @@ export const OfflineIndicator: React.FC = () => {
       className="fixed top-2 left-1/2 -translate-x-1/2 z-50 px-3.5 py-1.5 rounded-full bg-[var(--brand-crimson)] text-white text-[11.5px] font-semibold shadow-md inline-flex items-center gap-1.5 no-print"
     >
       <WifiSlash size={14} weight="bold" />
-      <span>Offline Mode — Bills Saved Locally in IndexedDB</span>
+      <span>Offline — Bills saved on this device and will sync automatically</span>
     </div>
   );
 };
