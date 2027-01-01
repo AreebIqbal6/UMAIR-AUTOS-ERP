@@ -321,6 +321,7 @@ export const CashExpenseView: React.FC<{ onShowToast: (msg: string) => void }> =
                 type="text"
                 value={shiftOperator}
                 onChange={(e) => setShiftOperator(e.target.value)}
+                placeholder="e.g. Bilal (Counter)"
                 className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]"
               />
             </label>
@@ -339,23 +340,27 @@ export const CashExpenseView: React.FC<{ onShowToast: (msg: string) => void }> =
               />
               <AmountInWordsHint value={countedCash} />
             </label>
-            <div className="p-2.5 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] flex flex-col justify-center tabular-nums">
-              <span className="text-[10.5px] text-[var(--text-muted)]">Drawer Variance</span>
-              <span
-                className={`text-[13px] font-bold ${
-                  previewVariance === null
-                    ? 'text-[var(--text-muted)]'
-                    : previewVariance === 0
-                      ? 'text-[var(--accent-emerald)]'
-                      : 'text-[var(--brand-crimson)]'
-                }`}
-              >
-                {previewVariance === null
-                  ? 'Enter count'
-                  : previewVariance === 0
-                    ? 'Exact Match (Rs 0)'
-                    : `${previewVariance > 0 ? '+' : ''}Rs ${fmtNum(previewVariance)}`}
+            <div className="block">
+              <span className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                Drawer Variance
               </span>
+              <div className="h-[38px] px-3 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] flex items-center tabular-nums">
+                <span
+                  className={`text-[12.5px] font-bold ${
+                    previewVariance === null
+                      ? 'text-[var(--text-muted)]'
+                      : previewVariance === 0
+                        ? 'text-[var(--accent-emerald)]'
+                        : 'text-[var(--brand-crimson)]'
+                  }`}
+                >
+                  {previewVariance === null
+                    ? 'Enter count'
+                    : previewVariance === 0
+                      ? 'Exact Match (Rs 0)'
+                      : `${previewVariance > 0 ? '+' : ''}Rs ${fmtNum(previewVariance)}`}
+                </span>
+              </div>
             </div>
             <input
               type="text"

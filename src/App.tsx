@@ -131,7 +131,7 @@ export function App() {
   } = useQuery({
     queryKey: ['cloud-bootstrap', authSession?.email ?? 'anon', authSession?.role ?? 'none'],
     queryFn: fetchCloudBootstrap,
-    enabled: isCloudMode && Boolean(authSession?.email),
+    enabled: isCloudMode && Boolean(authSession?.email) && isMainAdmin(operatorRole),
     staleTime: 0,
     refetchInterval: 5_000,
     refetchOnWindowFocus: 'always',
@@ -161,7 +161,7 @@ export function App() {
       };
       return json.ok && Array.isArray(json.devices) ? json.devices : null;
     },
-    enabled: isCloudMode && Boolean(authSession?.email),
+    enabled: isCloudMode && Boolean(authSession?.email) && isMainAdmin(operatorRole),
     staleTime: 0,
     refetchInterval: 5_000,
     refetchIntervalInBackground: false,
@@ -794,6 +794,9 @@ export function App() {
 
       <FloatingDock
         theme={theme}
+        canBill={canSeeModule(operatorRole, 'invoices', profileVisibility)}
+        canTransfer={canTransferStock(operatorRole)}
+        canStock={canSeeModule(operatorRole, 'stock', profileVisibility)}
         onToggleTheme={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
         onOpenSearch={() => {
           setSearchSeed('');
@@ -882,7 +885,11 @@ export function App() {
                   key={ledgerKeyCounter}
                   initialPartyId={selectedLedgerPartyId}
                   initialTab={resolvedRoute.ledgerTab ?? ledgerInitialTab}
-                  onOpenInvoice={openInvoiceById}
+                  onOpenInvoice={
+                    canSeeModule(operatorRole, 'invoices', profileVisibility)
+                      ? openInvoiceById
+                      : undefined
+                  }
                   onOpenQuickModal={setQuickCreateModal}
                   onShowToast={showToast}
                 />

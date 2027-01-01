@@ -57,7 +57,14 @@ export interface DoubleEntryLine {
 export interface DoubleEntryJournal {
   id: string;
   date: string;
-  refType: 'opening' | 'invoice' | 'payment' | 'return' | 'expense' | 'supplier_payment';
+  refType:
+    | 'opening'
+    | 'invoice'
+    | 'payment'
+    | 'return'
+    | 'expense'
+    | 'supplier_payment'
+    | 'adjustment';
   refId: string;
   memo: string;
   lines: DoubleEntryLine[];
@@ -257,6 +264,25 @@ export function buildDoubleEntryJournals(input: {
         entry.id,
         entry.note || `Sales Return from ${entry.partyName}`,
         [makeLine('4100', amt, 0), makeLine('1100', 0, amt)]
+      );
+      if (je) journals.push(je);
+      continue;
+    }
+
+    if (
+      (entry.partyType === 'Customer' || entry.partyType === 'Walking') &&
+      (entry.entryType === 'Cash Reversal' || entry.entryType === 'Loan') &&
+      entry.debit > 0
+    ) {
+      const cashOrBank: AccountCode = entry.method === 'Bank' ? '1010' : '1000';
+      const amt = Math.round(entry.debit);
+      const je = makeJournal(
+        `je-adj-${entry.id}`,
+        entry.date,
+        'adjustment',
+        entry.id,
+        entry.note || `${entry.entryType} for ${entry.partyName}`,
+        [makeLine('1100', amt, 0), makeLine(cashOrBank, 0, amt)]
       );
       if (je) journals.push(je);
       continue;

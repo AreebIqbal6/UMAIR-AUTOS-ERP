@@ -263,7 +263,7 @@ interface ErpState {
 
   requestPriceChangeApproval: (input: {
     productId: string;
-    requestedCost: number;
+    requestedCost?: number;
     requestedSellPrice: number;
     reason: string;
     requestedBy?: string;
@@ -1369,9 +1369,12 @@ export const useErpStore = create<ErpState>()(
           const target = get().products.find((p) => p.id === input.productId);
           if (!target) return { ok: false, error: 'Product not found' };
           const cleanSell = Math.round(Number(input.requestedSellPrice) || 0);
-          const cleanCost = Math.max(0, Math.round(Number(input.requestedCost) || target.avgCost));
           if (cleanSell <= 0) return { ok: false, error: 'Sell rate must be positive' };
           const state = get();
+          const includeCost = state.operatorRole !== 'counter' && input.requestedCost !== undefined;
+          const cleanCost = includeCost
+            ? Math.max(0, Math.round(Number(input.requestedCost) || 0))
+            : undefined;
           return get().createApprovalRequest({
             type: 'Price Change',
             title: `Sell Rate update — ${target.brand} ${target.name}`,
@@ -1382,9 +1385,8 @@ export const useErpStore = create<ErpState>()(
             requestedBy: input.requestedBy?.trim() || state.operatorName || state.deviceName,
             requesterRole: state.operatorRole,
             productId: target.id,
-            previousCost: target.avgCost,
+            ...(includeCost ? { previousCost: target.avgCost, requestedCost: cleanCost } : {}),
             previousSellPrice: target.sellPrice,
-            requestedCost: cleanCost,
             requestedSellPrice: cleanSell,
           });
         },

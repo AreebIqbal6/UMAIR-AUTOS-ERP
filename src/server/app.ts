@@ -1260,9 +1260,9 @@ export function createErpApp() {
           godam: d.godam ?? null,
           toGodam: d.toGodam ?? null,
           qty: d.qty ?? null,
-          previousCost: d.previousCost ?? null,
+          previousCost: actor.role === 'counter' ? null : (d.previousCost ?? null),
           previousSellPrice: d.previousSellPrice ?? null,
-          requestedCost: d.requestedCost ?? null,
+          requestedCost: actor.role === 'counter' ? null : (d.requestedCost ?? null),
           requestedSellPrice: d.requestedSellPrice ?? null,
           expenseCategory: d.expenseCategory ?? null,
         })

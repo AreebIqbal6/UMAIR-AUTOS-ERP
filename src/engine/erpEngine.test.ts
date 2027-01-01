@@ -111,7 +111,7 @@ import {
 } from '../utils/thermalPrint';
 import { compareVersions, CURRENT_APP_VERSION, isVersionOutdated } from '../utils/versionEnforcer';
 import { useErpStore } from '../store/useErpStore';
-import { fmtNum, formatPkr, formatRowsLabel, pluralize } from '../utils/format';
+import { fmtNum, formatPkr, formatRowsLabel, formatVoucherId, pluralize } from '../utils/format';
 import { erpApp, isTrustedRequestOrigin } from '../server/app';
 import { resolveDatabaseUrl } from '../db';
 
@@ -2836,5 +2836,53 @@ describe('Analytics, Forecasting & Security Schema Validation', () => {
     expect(after.openingCash).toBe(0);
     expect(after.openingBank).toBe(0);
     expect(after.openingPayable).toBe(0);
+  });
+
+  it('hard-locks accountant and counter module scopes and compresses UUID vouchers', () => {
+    const poisoned = {
+      accountant: {
+        modules: {
+          dashboard: true,
+          invoices: true,
+          stock: true,
+          ledgers: true,
+          cash: true,
+          reporting: true,
+          setup: true,
+        },
+        viewProfitAndCost: true,
+      },
+      counter: {
+        modules: {
+          dashboard: true,
+          invoices: true,
+          stock: true,
+          ledgers: true,
+          cash: true,
+          reporting: true,
+          setup: true,
+        },
+        viewProfitAndCost: true,
+      },
+    };
+    expect(canSeeModule('accountant', 'dashboard', poisoned)).toBe(false);
+    expect(canSeeModule('accountant', 'invoices', poisoned)).toBe(false);
+    expect(canSeeModule('accountant', 'stock', poisoned)).toBe(false);
+    expect(canSeeModule('accountant', 'setup', poisoned)).toBe(false);
+    expect(canSeeModule('accountant', 'ledgers', poisoned)).toBe(true);
+    expect(canSeeModule('accountant', 'cash', poisoned)).toBe(true);
+    expect(canSeeModule('accountant', 'reporting', poisoned)).toBe(true);
+
+    expect(canSeeModule('counter', 'dashboard', poisoned)).toBe(false);
+    expect(canSeeModule('counter', 'ledgers', poisoned)).toBe(false);
+    expect(canSeeModule('counter', 'reporting', poisoned)).toBe(false);
+    expect(canSeeModule('counter', 'setup', poisoned)).toBe(false);
+    expect(canSeeModule('counter', 'invoices', poisoned)).toBe(true);
+    expect(canSeeModule('counter', 'stock', poisoned)).toBe(true);
+    expect(canSeeModule('counter', 'cash', poisoned)).toBe(true);
+
+    expect(formatVoucherId('LG-P-5152A8D1-D6DC-4054-9044-498FFB99D29E')).toBe('LG-5152A8');
+    expect(formatVoucherId('EX-SYNC-C99EA09F-1122-3344-5566-778899AABBCC')).toBe('EX-C99EA0');
+    expect(formatVoucherId('INV-1050')).toBe('INV-1050');
   });
 });

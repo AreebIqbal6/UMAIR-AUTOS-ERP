@@ -165,7 +165,15 @@ export const TopNav: React.FC<TopNavProps> = ({
     <header className="w-full max-w-[1380px] mx-auto px-3 sm:px-6 lg:px-10 pt-3 sm:pt-3.5 pb-2.5 flex items-center justify-between gap-2 sm:gap-3">
       <button
         type="button"
-        onClick={() => onSelectNav('dashboard')}
+        onClick={() =>
+          onSelectNav(
+            isAnyAdmin(operatorRole)
+              ? 'dashboard'
+              : operatorRole === 'accountant'
+                ? 'ledgers'
+                : 'invoices'
+          )
+        }
         className="flex items-center gap-2 text-left cursor-pointer group min-w-0 shrink"
         aria-label="Umair Autos Home"
       >
@@ -336,23 +344,25 @@ export const TopNav: React.FC<TopNavProps> = ({
           {theme === 'light' ? <Sun size={15} /> : <Moon size={15} />}
         </button>
 
-        <button
-          type="button"
-          onClick={() => setNotifOpen((v) => !v)}
-          aria-label="Notifications"
-          className="relative w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-[var(--shadow-pill)] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer btn-press"
-        >
-          <Bell size={16} />
-          {(lowStockCount > 0 ||
-            openReceivablesCount > 0 ||
-            pendingApprovalsCount > 0 ||
-            unreadAlerts.length > 0 ||
-            overdueCreditCount > 0) && (
-            <span className="absolute top-1.5 right-2 sm:top-2 sm:right-2.5 w-1.5 h-1.5 rounded-full bg-[var(--brand-crimson)]" />
-          )}
-        </button>
+        {isAnyAdmin(operatorRole) && (
+          <button
+            type="button"
+            onClick={() => setNotifOpen((v) => !v)}
+            aria-label="Notifications"
+            className="relative w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-[var(--shadow-pill)] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer btn-press"
+          >
+            <Bell size={16} />
+            {(lowStockCount > 0 ||
+              openReceivablesCount > 0 ||
+              pendingApprovalsCount > 0 ||
+              unreadAlerts.length > 0 ||
+              overdueCreditCount > 0) && (
+              <span className="absolute top-1.5 right-2 sm:top-2 sm:right-2.5 w-1.5 h-1.5 rounded-full bg-[var(--brand-crimson)]" />
+            )}
+          </button>
+        )}
 
-        {notifOpen && (
+        {notifOpen && isAnyAdmin(operatorRole) && (
           <div className="absolute right-0 top-11 z-40 w-[min(22rem,calc(100vw-24px))] cadra-card p-3.5 shadow-[var(--shadow-tooltip)]">
             <div className="flex items-center justify-between pb-2 mb-2 border-b border-[var(--border-subtle)]">
               <div>
@@ -500,19 +510,21 @@ export const TopNav: React.FC<TopNavProps> = ({
           </button>
         )}
 
-        <button
-          type="button"
-          onClick={() => onSelectNav('setup')}
-          title={`Operator Role, Backup & System Setup (v${CURRENT_APP_VERSION})`}
-          aria-label="Operator Role & System Setup"
-          className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full border flex items-center justify-center text-[11px] sm:text-[11.5px] font-bold cursor-pointer btn-press ${
-            activeNav === 'setup'
-              ? 'bg-[var(--brand-crimson)] text-white border-[var(--brand-crimson)]'
-              : 'bg-[var(--brand-navy)] text-white border-[var(--border-subtle)]'
-          }`}
-        >
-          UA
-        </button>
+        {isMainAdmin(operatorRole) && (
+          <button
+            type="button"
+            onClick={() => onSelectNav('setup')}
+            title={`Operator Role, Backup & System Setup (v${CURRENT_APP_VERSION})`}
+            aria-label="Operator Role & System Setup"
+            className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full border flex items-center justify-center text-[11px] sm:text-[11.5px] font-bold cursor-pointer btn-press ${
+              activeNav === 'setup'
+                ? 'bg-[var(--brand-crimson)] text-white border-[var(--brand-crimson)]'
+                : 'bg-[var(--brand-navy)] text-white border-[var(--border-subtle)]'
+            }`}
+          >
+            UA
+          </button>
+        )}
       </div>
     </header>
   );

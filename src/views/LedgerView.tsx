@@ -12,7 +12,7 @@ import {
   UserPlus,
   WhatsappLogo,
 } from '@phosphor-icons/react';
-import { ExpenseRecord, GodamId, LedgerEntry } from '../schemas/erpSchemas';
+import { ExpenseRecord, GodamId, isMainAdmin, LedgerEntry } from '../schemas/erpSchemas';
 import { useErpStore } from '../store/useErpStore';
 import { getProductMaxSellingPrice } from '../engine/inventory';
 import {
@@ -39,7 +39,7 @@ import { QuickCreateType } from '../components/QuickCreateModals';
 import { SlidingTabs } from '../components/SlidingTabs';
 import { AmountInWordsHint } from '../components/AmountInWordsHint';
 import { getKarachiTodayIso } from '../utils/date';
-import { fmtNum } from '../utils/format';
+import { fmtNum, formatVoucherId } from '../utils/format';
 
 export const LedgerView: React.FC<{
   initialPartyId?: string;
@@ -60,6 +60,7 @@ export const LedgerView: React.FC<{
     openingCash,
     openingBank,
     openingPayable,
+    operatorRole,
     recordPayment,
     recordSupplierPayment,
     recordExpense,
@@ -252,14 +253,24 @@ export const LedgerView: React.FC<{
 
   const visibleEntries = useMemo(() => {
     if (ledgerTab === 'payables') {
-      return selectedSupplierId === 'ALL'
-        ? ledgerEntries.filter((e) => e.partyType === 'Supplier')
-        : ledgerEntries.filter((e) => e.partyId === selectedSupplierId);
+      if (selectedSupplierId !== 'ALL') {
+        return ledgerEntries.filter((e) => e.partyId === selectedSupplierId);
+      }
+      const combined: LedgerEntry[] = [];
+      for (const sup of suppliers) {
+        const stmt = computeSupplierRunningStatement(sup, ledgerEntries);
+        for (const r of stmt.rows) {
+          combined.push(r.entry);
+        }
+      }
+      return combined.sort(
+        (a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id)
+      );
     }
     return selectedPartyId === 'ALL'
       ? ledgerEntries.filter((e) => e.partyType !== 'Supplier')
       : ledgerEntries.filter((e) => e.partyId === selectedPartyId);
-  }, [ledgerEntries, ledgerTab, selectedPartyId, selectedSupplierId]);
+  }, [ledgerEntries, ledgerTab, selectedPartyId, selectedSupplierId, suppliers]);
 
   const ledgerColumns = useMemo<ErpColumnDef<LedgerEntry>[]>(
     () => [
@@ -678,79 +689,82 @@ export const LedgerView: React.FC<{
                   Cash &amp; Bank Transaction Statement ({filteredCashFlowTx.length} entries)
                 </h3>
               </div>
-              <table className="w-full text-left border-collapse text-[11.5px]">
-                <thead>
-                  <tr className="border-b border-[var(--border-subtle)] text-[10px] font-semibold uppercase tracking-[0.05em] text-[var(--text-muted)]">
-                    <th className="py-2 pr-2.5">Date</th>
-                    <th className="py-2 pr-2.5">Voucher</th>
-                    <th className="py-2 pr-2.5">Party / Details</th>
-                    <th className="py-2 pr-2.5">Mode</th>
-                    <th className="py-2 pr-2.5 text-right">Cash In</th>
-                    <th className="py-2 pr-2.5 text-right">Cash Out</th>
-                    <th className="py-2 pr-2.5 text-right">Bank In</th>
-                    <th className="py-2 pr-2.5 text-right">Bank Out</th>
-                    <th className="py-2 pr-2.5 text-right">Cash Bal</th>
-                    <th className="py-2 text-right">Bank Bal</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[var(--border-subtle)] tabular-nums">
-                  {[...filteredCashFlowTx].reverse().map((tx) => {
-                    const invId = resolveInvoiceId(tx.refLabel);
-                    return (
-                    <tr key={tx.id}>
-                      <td className="py-2 pr-2.5 text-[var(--text-muted)] whitespace-nowrap">{tx.date}</td>
-                      <td className="py-2 pr-2.5 font-mono text-[10.5px] text-[var(--text-secondary)] whitespace-nowrap">
-                        {invId && onOpenInvoice ? (
-                          <button
-                            type="button"
-                            onClick={() => onOpenInvoice(invId)}
-                            className="text-[var(--brand-crimson)] font-semibold hover:underline cursor-pointer"
-                          >
-                            {tx.refLabel}
-                          </button>
-                        ) : (
-                          tx.refLabel
-                        )}
-                      </td>
-                      <td className="py-2 pr-2.5">
-                        <div className="font-semibold text-[var(--text-primary)]">{tx.partyOrTitle}</div>
-                        <div className="text-[10.5px] text-[var(--text-muted)]">{tx.typeLabel}</div>
-                      </td>
-                      <td className="py-2 pr-2.5">
-                        <span className="px-2 py-0.5 rounded-full bg-[var(--bg-surface-muted)] text-[10px] font-semibold">
-                          {tx.method}
-                        </span>
-                      </td>
-                      <td className="py-2 pr-2.5 text-right text-[var(--accent-emerald)] font-semibold">
-                        {tx.cashIn > 0 ? `+Rs ${fmtNum(tx.cashIn)}` : '—'}
-                      </td>
-                      <td className="py-2 pr-2.5 text-right text-[var(--brand-crimson)]">
-                        {tx.cashOut > 0 ? `−Rs ${fmtNum(tx.cashOut)}` : '—'}
-                      </td>
-                      <td className="py-2 pr-2.5 text-right text-[var(--accent-emerald)] font-semibold">
-                        {tx.bankIn > 0 ? `+Rs ${fmtNum(tx.bankIn)}` : '—'}
-                      </td>
-                      <td className="py-2 pr-2.5 text-right text-[var(--brand-crimson)]">
-                        {tx.bankOut > 0 ? `−Rs ${fmtNum(tx.bankOut)}` : '—'}
-                      </td>
-                      <td className="py-2 pr-2.5 text-right font-semibold text-[var(--text-primary)]">
-                        Rs {fmtNum(tx.runningCash)}
-                      </td>
-                      <td className="py-2 text-right font-semibold text-[var(--accent-blue)]">
-                        Rs {fmtNum(tx.runningBank)}
-                      </td>
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[680px] text-left border-collapse text-[11px]">
+                  <thead>
+                    <tr className="border-b border-[var(--border-subtle)] text-[9.5px] font-semibold uppercase tracking-[0.04em] text-[var(--text-muted)]">
+                      <th className="py-2 pr-1.5 whitespace-nowrap">Date</th>
+                      <th className="py-2 pr-1.5 whitespace-nowrap">Voucher</th>
+                      <th className="py-2 pr-1.5">Party / Details</th>
+                      <th className="py-2 pr-1.5 whitespace-nowrap">Mode</th>
+                      <th className="py-2 pr-1.5 text-right whitespace-nowrap">Cash In</th>
+                      <th className="py-2 pr-1.5 text-right whitespace-nowrap">Cash Out</th>
+                      <th className="py-2 pr-1.5 text-right whitespace-nowrap">Bank In</th>
+                      <th className="py-2 pr-1.5 text-right whitespace-nowrap">Bank Out</th>
+                      <th className="py-2 pr-1.5 text-right whitespace-nowrap">Cash Bal</th>
+                      <th className="py-2 text-right whitespace-nowrap">Bank Bal</th>
                     </tr>
-                    );
-                  })}
-                  {filteredCashFlowTx.length === 0 && (
-                    <tr>
-                      <td colSpan={10} className="py-6 text-center text-[var(--text-muted)]">
-                        No cash or bank transactions match this date filter.
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--border-subtle)] tabular-nums">
+                    {[...filteredCashFlowTx].reverse().map((tx) => {
+                      const invId = resolveInvoiceId(tx.refLabel);
+                      const shortRef = formatVoucherId(tx.refLabel);
+                      return (
+                      <tr key={tx.id}>
+                        <td className="py-2 pr-1.5 text-[var(--text-muted)] whitespace-nowrap">{tx.date}</td>
+                        <td className="py-2 pr-1.5 font-mono text-[10px] text-[var(--text-secondary)] whitespace-nowrap" title={tx.refLabel}>
+                          {invId && onOpenInvoice ? (
+                            <button
+                              type="button"
+                              onClick={() => onOpenInvoice(invId)}
+                              className="text-[var(--brand-crimson)] font-semibold hover:underline cursor-pointer"
+                            >
+                              {shortRef}
+                            </button>
+                          ) : (
+                            shortRef
+                          )}
+                        </td>
+                        <td className="py-2 pr-1.5">
+                          <div className="font-semibold text-[var(--text-primary)]">{tx.partyOrTitle}</div>
+                          <div className="text-[10px] text-[var(--text-muted)]">{tx.typeLabel}</div>
+                        </td>
+                        <td className="py-2 pr-1.5 whitespace-nowrap">
+                          <span className="px-1.5 py-0.5 rounded-full bg-[var(--bg-surface-muted)] text-[10px] font-semibold">
+                            {tx.method}
+                          </span>
+                        </td>
+                        <td className="py-2 pr-1.5 text-right text-[var(--accent-emerald)] font-semibold whitespace-nowrap">
+                          {tx.cashIn > 0 ? `+Rs ${fmtNum(tx.cashIn)}` : '—'}
+                        </td>
+                        <td className="py-2 pr-1.5 text-right text-[var(--brand-crimson)] whitespace-nowrap">
+                          {tx.cashOut > 0 ? `−Rs ${fmtNum(tx.cashOut)}` : '—'}
+                        </td>
+                        <td className="py-2 pr-1.5 text-right text-[var(--accent-emerald)] font-semibold whitespace-nowrap">
+                          {tx.bankIn > 0 ? `+Rs ${fmtNum(tx.bankIn)}` : '—'}
+                        </td>
+                        <td className="py-2 pr-1.5 text-right text-[var(--brand-crimson)] whitespace-nowrap">
+                          {tx.bankOut > 0 ? `−Rs ${fmtNum(tx.bankOut)}` : '—'}
+                        </td>
+                        <td className="py-2 pr-1.5 text-right font-semibold text-[var(--text-primary)] whitespace-nowrap">
+                          Rs {fmtNum(tx.runningCash)}
+                        </td>
+                        <td className="py-2 text-right font-semibold text-[var(--accent-blue)] whitespace-nowrap">
+                          Rs {fmtNum(tx.runningBank)}
+                        </td>
+                      </tr>
+                      );
+                    })}
+                    {filteredCashFlowTx.length === 0 && (
+                      <tr>
+                        <td colSpan={10} className="py-6 text-center text-[var(--text-muted)]">
+                          No cash or bank transactions match this date filter.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </section>
 
             <form onSubmit={handleBankExpense} className="lg:col-span-4 cadra-card p-5 space-y-3 text-[12px]">
@@ -954,17 +968,19 @@ export const LedgerView: React.FC<{
                     >
                       Receipt
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => setKhataActionMode('return')}
-                      className={`px-2.5 py-1 rounded-full font-semibold cursor-pointer ${
-                        khataActionMode === 'return'
-                          ? 'bg-[var(--accent-amber)] text-white'
-                          : 'text-[var(--text-secondary)]'
-                      }`}
-                    >
-                      Return Goods
-                    </button>
+                    {isMainAdmin(operatorRole) && (
+                      <button
+                        type="button"
+                        onClick={() => setKhataActionMode('return')}
+                        className={`px-2.5 py-1 rounded-full font-semibold cursor-pointer ${
+                          khataActionMode === 'return'
+                            ? 'bg-[var(--accent-amber)] text-white'
+                            : 'text-[var(--text-secondary)]'
+                        }`}
+                      >
+                        Return Goods
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => setKhataActionMode('adjustment')}
@@ -1714,8 +1730,8 @@ export const LedgerView: React.FC<{
                         <td className="py-2 pr-2.5 font-mono text-[10.5px] text-[var(--text-secondary)]">
                           {r.refNo}
                         </td>
-                        <td className="py-2 pr-2.5 font-mono text-[10.5px] text-[var(--text-muted)]">
-                          {r.voucherNo}
+                        <td className="py-2 pr-2.5 font-mono text-[10.5px] text-[var(--text-muted)] whitespace-nowrap" title={r.voucherNo}>
+                          {formatVoucherId(r.voucherNo)}
                         </td>
                         <td className="py-2 pr-2.5 text-right font-semibold text-[var(--accent-emerald)]">
                           {r.entry.debit > 0 ? `Rs ${fmtNum(r.entry.debit)}` : '—'}
@@ -1838,8 +1854,8 @@ export const LedgerView: React.FC<{
                             );
                           })()}
                         </td>
-                        <td className="py-2 pr-2.5 font-mono text-[10.5px] text-[var(--text-muted)]">
-                          {r.voucherNo}
+                        <td className="py-2 pr-2.5 font-mono text-[10.5px] text-[var(--text-muted)] whitespace-nowrap" title={r.voucherNo}>
+                          {formatVoucherId(r.voucherNo)}
                         </td>
                         <td className="py-2 pr-2.5 text-right font-medium text-[var(--text-primary)]">
                           {r.entry.debit > 0 ? `Rs ${fmtNum(r.entry.debit)}` : '—'}

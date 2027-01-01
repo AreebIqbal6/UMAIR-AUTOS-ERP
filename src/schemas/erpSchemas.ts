@@ -292,8 +292,26 @@ export function sanitizeProfileVisibility(
     };
   };
   return {
-    accountant: pickCfg('accountant'),
-    counter: pickCfg('counter', 'admin_2'),
+    accountant: {
+      ...pickCfg('accountant'),
+      modules: {
+        ...pickCfg('accountant').modules,
+        dashboard: false,
+        invoices: false,
+        stock: false,
+        setup: false,
+      },
+    },
+    counter: {
+      ...pickCfg('counter', 'admin_2'),
+      modules: {
+        ...pickCfg('counter', 'admin_2').modules,
+        dashboard: false,
+        ledgers: false,
+        reporting: false,
+        setup: false,
+      },
+    },
   };
 }
 
@@ -339,7 +357,9 @@ export function canSeeModule(
   const r = normalizeOperatorRole(role);
   if (r === 'admin1') return true;
   if (r === 'admin2') return mod !== 'setup' && mod !== 'approvals';
-  if (mod === 'approvals') return false;
+  if (mod === 'approvals' || mod === 'setup' || mod === 'dashboard') return false;
+  if (r === 'accountant' && (mod === 'invoices' || mod === 'stock')) return false;
+  if (r === 'counter' && (mod === 'ledgers' || mod === 'reporting')) return false;
   return visibility?.[r]?.modules?.[mod] ?? DEFAULT_PROFILE_VISIBILITY[r].modules[mod];
 }
 

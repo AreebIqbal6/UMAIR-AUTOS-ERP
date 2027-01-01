@@ -211,6 +211,52 @@ describe('double-entry general ledger & trial balance', () => {
     expect(expRow.netBalance).toBe(8500);
   });
 
+  it('journals Cash Reversal and Loan entries while staying perfectly balanced', () => {
+    const withAdjustments: LedgerEntry[] = [
+      ...sampleLedgers,
+      {
+        id: 'ld-rev-1',
+        date: '2026-12-05',
+        partyId: 'c1',
+        partyName: 'Al-Madina Autos',
+        partyType: 'Customer',
+        entryType: 'Cash Reversal',
+        method: 'Cash',
+        debit: 5000,
+        credit: 0,
+        note: 'Cash reversal',
+      },
+      {
+        id: 'ld-loan-1',
+        date: '2026-12-06',
+        partyId: 'c1',
+        partyName: 'Al-Madina Autos',
+        partyType: 'Customer',
+        entryType: 'Loan',
+        method: 'Bank',
+        debit: 10000,
+        credit: 0,
+        note: 'Short loan',
+      },
+    ];
+    const tb = buildDoubleEntryTrialBalance({
+      openingCash: 100000,
+      openingBank: 250000,
+      openingPayable: 50000,
+      startDate: '2026-11-01',
+      products: sampleProducts,
+      invoices: sampleInvoices,
+      ledgerEntries: withAdjustments,
+      expenses: sampleExpenses,
+    });
+    expect(tb.isBalanced).toBe(true);
+    expect(tb.imbalance).toBe(0);
+    // Cash: 111,500 - 5,000 reversal = 106,500
+    expect(tb.rows.find((r) => r.accountCode === '1000')!.netBalance).toBe(106500);
+    // Bank: 225,000 - 10,000 loan = 215,000
+    expect(tb.rows.find((r) => r.accountCode === '1010')!.netBalance).toBe(215000);
+  });
+
   it('enforces fiscal period lock boundaries accurately', () => {
     expect(isDateLocked('2026-11-30', '2026-11-30')).toBe(true);
     expect(isDateLocked('2026-11-15', '2026-11-30')).toBe(true);

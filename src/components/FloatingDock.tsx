@@ -11,6 +11,9 @@ import {
 
 interface FloatingDockProps {
   theme: 'light' | 'dark';
+  canBill?: boolean;
+  canTransfer?: boolean;
+  canStock?: boolean;
   onToggleTheme: () => void;
   onOpenSearch: () => void;
   onQuickInvoice: () => void;
@@ -21,6 +24,9 @@ interface FloatingDockProps {
 
 export const FloatingDock: React.FC<FloatingDockProps> = ({
   theme,
+  canBill = true,
+  canTransfer = true,
+  canStock = true,
   onToggleTheme,
   onOpenSearch,
   onQuickInvoice,
@@ -34,38 +40,44 @@ export const FloatingDock: React.FC<FloatingDockProps> = ({
       label: 'Search (Ctrl+K or /)',
       icon: <MagnifyingGlass size={16} />,
       onClick: onOpenSearch,
+      show: true,
     },
     {
       id: 'add',
       label: 'New Invoice (Alt+N)',
       icon: <Plus size={16} />,
       onClick: onQuickInvoice,
+      show: canBill,
     },
     {
       id: 'transfer',
       label: 'Transfer Stock (Alt+T)',
       icon: <ArrowsLeftRight size={16} />,
       onClick: onOpenTransfer,
+      show: canTransfer,
     },
     {
       id: 'theme',
       label: theme === 'light' ? 'Dark Mode' : 'Light Mode',
       icon: theme === 'light' ? <Sun size={16} /> : <Moon size={16} />,
       onClick: onToggleTheme,
+      show: true,
     },
     {
       id: 'sites',
       label: 'Warehouses (Alt+5)',
       icon: <Globe size={16} />,
       onClick: onOpenGodams,
+      show: canStock,
     },
     {
       id: 'brand-codes',
       label: 'Brand Initials & Codes (B)',
       icon: <Tag size={16} />,
       onClick: onOpenBrandCodes,
+      show: canStock,
     },
-  ];
+  ].filter((btn) => btn.show);
 
   return (
     <aside

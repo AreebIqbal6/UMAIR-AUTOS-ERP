@@ -62,3 +62,17 @@ export function formatPaymentMethod(method: string): string {
   if (method === 'Bank') return 'Bank Transfer';
   return method;
 }
+
+/**
+ * Compresses raw UUID voucher IDs (e.g. "LG-P-5152A8D1-D6DC-..." -> "LG-5152A8")
+ * while leaving short sequential numbers ("INV-1050", "EXP-0001") untouched.
+ */
+export function formatVoucherId(raw?: string | null): string {
+  if (!raw) return '—';
+  const trimmed = raw.trim();
+  const uuidMatch = trimmed.match(/^([A-Z]{2,4})-(?:[A-Z]+-)?([0-9A-Fa-f]{6})[0-9A-Fa-f-]{14,}$/);
+  if (uuidMatch) {
+    return `${uuidMatch[1].toUpperCase()}-${uuidMatch[2].toUpperCase()}`;
+  }
+  return trimmed;
+}

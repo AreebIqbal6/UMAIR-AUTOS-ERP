@@ -57,7 +57,21 @@ export const ReportingView: React.FC<{ onShowToast: (msg: string) => void }> = (
   const [granularity, setGranularity] = useState<PeriodGranularity>('daily');
   const [plMode, setPlMode] = useState<ProfitPeriodMode>('month');
   const [plDate, setPlDate] = useState(() => todayIso);
-  const [plMonth, setPlMonth] = useState(() => todayIso.slice(0, 7));
+  const [plMonth, setPlMonth] = useState(() => {
+    const curMonth = todayIso.slice(0, 7);
+    const hasCurrent =
+      invoices.some((inv) => (inv.status ?? 'posted') === 'posted' && inv.date.startsWith(curMonth)) ||
+      expenses.some((ex) => (ex.status ?? 'posted') === 'posted' && ex.date.startsWith(curMonth));
+    if (hasCurrent) return curMonth;
+    const activeMonths = [
+      ...new Set(
+        invoices
+          .filter((inv) => (inv.status ?? 'posted') === 'posted' && inv.date.length >= 7)
+          .map((inv) => inv.date.slice(0, 7))
+      ),
+    ].sort();
+    return activeMonths[activeMonths.length - 1] ?? curMonth;
+  });
   const [plYear, setPlYear] = useState(() => todayIso.slice(0, 4));
   const [rangeMode, setRangeMode] = useState<'monthly' | 'daily' | 'custom'>('monthly');
   const [startDate, setStartDate] = useState(() => addDaysToIso(todayIso, -30));

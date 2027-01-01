@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DownloadSimple } from '@phosphor-icons/react';
-import { canEditRecords, canSeeProfit, GodamId, Invoice } from '../schemas/erpSchemas';
+import { canSeeProfit, GodamId, Invoice, isMainAdmin } from '../schemas/erpSchemas';
 import { useErpStore } from '../store/useErpStore';
 import { computeLineAmounts } from '../engine/costing';
 import {
@@ -45,7 +45,15 @@ export const InvoiceView: React.FC<{
   } = useErpStore();
 
   const showProfitAllowed = canSeeProfit(operatorRole, profileVisibility);
-  const isAdmin1 = canEditRecords(operatorRole);
+  const isAdmin1 = isMainAdmin(operatorRole);
+  const isCashier = operatorRole === 'counter';
+  const unpaidPartyCount = useMemo(
+    () =>
+      customers.filter(
+        (c) => !c.isWalking && computeCustomerBalance(c, ledgerEntries).netReceivable > 0
+      ).length,
+    [customers, ledgerEntries]
+  );
 
   const [activeTab, setActiveTab] = useState<InvoiceTab>(initialTab);
   const [deskFilter, setDeskFilter] = useState<DeskFilter>('all');
@@ -474,9 +482,11 @@ export const InvoiceView: React.FC<{
           activeId={activeTab}
           onChange={setActiveTab}
           items={[
-            { id: 'desk', label: 'Invoice desk', badge: invoices.length },
+            { id: 'desk', label: 'Invoice Desk', badge: invoices.length },
             { id: 'builder', label: 'New Invoice Builder' },
-            { id: 'aging', label: 'Aging (AR)', badge: aging.overdueCount },
+            ...(isCashier
+              ? []
+              : [{ id: 'aging' as const, label: 'Aging (AR)', badge: unpaidPartyCount }]),
           ]}
         />
       </div>

@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Info, Plus, Trash, Warehouse, WhatsappLogo, X } from '@phosphor-icons/react';
-import { canEditRecords, ProductCategory } from '../schemas/erpSchemas';
+import { isAnyAdmin, isMainAdmin, ProductCategory } from '../schemas/erpSchemas';
 import { useErpStore } from '../store/useErpStore';
 import { SlidingTabs } from '../components/SlidingTabs';
 import { buildWhatsAppUrl, generateWarehouseStockWhatsAppText } from '../utils/whatsapp';
@@ -14,7 +14,8 @@ export const GodamsView: React.FC<{ onShowToast?: (msg: string) => void }> = ({
 }) => {
   const { warehouses, products, addWarehouse, removeWarehouse, operatorRole } =
     useErpStore();
-  const canRemoveGodown = canEditRecords(operatorRole);
+  const canAddGodown = isAnyAdmin(operatorRole);
+  const canRemoveGodown = isMainAdmin(operatorRole);
   const [selectedBrandByGodown, setSelectedBrandByGodown] = useState<Record<string, string | null>>({});
   const [filter, setFilter] = useState<GodamCategoryFilter>('All');
   const [hoveredBin, setHoveredBin] = useState<{ godam: string; idx: number; status: string } | null>(
@@ -80,14 +81,16 @@ export const GodamsView: React.FC<{ onShowToast?: (msg: string) => void }> = ({
             <Info size={13} />
             <span>Live {warehouses.length} Godowns synced with invoicing &amp; transfers</span>
           </span>
-          <button
-            type="button"
-            onClick={() => setShowAddForm((prev) => !prev)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--brand-navy)] text-white text-[11.5px] font-semibold cursor-pointer btn-press shadow-xs"
-          >
-            <Plus size={13} weight="bold" />
-            <span>New Godown</span>
-          </button>
+          {canAddGodown && (
+            <button
+              type="button"
+              onClick={() => setShowAddForm((prev) => !prev)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--brand-navy)] text-white text-[11.5px] font-semibold cursor-pointer btn-press shadow-xs"
+            >
+              <Plus size={13} weight="bold" />
+              <span>New Godown</span>
+            </button>
+          )}
         </div>
       </div>
 

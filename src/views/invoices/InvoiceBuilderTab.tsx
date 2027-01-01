@@ -204,7 +204,7 @@ export const InvoiceBuilderTab: React.FC<InvoiceBuilderTabProps> = ({
             })}
           </div>
 
-          <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] min-w-[205px]">
+          <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] min-w-[235px]">
             <MagnifyingGlass size={13} className="text-[var(--text-muted)] shrink-0" />
             <input
               type="text"
@@ -212,7 +212,7 @@ export const InvoiceBuilderTab: React.FC<InvoiceBuilderTabProps> = ({
               value={skuScanInput}
               onChange={(e) => onChangeSkuScanInput(e.target.value)}
               onKeyDown={onQuickSkuScan}
-              placeholder="Scan KI-2625 / type 26*25 + Enter"
+              placeholder="Scan or type SKU (KI-2625)"
               aria-label="Quick scan or type SKU"
               className="w-full bg-transparent text-[11.5px] text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)]"
             />
@@ -261,7 +261,7 @@ export const InvoiceBuilderTab: React.FC<InvoiceBuilderTabProps> = ({
                 type="text"
                 value={walkInName}
                 onChange={(e) => onChangeWalkInName(e.target.value)}
-                placeholder="Walk-In Shop / Buyer Name (for end-of-day tracking)"
+                placeholder="Optional walk-in buyer / shop name"
                 className="mt-1.5 w-full px-2.5 py-1.5 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-strong)] text-[11.5px]"
               />
             )}
@@ -292,23 +292,26 @@ export const InvoiceBuilderTab: React.FC<InvoiceBuilderTabProps> = ({
 
           <div className="sm:col-span-4">
             <div className="flex items-center justify-between gap-1 mb-1">
-              <span className="text-[11px] font-medium text-[var(--text-secondary)]">
-                Invoice Date {!dateUnlocked && '(Today Locked)'}
+              <span className="text-[11px] font-medium text-[var(--text-secondary)] whitespace-nowrap">
+                Bill Date
               </span>
-              {isAdmin1 && !dateUnlocked && (
+              {!isAdmin1 ? (
+                <span className="px-2 py-0.5 rounded-full bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[9.5px] font-semibold text-[var(--text-muted)] whitespace-nowrap">
+                  Today
+                </span>
+              ) : !dateUnlocked ? (
                 <button
                   type="button"
                   onClick={() => setShowDateUnlock((v) => !v)}
-                  className="text-[10px] font-semibold text-[var(--brand-crimson)] hover:underline cursor-pointer"
+                  className="text-[10px] font-semibold text-[var(--brand-crimson)] hover:underline cursor-pointer whitespace-nowrap"
                 >
                   Unlock Date
                 </button>
-              )}
-              {isAdmin1 && dateUnlocked && (
+              ) : (
                 <button
                   type="button"
                   onClick={onLockDate}
-                  className="text-[10px] font-semibold text-[var(--accent-emerald)] hover:underline cursor-pointer"
+                  className="text-[10px] font-semibold text-[var(--accent-emerald)] hover:underline cursor-pointer whitespace-nowrap"
                 >
                   Lock Date
                 </button>
@@ -416,7 +419,7 @@ export const InvoiceBuilderTab: React.FC<InvoiceBuilderTabProps> = ({
                       <option value="">Select Godown</option>
                       {warehouses.map((w) => (
                         <option key={w.id} value={w.id}>
-                          {w.code} ({prod?.stockByGodam[w.id] ?? 0})
+                          {prod ? `${w.code} (${prod.stockByGodam[w.id] ?? 0} pcs)` : `${w.code} · ${w.name}`}
                         </option>
                       ))}
                     </select>
@@ -609,7 +612,7 @@ export const InvoiceBuilderTab: React.FC<InvoiceBuilderTabProps> = ({
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--brand-navy)] text-white text-[11.5px] font-semibold cursor-pointer btn-press shadow-xs"
             >
               <Plus size={13} weight="bold" />
-              <span>+ Add Line [F2]</span>
+              <span>Add Line [F2]</span>
             </button>
           </div>
         </div>
