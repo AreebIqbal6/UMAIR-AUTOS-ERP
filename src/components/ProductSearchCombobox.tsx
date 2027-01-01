@@ -20,7 +20,7 @@ export const ProductSearchCombobox: React.FC<ProductSearchComboboxProps> = ({
   brandConfigs,
   value,
   onSelect,
-  placeholder = 'Search brand, code (AC, KI), size (26*25), SKU, 5R, godown...',
+  placeholder = 'Search brand, size, SKU, or godown...',
   showCostHint = false,
 }) => {
   const selected = products.find((p) => p.id === value);

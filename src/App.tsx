@@ -131,7 +131,7 @@ export function App() {
   } = useQuery({
     queryKey: ['cloud-bootstrap', authSession?.email ?? 'anon', authSession?.role ?? 'none'],
     queryFn: fetchCloudBootstrap,
-    enabled: isCloudMode && Boolean(authSession?.email) && isMainAdmin(operatorRole),
+    enabled: isCloudMode && Boolean(authSession?.email),
     staleTime: 0,
     refetchInterval: 5_000,
     refetchOnWindowFocus: 'always',

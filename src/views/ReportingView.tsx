@@ -334,7 +334,7 @@ export const ReportingView: React.FC<{ onShowToast: (msg: string) => void }> = (
         <article className="cadra-kpi-hero p-5 flex flex-col justify-between min-h-[120px]">
           <div className="flex items-center gap-2 text-[12px] text-[var(--text-kpi-hero-muted)]">
             <CurrencyDollar size={14} weight="bold" />
-            <span>Net Profit ({plReport.periodLabel})</span>
+            <span>Net Profit · {plReport.periodLabel}</span>
           </div>
           <div className="text-[26px] font-semibold tracking-[-0.03em] tabular-nums my-2">
             {!showProfit ? 'Hidden' : `Rs ${fmtNum(plReport.netProfit)}`}

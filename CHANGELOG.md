@@ -31,6 +31,9 @@ All notable releases of **Umair Autos ERP** (Web, PWA, and Windows Desktop Insta
 ## [1.0.0] - 2026-12-01
 - Initial Umair Autos wholesale radiator dealer ERP release covering 7 Karachi warehouses (`1FA`, `1FB`, `BSM`, `GSA–GSC`, `KRG`), weighted average costing, party khata, cash drawer Z-Reports, and offline IndexedDB backup vault.
 
+## [2.3.4] - 2027-01-01
+- Fix cloud-bootstrap sync for Accountant, Admin 2, and Cashier (restores live Supplier Khata, Bank Opening Balance, Stock Evaluation, and P&L Profit), hide Return/Leak from Cashier, and polish Reports/Builder labels
+
 ## [2.3.3] - 2027-01-01
 - Complete Accountant and Cashier polish: hard-scoped 3-tab role navigation, zero logo overlap, zero 403 polling, Cashier Sell Rate lookup and Request Rate approval flow, clean UUID vouchers, Supplier Payable rows, active Reports month default, and reconciled Cash Reversal Trial Balance
 

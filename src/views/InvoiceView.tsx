@@ -528,7 +528,7 @@ export const InvoiceView: React.FC<{
           quickPayMethod={quickPayMethod}
           onChangeQuickPayMethod={setQuickPayMethod}
           onQuickSettle={handleQuickSettle}
-          onProcessReturn={processInvoiceReturn}
+          onProcessReturn={isAdmin1 ? processInvoiceReturn : undefined}
           onPostDraft={postDraftInvoice}
           onVoidInvoice={isAdmin1 ? voidInvoice : undefined}
           onOpenReceipt={(inv) => {

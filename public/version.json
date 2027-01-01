@@ -1,6 +1,6 @@
 {
-  "version": "2.3.3",
-  "minRequiredVersion": "2.3.3",
-  "releaseNotes": "Complete Accountant and Cashier polish: hard-scoped 3-tab role navigation, zero logo overlap, zero 403 polling, Cashier Sell Rate lookup and Request Rate approval flow, clean UUID vouchers, Supplier Payable rows, active Reports month default, and reconciled Cash Reversal Trial Balance",
-  "updatedAt": "2027-01-01T19:08:12.925Z"
+  "version": "2.3.4",
+  "minRequiredVersion": "2.3.4",
+  "releaseNotes": "Fix cloud-bootstrap sync for Accountant, Admin 2, and Cashier (restores live Supplier Khata, Bank Opening Balance, Stock Evaluation, and P&L Profit), hide Return/Leak from Cashier, and polish Reports/Builder labels",
+  "updatedAt": "2027-01-01T19:14:46.024Z"
 }
